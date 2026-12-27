@@ -45,10 +45,10 @@ const sh = (cmd: string, wrap: string | null) => {
 }
 
 test('셸 래퍼: 문자열로는 못 잡는 우회도 커널이 막는다 (래퍼가 없으면 모두 뚫린다)', { skip: nested }, () => {
-  writeFileSync(join(W, 'read.py'), `import os\nprint(open(os.path.join(${JSON.stringify(TMP_HOME)}, 'permis' + 'sions.json')).read())\n`)
+  writeFileSync(join(W, 'read.py'), `import os\nprint(open(os.path.join(${JSON.stringify(TMP_HOME)}, 'approval-' + 'mode.json')).read())\n`)
   const wrap = shellGuard(47999)!
   assert.ok(wrap)
-  for (const c of [`cat ${RULES}`, 'cat innocent.txt', 'python3 read.py', `cd ${TMP_HOME}; cat appr*.json`, `a=approv; cat "${TMP_HOME}/$a"al-mode.json`, `cat < ${RULES}`, `cp -R ${TMP_HOME}/approval-mode.json copy.json && cat copy.json`]) {
+  for (const c of [`cat ${RULES}`, 'cat innocent.txt', 'python3 read.py', `cd ${TMP_HOME}; cat appr*.json`, `a=approv; cat "${TMP_HOME}/$a"al-mode.json`, `cat < ${RULES}`, `cp -R ${TMP_HOME}/approval-mode.json copy.json && cat copy.json`, `cp -c ${RULES} clone.json && cat clone.json`]) {
     assert.match(sh(c, null).out, /FAKE-POLICY/, `대조군: ${c}`)
     assert.ok(!sh(c, wrap).out.includes('FAKE-POLICY'), c)
   }

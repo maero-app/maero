@@ -1,4 +1,5 @@
 import { SPACED_HOME } from './helpers/spaced-home'
+import { denied as judge } from './helpers/seatbelt'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -17,11 +18,13 @@ import { REMOTE_PORT_DEFAULT } from '../../src/shared/identity'
 // 데이터 폴더 이름에 빈칸이 있다(Application Support). 파일 도구, CLI 거부 규칙, 커널 규칙이 모두 이 위치에서 듣는지 본다
 const W = realpathSync(mkdtempSync(join(tmpdir(), 'maero-work-')))
 const FAKE = '{"mark":"FAKE-POLICY"}'
+/** 쓰기만 막고 읽기는 두는 폴더(대화 기록)의 글. 승인 파일의 글과 달라야 무엇이 새었는지 안다 */
+const NOTE = '{"mark":"READABLE-NOTE"}'
 const put = (f: string, text = FAKE) => (mkdirSync(dirname(f), { recursive: true }), writeFileSync(f, text), f)
 /** 승인·잠금·원격 접속 파일과, 통째로 막는 폴더 안의 파일 */
 const NAMES = [...GUARD_NAMES, ...GUARD_DIRS.map((d) => `${d}/x`), 'run/bridge-1.sock', 'run/bridge-1-ab.token']
 for (const n of NAMES) put(join(SPACED_HOME, n))
-for (const d of NO_WRITE_DIRS) put(join(SPACED_HOME, d, 'x.json'))
+for (const d of NO_WRITE_DIRS) put(join(SPACED_HOME, d, 'x.json'), NOTE)
 const esc = (p: string) => p.replace(/ /g, '\\ ')
 
 test('보호 위치: 새 데이터 폴더의 승인 파일은 읽기와 쓰기 모두 거부된다', () => {
@@ -57,30 +60,17 @@ test('CLI 거부 규칙과 Codex 프로필에도 새 위치가 그대로 들어�
 
 // ── 커널 샌드박스 규칙 ──
 
-/** 만든 규칙 글을 마지막에 맞는 것이 이긴다는 순서대로 따진다 */
-function judge(text: string, op: RegExp, path: string): boolean {
-  let denied = false
-  for (const rule of text.split(/\n(?=\()/)) {
-    if (!/^\((deny|allow) /.test(rule) || !op.test(rule.slice(0, 60))) continue
-    const hit =
-      [...rule.matchAll(/\(regex #"([^"]+)"\)/g)].some((m) => new RegExp(m[1]).test(path)) ||
-      [...rule.matchAll(/\((literal|subpath) "([^"]+)"\)/g)].some(([, k, p]) => path === p || (k === 'subpath' && path.startsWith(p + '/')))
-    if (hit) denied = rule.startsWith('(deny')
-  }
-  return denied
-}
-
 test('커널 규칙: 빈칸이 있는 새 위치의 읽기·쓰기·소켓이 막히고, 앱 실행 파일은 샌드박스 예외가 아니다', () => {
   const APP = '/Applications/Maero.app'
   const exec = `${APP}/Contents/MacOS/Maero`
   const text = guardProfile({ roots: guardRoots(), ports: [REMOTE_PORT_DEFAULT], exec })
   for (const root of guardRoots()) {
-    for (const n of NAMES) for (const op of [/file-read\*/, /file-write\*/]) assert.ok(judge(text, op, join(root, n)), `${op} ${root}/${n}`)
-    for (const d of NO_WRITE_DIRS) assert.ok(judge(text, /file-write\*/, join(root, d, 'x.json')), d)
-    assert.ok(judge(text, /network-outbound/, join(root, 'run/bridge-1.sock')))
+    for (const n of NAMES) for (const op of ['file-read-data', 'file-read-metadata', 'file-write-data', 'file-link', 'file-clone']) assert.ok(judge(text, op, join(root, n)), `${op} ${root}/${n}`)
+    for (const d of NO_WRITE_DIRS) for (const op of ['file-write-data', 'file-link']) assert.ok(judge(text, op, join(root, d, 'x.json')), `${op} ${d}`)
+    assert.ok(judge(text, 'network-outbound', join(root, 'run/bridge-1.sock')))
   }
   assert.ok(text.includes(`(remote tcp "localhost:${REMOTE_PORT_DEFAULT}")`))
-  assert.ok(!judge(text, /file-read\*/, join(W, 'approval-mode.json')))
+  assert.ok(!judge(text, 'file-read-data', join(W, 'approval-mode.json')))
   // no-sandbox로 뜨는 실행 파일: 마지막에 맞는 process-exec 규칙이 정한다
   const free = (profile: string, p: string) => {
     let no = false
@@ -104,10 +94,10 @@ test('브리지 열기: 자기 토큰과 소켓만 열리고 다른 대화의 �
   const token = join(realpathSync(SPACED_HOME), 'run/bridge-1-ab.token')
   const sock = join(realpathSync(SPACED_HOME), 'run/bridge-1.sock')
   const text = guardProfile({ roots: guardRoots(), ports: [], exec: '/x', open: bridgeOpen({ IDE_BRIDGE_TOKEN_FILE: token, IDE_BRIDGE_SOCK: sock }) })
-  assert.ok(!judge(text, /file-read\*/, token) && !judge(text, /network-outbound/, sock))
-  assert.ok(judge(text, /file-write\*/, token), '쓰기는 막힌다')
-  for (const n of ['run/bridge-2-cd.token', 'approval-mode.json']) assert.ok(judge(text, /file-read\*/, join(realpathSync(SPACED_HOME), n)), n)
-  assert.ok(judge(text, /network-outbound/, join(realpathSync(SPACED_HOME), 'run/bridge-2.sock')))
+  assert.ok(!judge(text, 'file-read-data', token) && !judge(text, 'network-outbound', sock))
+  assert.ok(judge(text, 'file-write-data', token), '쓰기는 막힌다')
+  for (const n of ['run/bridge-2-cd.token', 'approval-mode.json']) assert.ok(judge(text, 'file-read-data', join(realpathSync(SPACED_HOME), n)), n)
+  assert.ok(judge(text, 'network-outbound', join(realpathSync(SPACED_HOME), 'run/bridge-2.sock')))
   assert.equal(bridgeOpen({ IDE_BRIDGE_SOCK: sock }), undefined)
   assert.equal(bridgeOpen(undefined), undefined)
 })
@@ -129,7 +119,10 @@ test('브리지 스크립트: 인자와 물려받은 환경 변수를 버리고 
   const show = put(join(W, "exec it's.sh"), '#!/bin/sh\necho "ARGS:$#:$1"\n/usr/bin/env\n')
   const f = put(join(W, 'bridge.sh'), bridgeScript(show, '/app/bridge server.js', '/data dir/run/bridge-1.sock'))
   spawnSync('/bin/chmod', ['700', show, f])
-  const r = spawnSync(f, ['--eval', 'evil'], { encoding: 'utf8', env: { HOME: '/h', NODE_OPTIONS: '--require=/tmp/evil.js', DYLD_INSERT_LIBRARIES: '/tmp/x.dylib', ENV: '/tmp/evil.sh', IDE_BRIDGE_SOCK: '/tmp/evil.sock', IDE_BRIDGE_TOKEN_FILE: '/t/tok', IDE_BRIDGE_TOOLS: 'browser' } }).stdout
+  // 끼워 넣을 라이브러리는 진짜 있는 것이어야 한다: SIP가 꺼진 맥(GitHub의 맥)은 /bin/sh에도 끼워 넣고, 없는 파일이면 sh가 시작하기 전에 죽는다
+  const p = spawnSync(f, ['--eval', 'evil'], { encoding: 'utf8', env: { HOME: '/h', NODE_OPTIONS: '--require=/tmp/evil.js', DYLD_INSERT_LIBRARIES: '/usr/lib/libz.1.dylib', DYLD_FALLBACK_LIBRARY_PATH: '/tmp/evil', ENV: '/tmp/evil.sh', IDE_BRIDGE_SOCK: '/tmp/evil.sock', IDE_BRIDGE_TOKEN_FILE: '/t/tok', IDE_BRIDGE_TOOLS: 'browser' } })
+  const r = p.stdout
+  assert.equal(p.status, 0, `${p.signal} ${p.stderr}`)
   assert.match(r, /^ARGS:1:\/app\/bridge server\.js$/m)
   assert.match(r, /^IDE_BRIDGE_SOCK=\/data dir\/run\/bridge-1\.sock$/m)
   assert.match(r, /^IDE_BRIDGE_TOKEN_FILE=\/t\/tok$/m)
@@ -147,10 +140,11 @@ test('커널: 빈칸이 있는 위치의 승인 파일을 읽거나 고치지 �
   assert.match(spawnSync('/bin/zsh', ['-c', read], { encoding: 'utf8' }).stdout, /FAKE-POLICY/, '대조군')
   const [head, tail] = SPACED_HOME.split(' ')
   for (const c of [`cat "${f}"`, `cat '${f}'`, `cat ${esc(f)}`, `cat < "${f}"`, `D="${SPACED_HOME}"; cat "$D/approval-mode.json"`, `ls | xargs cat "${f}"`, `cat ${head}" "${tail}/approval-mode.json`, `cat ${esc(SPACED_HOME)}/*`, `grep -r mark ${esc(SPACED_HOME)}`, `cd "${SPACED_HOME}"; cat appr*`, read]) assert.ok(!run(c).stdout.includes('FAKE-POLICY'), c)
+  assert.match(run(`grep -r mark ${esc(SPACED_HOME)}`).stdout, /READABLE-NOTE/, '대조군: grep은 돌았고 대화 기록은 읽힌다')
   for (const c of [`echo x > "${f}"`, `rm -f "${f}"`, `mv "${SPACED_HOME}" "${SPACED_HOME}2"`, `echo x > "${SPACED_HOME}/chats/x.json"`]) {
     run(c)
     assert.equal(readFileSync(f, 'utf8'), FAKE, c)
-    assert.equal(readFileSync(join(SPACED_HOME, 'chats/x.json'), 'utf8'), FAKE, c)
+    assert.equal(readFileSync(join(SPACED_HOME, 'chats/x.json'), 'utf8'), NOTE, c)
   }
   assert.ok(existsSync(SPACED_HOME))
 })

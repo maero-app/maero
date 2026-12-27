@@ -5,6 +5,7 @@ import { isAgyModel } from '@shared/models'
 import { attachDir } from '../attachments'
 import { BIN } from '../paths'
 import { privatePaths, type PrivatePaths } from '../private-paths'
+import { bridgeOpen, type BridgeOpen } from '../shell-guard'
 import { AcpSession } from './acp'
 import type { AcpRpc } from './acp-rpc'
 import type { AcpTool, GuardCall } from './acp-tools'
@@ -68,6 +69,10 @@ export class GeminiAcpSession extends AcpSession {
   }
   protected override privates(): PrivatePaths {
     return privatePaths({ agent: 'gemini', cwd: this.info.cwd, ownDir: this.opts.env.GEMINI_CLI_HOME })
+  }
+  /** 브리지도 이 샌드박스 안에서 돈다: 열어 주지 않으면 토큰을 읽지 못해 죽고, CLI는 도구 목록을 기다리다 멈춘다 */
+  protected override bridge(): BridgeOpen | undefined {
+    return bridgeOpen(this.opts.mcp?.env)
   }
   protected override sessionParams(): object {
     const { mcp } = this.opts

@@ -2,8 +2,9 @@ import { TMP_HOME } from './helpers/tmp-home'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { spawn, spawnSync } from 'node:child_process'
-import { connect } from 'node:net'
+import { denied } from './helpers/seatbelt'
+import { execFile, spawn, spawnSync } from 'node:child_process'
+import net, { connect } from 'node:net'
 import { createInterface } from 'node:readline'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,9 +15,10 @@ import { BridgeTokens } from '../../src/main/bridge-tokens'
 import { workerCwd } from '../../src/main/worker-cwd'
 import { codexPermissionArgs } from '../../src/main/codex-permissions'
 import { privatePaths } from '../../src/main/private-paths'
-import { guardProfile, guardSpawn, selfDir } from '../../src/main/shell-guard'
+import { bridgeOpen, guardProfile, guardSpawn, selfDir } from '../../src/main/shell-guard'
 import { guardRoots } from '../../src/main/guard-files'
 import { CodexSession } from '../../src/main/agents/codex'
+import { GeminiAcpSession } from '../../src/main/agents/gemini-acp'
 import { geminiProjectConfig, isGeminiTrustError } from '../../src/main/agents/gemini'
 import { MODEL_PATH, ensureModel } from '../../src/main/voice/whisper'
 import { BIN } from '../../src/main/paths'
@@ -158,13 +160,22 @@ test('막는 목록: 자기 로그인 위치는 빼고, 다른 에이전트와 �
 
 test('Gemini 바깥 샌드박스 규칙: 마지막에 맞는 규칙으로 따졌을 때 민감 폴더는 막히고 스킬·문서는 열린다', () => {
   const text = guardProfile({ roots: guardRoots(), ports: [4777], exec: '/x', priv: privatePaths({ agent: 'gemini', cwd: WORK, home: HOME }) })
-  const rules = text.split('\n').filter((l) => /^\((deny|allow) file-read/.test(l)).map((l) => ({ deny: l.startsWith('(deny'), re: [...l.matchAll(/#"([^"]+)"/g)].map((m) => new RegExp(m[1])) }))
-  const denied = (p: string) => rules.filter((r) => r.re.some((x) => x.test(p))).at(-1)?.deny ?? false
-  for (const p of [...secrets, secrets[0].replace('.ssh', '.SSH')]) assert.ok(denied(p), p)
-  for (const p of open) assert.ok(!denied(p), p)
+  for (const p of [...secrets, secrets[0].replace('.ssh', '.SSH')]) for (const op of ['file-read-data', 'file-read-xattr', 'file-write-data', 'file-link', 'file-clone']) assert.ok(denied(text, op, p), `${op} ${p}`)
+  for (const p of open) for (const op of ['file-read-data', 'file-read-metadata', 'file-read-xattr', 'file-clone']) assert.ok(!denied(text, op, p), `${op} ${p}`)
+  assert.ok(denied(text, 'file-write-data', open[2]) && denied(text, 'file-link', open[2]), '스킬은 읽기만')
+  // 스킬 폴더가 승인 파일 자리를 가리켜도 승인 파일은 막힌 채다
+  const over = guardProfile({ roots: guardRoots(), ports: [], exec: '/x', priv: { deny: ['/none'], read: [DATA], home: HOME } })
+  assert.ok(denied(over, 'file-read-data', join(DATA, 'approval-mode.json')))
   assert.ok(text.includes(`(deny file-write-unlink`) && text.includes(`(literal "${join(HOME, '.config')}")`), '상위 폴더 이름 바꾸기')
   // 커널 시험은 샌드박스 안에서 건너뛰므로, 세션 코드가 이 목록을 실제로 넘기는지는 소스로 확인한다
   for (const [f, a] of [['gemini', 'GEMINI_CLI_HOME'], ['codex', 'CODEX_HOME']]) assert.match(readFileSync(`src/main/agents/${f}.ts`, 'utf8'), new RegExp(`guardSpawn\\([^\\n]*privatePaths\\(\\{ agent: '${f}'[^\\n]*${a}`))
+  // 브리지를 샌드박스 안에서 띄우는 지휘자는 그 토큰과 소켓을 함께 넘겨야 한다 (빠지면 지휘자가 답을 못 하고 멈춘다)
+  assert.match(readFileSync('src/main/agents/codex.ts', 'utf8'), /guardSpawn\([^\n]*bridgeOpen\(this\.opts\.mcp\?\.env\)/)
+  assert.match(readFileSync('src/main/agents/acp.ts', 'utf8'), /guardSpawn\([^\n]*this\.privates\(\), this\.bridge\(\)\)/)
+  const env = { IDE_BRIDGE_TOKEN_FILE: '/t', IDE_BRIDGE_SOCK: '/s' }
+  const gem = (mcp?: object) => (new GeminiAcpSession({ info: { id: 'x', agent: 'gemini', cwd: WORK, status: 'idle' }, env: {}, permissionMode: 'auto', sandbox: 'workspace-write', systemText: '', mcp } as any) as any).bridge()
+  assert.deepEqual(gem({ name: 'maero', command: 'x', args: [], env }), { token: '/t', sock: '/s' })
+  assert.equal(gem(), undefined)
   // 셸 스크립트 codex가 다시 띄우는 같은 앱 안의 실행 파일도 예외에서 빠져야 한다
   assert.equal(selfDir('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'), '/Applications/ChatGPT.app/Contents/Resources/codex-cli')
 })
@@ -182,6 +193,27 @@ test('Gemini 바깥 샌드박스: 커널이 자식 프로세스까지 막는다'
   }
   for (const f of open) assert.equal(run(true, `cat '${f}'`), 'OPEN', f)
   assert.equal(run(true, `mv '${HOME}/.config' '${HOME}/moved' 2>/dev/null; ls -a '${HOME}' | grep -c moved`), '0\n')
+})
+
+test('바깥 샌드박스 안의 브리지: 커널이 자기 토큰과 소켓만 열어 주고, 이름을 바꿔 붙인 것도 막는다', { skip: nested }, async () => {
+  const mine = put(join(DATA, 'run/bridge-7-aa.token'), 'MY-TOKEN')
+  const socks = ['bridge-7.sock', 'bridge-8.sock'].map((n) => join(DATA, 'run', n))
+  const servers = await Promise.all(socks.map((f) => new Promise<net.Server>((r) => { const s = net.createServer((c) => c.end('HELLO')).listen(f, () => r(s)) })))
+  const run = (cmd: string, open = bridgeOpen({ IDE_BRIDGE_TOKEN_FILE: mine, IDE_BRIDGE_SOCK: socks[0] })) => new Promise<string>((r) => {
+    const [bin, args] = guardSpawn('/bin/sh', ['-c', cmd], 4777, privatePaths({ agent: 'gemini', cwd: WORK, home: HOME }), open)
+    execFile(bin, args, { cwd: WORK, encoding: 'utf8', timeout: 10_000 }, (_e, out) => r(out))
+  })
+  const dial = (f: string) => `'${process.execPath}' -e 'require("net").connect(process.argv[1]).on("data",(d)=>console.log(""+d)).on("error",(e)=>console.log(e.code))' '${f}'`
+  try {
+    assert.equal(await run(`cat '${mine}'`), 'MY-TOKEN')
+    assert.equal(await run(dial(socks[0])), 'HELLO\n')
+    assert.equal(await run(`cat '${join(DATA, 'run/bridge-1-ab.token')}'`), '', '다른 대화의 토큰')
+    assert.equal(await run(dial(socks[1])), 'EPERM\n', '다른 소켓')
+    for (const f of [secrets[0], join(DATA, 'approval-mode.json'), join(DATA, 'chats/x.json')]) for (const how of ['ln', 'cp -c', 'cp']) assert.equal(await run(`${how} '${f}' got.txt 2>/dev/null; cat got.txt 2>/dev/null; rm -f got.txt`), '', `${how} ${f}`)
+    assert.equal(await run(`cp -c '${join(WORK, 'ok.txt')}' got.txt; cat got.txt; rm -f got.txt; ln ok.txt got.txt; cat got.txt; rm -f got.txt`), 'OPENOPEN', '대조군: 다른 파일은 된다')
+  } finally {
+    for (const s of servers) s.close()
+  }
 })
 
 // ── 브리지 토큰 ──

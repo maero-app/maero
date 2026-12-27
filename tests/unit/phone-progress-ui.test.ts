@@ -87,7 +87,8 @@ async function load(evs: Any[], o: Any = {}) {
   await chrome.tab.goto(base)
   await until(`document.querySelectorAll('#chatsPane .row').length>=2`)
   await open('빌드 점검')
-  await until(`document.querySelectorAll('#msgs>*').length>1`)
+  // 느린 기계에서는 '불러오는 중' 화면이 먼저 보인다: 대화가 그려진 뒤에 잰다
+  await until(evs.length ? `document.querySelectorAll('#msgs>*').length>1&&!document.querySelector('#msgs>.hint')` : `document.querySelectorAll('#msgs>*').length>1`)
   await sleep(80)
 }
 const row = (t: string) => `[].find.call(document.querySelectorAll('#chatsPane .row'),function(e){return e.querySelector('.t').textContent===${JSON.stringify(t)}})`
@@ -100,7 +101,9 @@ test('대화가 길어도 #msgs의 어떤 자식도 눌리지 않는다 (도구 
   await load([...long(), tool(10, 'running')])
   const low: string[] = await js(`[].filter.call(document.querySelectorAll('#msgs>*'),function(e){return e.scrollHeight>e.offsetHeight+1||e.offsetHeight<16}).map(function(e){return e.className+' '+e.offsetHeight+'/'+e.scrollHeight})`)
   assert.deepEqual(low, [])
-  assert.ok((await js(`Math.min.apply(null,[].map.call(document.querySelectorAll('.toolgrp'),function(e){return e.offsetHeight}))`)) >= 44)
+  const cards: number[] = await js(`[].map.call(document.querySelectorAll('.toolgrp'),function(e){return e.offsetHeight})`)
+  assert.equal(cards.length, 9)
+  assert.ok(cards.every((h) => h >= 44), cards.join(' '))
 })
 
 // ── 진행 줄 ──

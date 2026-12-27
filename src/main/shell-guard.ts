@@ -15,7 +15,7 @@ import { parentsOf, type PrivatePaths } from './private-paths'
  *
  * 이 앱 자신은 예외가 아니다. 실행 파일이 ELECTRON_RUN_AS_NODE로 아무 node 코드나 돌리므로, 예외로 두면 에이전트가 앱을 거쳐 샌드박스 밖으로 나간다.
  * 브리지(bridge-server.js)도 같은 실행 파일로 돌지만 샌드박스 규칙은 인자를 보지 못한다. 그래서 Claude의 브리지는 인자까지 박아 둔
- * 스크립트(guard/bridge.sh)로만 밖에서 띄우고(bridgeCommand), 통째로 감싼 Codex의 브리지는 안에서 돌리며 자기 토큰과 소켓만 열어 준다(open).
+ * 스크립트(guard/bridge.sh)로만 밖에서 띄우고(bridgeCommand), 통째로 감싼 Codex와 Gemini의 브리지는 안에서 돌리며 자기 토큰과 소켓만 열어 준다(open).
  */
 const SANDBOX = '/usr/bin/sandbox-exec'
 const DIR = join(DATA_DIR, 'guard')
@@ -29,12 +29,23 @@ const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** 끝이 *면 같은 폴더에서 뒤에 붙는 글자까지, 아니면 그 파일이나 폴더 통째로 */
 const place = (p: string) => (p.endsWith('*') ? rx(`^${escRe(p.slice(0, -1))}[^/]*(/|$)`) : rx(`^${escRe(p)}(/|$)`))
 
+/**
+ * seatbelt는 이름이 좁은 동작의 규칙을 먼저 본다: file-read-data에 맞는 규칙이 있으면 뒤에 적은 file-read*는 보지 않는다.
+ * 그래서 막을 때 좁은 이름을 쓴 동작은, 다시 열거나 다시 막을 때도 같은 이름을 함께 적어야 한다.
+ */
+const READ = 'file-read* file-read-data file-read-xattr'
+/** 다른 이름을 붙이는 동작(하드 링크, 복제)은 file-write*에 들지 않는다. 이 동작을 모르는 macOS에서 프로필 전체가 깨지지 않게 있을 때만 막는다 */
+const also = (ops: string[], verb: 'deny' | 'allow', where: string) => ops.map((op) => `(when (defined? '${op}) (${verb} ${op} ${where}))`)
+
 function privateRules(p: PrivatePaths): string[] {
   const up = parentsOf(p.deny, p.home)
+  const deny = p.deny.map(place).join(' ')
+  const read = p.read.map(place).join(' ')
   return [
     // 이름·크기(metadata)는 둔다: 막으면 홈 폴더 목록 보기까지 오류가 난다
-    `(deny file-read-data file-read-xattr file-write* ${p.deny.map(place).join(' ')})`,
-    ...(p.read.length ? [`(allow file-read* ${p.read.map(place).join(' ')})`] : []),
+    `(deny file-read-data file-read-xattr file-write* ${deny})`,
+    ...also(['file-link', 'file-clone'], 'deny', deny),
+    ...(read ? [`(allow file-read-data file-read-xattr ${read})`, ...also(['file-clone'], 'allow', read)] : []),
     ...(up.length ? [`(deny file-write-unlink ${up.map((d) => `(literal ${q(d)})`).join(' ')})`] : [])
   ]
 }
@@ -62,22 +73,24 @@ export const bridgeOpen = (env?: Record<string, string>): BridgeOpen | undefined
 
 /** exec: 이 앱의 실행 파일 (예외 폴더에 있어도 앱 묶음 전체를 예외에서 뺀다). self: 자기 자신이 예외 폴더(/Applications)에 있는 CLI를 통째로 감쌀 때 그 폴더를 예외에서 뺀다 */
 export function guardProfile(o: { roots: string[]; ports: number[]; exec: string; self?: string; priv?: PrivatePaths; open?: BridgeOpen }): string {
-  const files = o.roots.flatMap(guardPatterns)
-  const noWrite = o.roots.flatMap((r) => NO_WRITE_DIRS.map((d) => `(subpath ${q(join(r, d))})`))
+  const files = o.roots.flatMap(guardPatterns).map(rx).join(' ')
+  const noWrite = o.roots.flatMap((r) => NO_WRITE_DIRS.map((d) => `(subpath ${q(join(r, d))})`)).join(' ')
   const dirs = o.roots.flatMap((r) => [r, join(r, 'run'), join(r, 'logs')].map((d) => `(literal ${q(d)})`))
   return [
     '(version 1)',
     '(allow default)',
     ...(o.priv ? privateRules(o.priv) : []),
-    `(deny file-read* file-write* ${files.map(rx).join(' ')})`,
+    `(deny ${READ} file-write* ${files})`,
+    ...also(['file-link', 'file-clone'], 'deny', files),
     // 폴더 이름을 바꿔 위 규칙을 피하지 못하게 폴더 자신도 고치지 못한다
-    `(deny file-write* ${noWrite.join(' ')} ${dirs.join(' ')})`,
+    `(deny file-write* ${noWrite} ${dirs.join(' ')})`,
+    ...also(['file-link'], 'deny', noWrite),
     `(deny network-outbound ${o.roots.map((r) => rx(socketPattern(r))).join(' ')} ${o.ports.map((p) => `(remote tcp "localhost:${p}")`).join(' ')})`,
     '(allow process-exec (with no-sandbox) (literal "/bin/ps") (literal "/usr/bin/top") (literal "/usr/bin/sudo")',
     `  (regex #"^/Applications/[^/]+\\.app/Contents/") (regex #"/node_modules/electron/dist/Electron\\.app/Contents/MacOS/Electron$") (regex #"/ms-playwright/"))`,
     `(allow process-exec (subpath ${q(appBundle(o.exec))}))`,
     ...(o.self ? [`(allow process-exec (subpath ${q(o.self)}))`] : []),
-    ...(o.open ? [`(allow file-read* (literal ${q(realPath(o.open.token))}))`, `(allow network-outbound (literal ${q(realPath(o.open.sock))}))`] : []),
+    ...(o.open ? [`(allow ${READ} (literal ${q(realPath(o.open.token))}))`, `(allow network-outbound (literal ${q(realPath(o.open.sock))}))`] : []),
     ''
   ].join('\n')
 }

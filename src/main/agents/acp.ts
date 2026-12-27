@@ -7,7 +7,7 @@ import type { AttachmentRef, MessageSource } from '@shared/types'
 import { attachmentNote } from '../attachments'
 import { acpBin } from '../paths'
 import { privatePaths, type PrivatePaths } from '../private-paths'
-import { guardSpawn } from '../shell-guard'
+import { guardSpawn, type BridgeOpen } from '../shell-guard'
 import { AcpError, AcpRpc } from './acp-rpc'
 import { toGuardCalls, toolOutput, toolView, type AcpTool, type GuardCall } from './acp-tools'
 import { ChatSession, type SessionOptions } from './base'
@@ -73,6 +73,10 @@ export class AcpSession extends ChatSession {
   }
   protected privates(): PrivatePaths {
     return privatePaths({ agent: this.def.id as AcpAgentId, cwd: this.info.cwd })
+  }
+  /** 이 CLI가 샌드박스 안에서 띄우는 브리지에 열어 줄 것. MCP 서버를 주지 않으면 없다 */
+  protected bridge(): BridgeOpen | undefined {
+    return undefined
   }
   /** session/new·resume·load에 함께 보내는 것 */
   protected sessionParams(): object {
@@ -248,7 +252,7 @@ export class AcpSession extends ChatSession {
     const bin = this.bin()
     const base = this.launchArgs()
     if (!existsSync(bin)) throw new Error(`이 맥에 설치되어 있지 않습니다 (${bin}). 설치한 뒤 다시 보내세요`)
-    const wrapped = guardSpawn(bin, [...base, ...(def.guardedArgs ?? [])], this.opts.remotePort, this.privates())
+    const wrapped = guardSpawn(bin, [...base, ...(def.guardedArgs ?? [])], this.opts.remotePort, this.privates(), this.bridge())
     const guarded = wrapped[0] !== bin
     if (!guarded) this.emit({ type: 'notice', text: `이 맥에서는 샌드박스를 걸지 못해 ${def.name} 에이전트가 민감 폴더를 읽는 것을 막지 못합니다.` })
     const [cmd, args] = guarded ? wrapped : [bin, base]
