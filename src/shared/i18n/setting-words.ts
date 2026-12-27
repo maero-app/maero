@@ -1,0 +1,37 @@
+import type { SettingId } from '../settings-map'
+
+/** ⌘K에서 설정 항목을 찾는 말. 화면에는 보이지 않으므로 두 언어를 함께 둔다 */
+export const SETTING_WORDS: Record<SettingId, string[]> = {
+  approvalMode: ['approval', 'policy', 'permission', 'bypass', '승인 정책', '권한 무시'],
+  askRule: ['approval', 'rule', '승인 규칙'],
+  update: ['update', 'version', 'release', '업데이트', '버전', '새 버전'],
+  language: ['language', 'english', 'korean', '언어', '영어', '한국어'],
+  zoom: ['zoom', '확대', '글자 크기'],
+  chatText: ['chat', 'font', 'size', '채팅 글씨', '글자'],
+  toolDisplay: ['tool', 'bash', 'collapse', '도구', '접기', '펼치기'],
+  defaultFolder: ['folder', 'cwd', '폴더'],
+  restore: ['restore', 'startup', '복원'],
+  guide: ['help', 'guide', 'tour', 'how', '사용법', '도움말', '처음'],
+  absoluteRules: ['rules', '규칙'],
+  prependRules: ['rules', 'prepend', '규칙'],
+  defaultPrompt: ['default', 'prompt', '세션 규칙', '새 세션'],
+  macNotify: ['notification', '알림'],
+  phoneInterval: ['notification', 'push', '알림'],
+  phonePush: ['notification', 'push', 'test', '알림'],
+  remote: ['remote', 'phone', 'mobile', 'tailscale', 'QR', '폰', '휴대폰', '모바일'],
+  setup: ['install', 'login', 'check', 'setup', 'brew', '설치', '로그인', '준비', '확인'],
+  accounts: ['claude', 'gpt', 'codex', 'gemini', 'google', 'account', 'profile', 'login', 'switch', '계정', '프로필', '제미나이', '로그인', '전환'],
+  otherAi: ['acp', 'grok', 'muse', '그록', '뮤즈'],
+  dictationEngine: ['dictation', 'whisper', 'apple', 'engine', '엔진'],
+  dictationWords: ['dictation', 'words', '용어'],
+  voiceChat: ['voice', 'talk', 'conversation', 'model', 'download', '대화', '모델', '내려받기'],
+  voiceProgress: ['voice', 'progress', 'read', '진행', '읽기'],
+  voicePhoneBarge: ['voice', 'interrupt', 'earpiece', '끊기', '수화기'],
+  voiceHotkey: ['voice', 'shortcut', 'hotkey', '단축키'],
+  voiceModels: ['voice', 'model', 'claude', '모델'],
+  agentControl: ['computer', 'mac', 'browser', 'ego', 'engine', 'Mac 제어', '브라우저'],
+  autoSend: ['queue', 'send', '자동 전송', '대기'],
+  autoDelivery: ['worker', 'delivery', '작업자', '전달'],
+  autoClose: ['auto', 'close', 'worker', 'grace', 'delay', '작업자', '유예', '정리'],
+  macPermissions: ['permission', 'microphone', 'screen', '권한', '마이크', '화면 기록']
+}

@@ -1,0 +1,12 @@
+# git 훅 (lefthook). `npm install` 시 자동 설치된다.
+pre-commit:
+  jobs:
+    - name: 의존성 규칙 검사
+      glob: "src/**/*"
+      run: npm run --silent arch
+    - name: 타입 검사
+      glob: "src/**/*.{ts,tsx}"
+      run: npm run --silent typecheck
+    - name: UI 이모지 검사 (아이콘은 lucide-react만)
+      glob: "src/renderer/**/*"
+      run: node scripts/check-emoji.mjs src/renderer

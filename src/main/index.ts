@@ -1,0 +1,1643 @@
+import { APP_NAME, APP_NAME_EN } from '@shared/app-name'
+import { homedir } from 'node:os'
+import { app, autoUpdater, BrowserWindow, ClipboardItem, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
+import { execFile, spawn } from 'node:child_process'
+import { basename, join } from 'node:path'
+import { appendFileSync, copyFileSync, existsSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { MAX_ATTACHMENTS, MAX_FILE_BYTES } from '@shared/attachments'
+import { parseChatMode } from '@shared/chat-mode'
+import { validateUploads } from './attachments'
+import { checkImage, readImageDataUrl, setProjectImageRoots } from './gen-images'
+import { appBundle, modelLicense, vadModel, voiceDir } from './app-paths'
+import { spawnSession, writeSession, resizeSession, killSession, killAll, foregroundProgram, runLogin, listSessions, sessionScreen } from './pty'
+import { getRules, phoneRules, phoneRulesPreview, savePhoneRules, saveRules } from './rules'
+import { isRulesVersion } from '@shared/rules'
+import { addProfile, listProfiles, oneAccount } from './profiles'
+import { AccountNamer, parseAgyStatus, parseClaudeAuth, run } from './account-names'
+import { readCodexAccount } from './usage/codex'
+import { makeAccountSwitch } from './account-switch'
+import { defaultBrowserEngine, loadState, saveState } from './state'
+import { BuiltinBrowser } from './browser'
+import { DOWNLOAD_DIR, downloadDir } from './browser-files'
+import { BrowserLibraryStore } from './browser-history'
+import { hardenSession } from './browser-session'
+import { BIN, DATA_DIR, STATE_FILE, acpBin, ensureDir, ensureWorkDir } from './paths'
+import { acpIssue } from './agents/acp'
+import { SessionStore, isRecordId, summarize } from './session-store'
+import { ChatLogStore } from './chat-log'
+import { backfillChats, defaultSources } from './chat-import'
+import { restoreProblem } from './session-restore'
+import { TranscriptStore } from './transcript-store'
+import { restoreOnStart } from './startup-restore'
+import { ChatManager, acpEnabled, defaultRestoreEnv } from './chat'
+import { APPROVAL_MODE_FILE, ApprovalModes } from './approval-mode'
+import { approvalLine, isApprovalMode, isAskToggle, type ApprovalMode, type ApprovalModeState, type AskToggle } from '@shared/approval-mode'
+import { PermissionBroker, joinsPending } from './permissions'
+import { PermHistory, askEntry, everyEntry, modeEntry, rulesEntry } from './perm-history'
+import { MacNotifier, approvalItem, macChatName, secretItem } from './mac-notify'
+import { osascriptNotify } from './mac-osascript'
+import { SnippetStore } from './snippets'
+import { Orchestrator } from './orchestrator'
+import { IdleRelease } from './idle-release'
+import { WorkerJanitor } from './worker-janitor'
+import { BrowserAgent } from './browser-agent'
+import { builtinProvider } from './agent-tab'
+import { EgoBrowser } from './ego-browser'
+import { egoApp } from './ego-bin'
+import { ComputerAgent } from './computer-agent'
+import { mergeWorkerDone, movePushOnError, normalizeMacNotifyKinds, normalizeRestore, normalizeSettingsApproval } from './auth-settings'
+import { InstanceFile, OLD_EXIT_WAIT_MS, acquire, isIdeCommand, pidAlive, pollUntil, readProc, sameStart } from './instance'
+import { QuitSequence, childrenOf, killNow, listProcs, reapProcs } from './quit'
+import { Updater } from './updater'
+import { createEngine, updateOff } from './update-engine'
+import { canWrite, setWriteGuard } from './write-guard'
+import { artifacts } from './remote/artifacts'
+import { RemoteService } from './remote/service'
+import { listPhoneAgents, type AgentProbe } from './remote/agents'
+import { PROVIDERS, PROVIDER_NAME, isProvider, type AiChoice, type Provider } from '@shared/provider-switch'
+import { PushService, fileStore, isUrgentApproval, loadVapid, prefsFile } from './remote/push'
+import { UserApprovals } from './user-approval'
+import type { LifeEvent } from './remote/push'
+import { DoneJudge } from './done-notify'
+import { PhoneViews, SessionPushQueue, atMac } from './remote/session-push'
+import { PhoneMetricsLog } from './remote/phone-metrics'
+import { UsageService, usageCacheFile } from './usage/service'
+import { agyLoginState, geminiLoginState } from './usage/gemini-login'
+import { fetchAgyUsage } from './usage/agy'
+import { geminiBackend } from './agents/gemini'
+import { loadAgentModels } from './agy-models'
+import { agentModels } from '@shared/models'
+import { parseDefaultPrompt } from '@shared/default-prompt'
+import { baseEnv } from './env'
+import { profileDir } from './profiles'
+import { DictationService } from './voice'
+import { loadPrompt, modelReady, requireWhisper, WORDS_FILE } from './voice/whisper'
+import { VoiceError } from './remote/voice'
+import { ConversationHub, redactVoiceLog } from './remote/conversation'
+import { ConversationService } from './voice/conversation/service'
+import { chatSessionPort, voiceClaudeEnv } from './voice/conversation/ide-ports'
+import { electronFork } from './voice/conversation/electron-fork'
+import { VoiceHotkey } from './voice/hotkey'
+import { VoiceChatSetup } from './voice/voice-chat'
+import { MODEL_LICENSE, ModelStore } from './voice/voice-model'
+import { isHotkeyAccelerator, isVoiceModelName, VOICE_POLICY } from '@shared/voice'
+import type { AppSettings, Bounds, ChatAgent, ChatOpenRequest, HistoryRestoreResult, SessionSummary, SpawnRequest, WorkerClosedNotice } from '@shared/types'
+import { normalizeRemoteConfig } from '@shared/remote-config'
+import { isLanguageSetting } from '@shared/i18n/core'
+import { realPath } from './guard-files'
+import { Trash } from './trash'
+import { isUntrusted, sealInit, trustAll, untrusted } from './sealed'
+import { PROJECTS_FILE, Projects } from './projects'
+import { addProject } from './add-project'
+import { isProjectId, profileLabel, type PhoneProfiles, type ProjectPatch } from '@shared/projects'
+import { ACP_IDS, acpMap, isAcpAgent, normalizeAcpAgents, type AcpAgentId } from '@shared/acp-agents'
+import { selfPeer } from './remote/self-peer'
+import { SecretInputHub, SecretInputServer, keychainWrite } from './secret-input'
+import { keychainStore } from './secrets'
+import { appMenuTemplate } from './app-menu'
+import { cancelLogin, checkTool, firstRunStep, isFreshInstall, loginTool, optionalTools } from './first-run'
+import { GUIDE_VERSION, isFirstRunStep, isSetupTool, type SetupTool } from '@shared/first-run'
+import { mt } from './ui-lang'
+
+// Chromium이 쓰는 폴더도 데이터 폴더 안에 둔다: 시험용 데이터 폴더로 띄우면 브라우저 저장소까지 갈린다
+app.setPath('userData', join(ensureDir(DATA_DIR), 'electron'))
+
+const validAgent = (a: unknown): ChatAgent => {
+  if (a === 'claude' || a === 'codex' || a === 'gemini' || isAcpAgent(a)) return a
+  throw new Error('알 수 없는 에이전트')
+}
+
+const ZOOM_MIN = 0.6
+const ZOOM_MAX = 2
+const clampZoom = (f: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(f * 100) / 100))
+
+/** 화면 배율을 적용하고 설정에 저장한다 (재실행 뒤에도 유지) */
+function setZoom(f: number): number {
+  const z = clampZoom(f)
+  win?.webContents.setZoomFactor(z)
+  const st = loadState()
+  st.settings.zoomFactor = z
+  saveState(st)
+  return z
+}
+
+let win: BrowserWindow | null = null
+/** 폰 등록·잠금 파일. 앱 밖에서 바뀌었으면 접속은 두고 폰 승인만 멈춘다 */
+const PHONE_FILES = ['remote-devices.json', 'remote-lock.json'].map((f) => join(DATA_DIR, f))
+let browser: BuiltinBrowser | null = null
+
+const send = (ch: string, ...args: unknown[]) => {
+  remote.forward(ch, args)
+  if (win && !win.isDestroyed()) win.webContents.send(ch, ...args)
+}
+const APP_ROOT = join(__dirname, '../..')
+/** 명령줄에서 같은 앱인지 볼 때 쓰는 앱 폴더 (심볼릭 링크로 연 경우 명령줄의 글자가 다를 수 있다). 포장한 앱은 명령줄에 폴더가 없어 비워 둔다 */
+const APP_ROOTS = app.isPackaged ? [] : [...new Set([APP_ROOT, app.getAppPath()])]
+const instance = new InstanceFile(join(DATA_DIR, 'run'))
+const instanceLog = (rec: Record<string, unknown>) => {
+  try {
+    ensureDir(join(DATA_DIR, 'logs'))
+    appendFileSync(join(DATA_DIR, 'logs', 'instance.jsonl'), JSON.stringify({ ts: Date.now(), pid: process.pid, ...rec }) + '\n')
+  } catch {
+    /* 기록 실패는 무시 */
+  }
+}
+const chats = new ChatManager({
+  event: (id, ev, seq) => send('chat:event', id, ev, seq),
+  info: (info) => {
+    send('chat:info', info)
+    conversation.sessionsChanged()
+  },
+  activity: (id, a) => send('chat:activity', id, a),
+  queue: (id, items) => send('chat:queue', id, items)
+})
+const permHistory = new PermHistory()
+// 글 조각 저장소(규칙·프롬프트): 데스크톱과 폰이 같은 파일을 쓴다. 바뀌면 렌더러·폰에 알린다
+const snippets = new SnippetStore()
+// 맥 알림: 창이 앞에 없을 때만. 폰 푸시와 따로 돈다 (판단은 mac-notify.ts)
+const macNotifier = new MacNotifier({
+  enabled: () => loadState().settings.macNotify,
+  supported: () => Notification.isSupported(),
+  front: windowInFront,
+  show: (note, on) => {
+    const n = new Notification(note)
+    n.on('click', () => on.click())
+    n.on('failed', (_e, error) => on.failed(String(error)))
+    n.show()
+    return { close: () => n.close() }
+  },
+  fallback: osascriptNotify,
+  open: (ids) => {
+    if (focusWindow() === 'ok' && ids.length) win?.webContents.send('perm:reveal', ids)
+  },
+  openChat: revealChat,
+  kinds: () => loadState().settings.macNotifyKinds,
+  tr: mt,
+  log: (rec) => {
+    try {
+      ensureDir(join(DATA_DIR, 'logs'))
+      appendFileSync(join(DATA_DIR, 'logs', 'mac-notify.jsonl'), JSON.stringify({ ts: Date.now(), ...rec }) + '\n')
+    } catch {
+      /* 기록 실패는 무시 */
+    }
+  }
+})
+const permissions = new PermissionBroker({
+  request: (r) => {
+    send('perm:request', r)
+    macNotifier.request(approvalItem(r, macChatName(chats.get(r.chatId)?.info, mt)))
+    // 폰이 잠겨 있어도 알림이 가게 한다 (내용 없는 푸시). 구독이 없거나 실패해도 데스크톱 카드는 그대로 뜨고, 결과는 원격 패널에 보인다
+    if (remote.status().enabled) {
+      // 같은 세션에 대기 카드가 있으면 합치고, 일반 요청은 최소 간격을 둔다 (에이전트가 부른 승인은 항상 바로)
+      void push.notifyApproval({
+        urgent: isUrgentApproval(r),
+        sameChatPending: joinsPending(r, permissions.pendingList()),
+        minIntervalSec: loadState().settings.settingsApproval.pushCoalesceSec
+      })
+    }
+  },
+  resolved: (id, result) => {
+    send('perm:resolved', id, result)
+    macNotifier.resolved(id)
+  }
+}, permHistory)
+/** 폰 알림 기록 (logs/push.jsonl): 보낸 결과와 보내지 않은 이유. 1MB가 넘으면 .1로 넘긴다 */
+function pushLog(rec: Record<string, unknown>): void {
+  const file = join(DATA_DIR, 'logs', 'push.jsonl')
+  try {
+    ensureDir(join(DATA_DIR, 'logs'))
+    if (existsSync(file) && statSync(file).size > 1024 * 1024) renameSync(file, file + '.1')
+    appendFileSync(file, JSON.stringify(rec) + '\n')
+  } catch {
+    /* 기록 실패는 무시 */
+  }
+}
+const push = new PushService({
+  store: fileStore(join(DATA_DIR, 'push-subscriptions.json')),
+  // 알림 종류별 켜고 끄기 (폰 설정)
+  prefs: prefsFile(join(DATA_DIR, 'push-prefs.json')),
+  vapid: () => loadVapid(),
+  pending: () => {
+    const l = permissions.pendingList()
+    const ap = l.find((r) => r.approval)
+    // 에이전트가 부른 승인(결제·전송 등)은 잠금화면 문구에 종류·제목·금액만 싣는다 (카드 번호 등은 user-approval.ts가 이미 가렸다)
+    const sec = secretHub.headline()
+    return { count: l.length, ...(ap ? { approval: ap.summary } : {}), ...(sec ? { secret: sec } : {}) }
+  },
+  onChange: () => send('remote:status', remote.status()),
+  log: (rec) => pushLog(rec)
+})
+/** 맥에 따로 있던 작업자 실패 폰 알림 스위치를 폰 설정 하나로 옮긴다. 앱 밖에서 바뀐 설정 파일은 다시 적지 않고 다음에 옮긴다 */
+function movePushSwitch(): void {
+  const st = loadState()
+  if (movePushOnError(st.settings.workerDone, () => void push.setPrefs({ worker: false })) && !isUntrusted(STATE_FILE)) saveState(st)
+}
+/** IDE 생명주기 알림 (원격 접속을 켜 둔 경우만, 종류별 설정은 PushService가 본다). 실패는 무시 */
+const notifyLife = (e: LifeEvent): Promise<unknown> => (loadState().settings.remoteEnabled ? push.notifyLife(e).catch(() => 'failed') : Promise.resolve('off'))
+chats.permissions = permissions
+const sessionStore = new SessionStore(join(DATA_DIR, 'sessions'))
+chats.store = sessionStore
+// 이력이 바뀌면 PC 이력 화면과 폰 "지난 오케스트레이션"이 다시 읽는다
+const historyChanged = () => send('history:changed')
+sessionStore.onChange = historyChanged
+const transcripts = new TranscriptStore(join(DATA_DIR, 'transcripts'))
+chats.transcripts = transcripts
+/** 저장된 오케스트레이션 요약 전부 (PC 이력 화면과 폰이 같은 목록을 쓴다) */
+// 프로젝트: 소속은 대화의 작업 폴더로 계산한다 (기록 형식은 그대로)
+const projects = new Projects(() => loadState().settings.defaultCwd)
+projects.onChange = () => send('projects:changed')
+// 결과물 카드와 생성 이미지는 등록된 프로젝트 폴더의 파일도 보여 준다
+artifacts.projects = () => projects.list()
+setProjectImageRoots(() => projects.list())
+chats.projectOf = (cwd) => projects.idOf(cwd)
+chats.projectDefaults = (cwd, agent) => projects.defaultsFor(cwd, agent)
+chats.onCreated = (i) => projects.used(i)
+/** 프로젝트마다 가장 최근 대화 시각 */
+function projectActivity(): Record<string, number> {
+  const at: Record<string, number> = {}
+  for (const c of [...chats.chatLogList(), ...historyList()]) if (c.projectId) at[c.projectId] = Math.max(at[c.projectId] ?? 0, c.updatedAt)
+  return at
+}
+const phoneProfiles = (): PhoneProfiles => {
+  const p = listProfiles()
+  const of = (a: ChatAgent) => ({ active: p.active[a], items: p[a].map((x) => ({ id: x.name, name: profileLabel(x.name) })) })
+  // 계정을 하나만 쓰는 AI는 그 하나만 보낸다 (예전에 만든 폴더가 있어도 쓰이지 않는다)
+  const gemini = of('gemini')
+  return { claude: of('claude'), codex: of('codex'), gemini: p.geminiOne ? { active: 'default', items: gemini.items.filter((x) => x.id === 'default'), one: true } : gemini, ...acpMap((a) => of(a.id as AcpAgentId)) }
+}
+
+function historyList(): SessionSummary[] {
+  const env = defaultRestoreEnv()
+  return sessionStore.list().map((r) => {
+    const openId = chats.openChatIdOf(r.id)
+    const projectId = projects.idOf(r.cwd)
+    return { ...summarize(r, !!openId, restoreProblem(r, env), openId), ...(projectId ? { projectId } : {}) }
+  })
+}
+/** 이력 항목 다시 열기 (PC 클릭·폰 탭 공통). 프로세스는 첫 메시지 때 뜬다 */
+function historyRestore(id: string): HistoryRestoreResult {
+  const r = chats.restoreOrchestration(id, { holdWake: true })
+  if (r.ok && !r.alreadyOpen) historyChanged()
+  return r
+}
+// 일반 채팅 기록 (폰 "채팅" 탭에서 목록·본문을 보고 이어 간다)
+chats.chatLog = new ChatLogStore(join(DATA_DIR, 'chats'))
+/** 이 계정으로 CLI를 띄우는 환경 */
+function accountEnv(agent: 'claude' | 'codex', profile: string): Record<string, string> {
+  const env = baseEnv()
+  const dir = profileDir(agent, profile)
+  if (dir) env[agent === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir
+  return env
+}
+const usage: UsageService = new UsageService({
+  env: (agent, profile) => accountEnv(agent, profile ?? listProfiles().active[agent]),
+  claudeProfile: () => listProfiles().active.claude,
+  claudeProfiles: () => listProfiles().claude.map((p) => p.name),
+  profile: (agent) => listProfiles().active[agent],
+  profiles: (agent) => accountNamesOf(agent),
+  geminiBackend: () => geminiBackend(),
+  fetchAgy: () => fetchAgyUsage(BIN.agy, baseEnv()),
+  geminiState: () => (geminiBackend() === 'agy' ? agyLoginState(BIN.agy) : geminiLoginState(BIN.gemini, profileDir('gemini', listProfiles().active.gemini))),
+  emit: (s) => send('usage:update', s),
+  cacheFile: usageCacheFile(DATA_DIR)
+})
+chats.usageSink = usage
+/** 고를 수 있는 등록 이름 */
+function accountNamesOf(agent: Provider): string[] {
+  return oneAccount(agent) ? ['default'] : listProfiles()[agent].map((p) => p.name)
+}
+// 계정마다 로그인한 사람: 계정 화면을 열 때 CLI에 묻는다. GPT는 같은 물음으로 그 계정의 한도도 읽는다 (모델은 부르지 않는다)
+const accountNamer = new AccountNamer({
+  names: accountNamesOf,
+  read: async (agent, name) => {
+    if (agent === 'claude') return parseClaudeAuth((await run(BIN.claude, ['auth', 'status', '--json'], accountEnv('claude', name))).out)
+    if (agent === 'codex') {
+      const r = await readCodexAccount(accountEnv('codex', name))
+      usage.codexSeen(name, r.usage)
+      return r.who
+    }
+    if (geminiBackend() === 'agy') {
+      const r = await run(BIN.agy, ['login', '--status'], baseEnv())
+      return parseAgyStatus(r.code, r.out)
+    }
+    return { state: geminiLoginState(BIN.gemini, profileDir('gemini', name)) === 'login-required' ? 'login-required' : 'unknown' }
+  }
+})
+// AI마다 쓸 계정을 고르는 하나뿐인 길: 맥 설정(profiles:setActive)과 폰 설정(account.switch)
+const switchAccount = makeAccountSwitch({ chats, usage, changed: () => send('profiles:changed') })
+chats.onTurnEnd = (agent, profile) => usage.turnEnded(agent, profile)
+/** 앱이 끝날 때 세션을 정리한다 */
+const disposeChats = (): void => chats.disposeAll()
+/** 설치·로그인 상태 (값은 읽지 않는다). 폰의 새 대화와, 하던 대화의 AI 바꾸기가 같이 쓴다 */
+const agentProbe: AgentProbe = {
+  enabled: acpEnabled,
+  installed: (a) => existsSync(isAcpAgent(a) ? acpBin(a) : a === 'gemini' && geminiBackend() === 'agy' ? BIN.agy : BIN[a]),
+  login: (a) => {
+    if (isAcpAgent(a)) {
+      const i = acpIssue(a) // 인증 파일을 읽지 않으므로 써 보기 전에는 모른다
+      return i === 'login-required' || i === 'payment-required' ? i : 'unknown'
+    }
+    if (a === 'gemini') return (geminiBackend() === 'agy' ? agyLoginState(BIN.agy) : geminiLoginState(BIN.gemini, profileDir('gemini', listProfiles().active.gemini))) === 'ok' ? 'ok' : 'login-required'
+    const st = usage.snapshot()[a]?.state
+    return st === 'login-required' ? 'login-required' : st === 'ok' ? 'ok' : 'unknown'
+  }
+}
+const aiProblem = (agent: Provider): AiChoice['problem'] => (!agentProbe.installed(agent) ? 'not-installed' : agentProbe.login(agent) === 'login-required' ? 'login-required' : undefined)
+const aiChoices = (): AiChoice[] => PROVIDERS.map((agent) => ({ agent, problem: aiProblem(agent) }))
+chats.providerIssue = (agent) => {
+  const p = aiProblem(agent)
+  return p === 'not-installed' ? `이 맥에 ${PROVIDER_NAME[agent]} CLI가 설치되어 있지 않습니다` : p ? `${PROVIDER_NAME[agent]} 로그인이 필요합니다. 마에로 설정의 계정·AI에서 로그인하세요` : null
+}
+const phoneMetrics = new PhoneMetricsLog(join(DATA_DIR, 'logs', 'phone-metrics.jsonl'))
+const remote = new RemoteService({
+  usage: () => usage.snapshot(),
+  usageRefresh: () => usage.refresh(true).then(() => usage.snapshot()),
+  chatList: () => chats.list(),
+  chatHistory: (id) => chats.history(id),
+  chatPage: (id, before) => chats.historyPage(id, before),
+  viewPrefs: () => ({ autoDeliveryDisplay: loadState().settings.autoDeliveryDisplay }),
+  phoneViews: { handle: (c, a) => phoneViews.handle(c, a), drop: (c) => phoneViews.drop(c) },
+  unreadSessions: () => sessionPush.unreadIds(),
+  phoneMetrics: (m) => phoneMetrics.write(m),
+  chatSend: (id, text, refs, mode) => chats.submitRefs(id, text, refs ?? [], mode),
+  chatEnqueue: (id, text, refs, mode) => chats.enqueueRefs(id, text, refs ?? [], mode),
+  attachThumb: (buf) => {
+    // 데스크톱 채팅 화면의 미리보기 (렌더러가 만드는 것과 같은 작은 data URL)
+    const img = nativeImage.createFromBuffer(buf)
+    if (img.isEmpty()) return undefined
+    const { width, height } = img.getSize()
+    const r = img.resize(width >= height ? { width: Math.min(width, 160) } : { height: Math.min(height, 160) })
+    const url = `data:image/jpeg;base64,${r.toJPEG(70).toString('base64')}`
+    return url.length < 40000 ? url : undefined
+  },
+  chatSetModel: (id, model, effort) => chats.setModel(id, model, effort),
+  chatSwitchAgent: (id, agent, model, effort) => chats.switchAgent(id, agent, model, effort),
+  accountSwitch: (agent, name) => void switchAccount(agent, name),
+  accountNames: () => accountNamer.all(),
+  chatSetSessionRules: (id, rules) => chats.setSessionRules(id, rules),
+  snippets,
+  chatStop: (id) => chats.stop(id),
+  chatClose: (id) => chats.close(id),
+  chatQueue: (id) => chats.queueOf(id),
+  chatQueueRemove: (id, itemId) => chats.queueRemove(id, itemId),
+  pastSessions: () => historyList(),
+  // 맥에서는 왼쪽 목록에만 나타난다 (chat:info). 보고 있던 칸은 바꾸지 않는다
+  pastSessionOpen: historyRestore,
+  chatRename: (id, title) => chats.rename(id, title),
+  chatLogRename: (id, title) => chats.renameChatLog(id, title),
+  pastSessionRename: (id, title) => chats.renameRecord(id, title),
+  chatLogFavorite: (id, on) => chats.favoriteChatLog(id, on),
+  pastSessionFavorite: (id, on) => chats.favoriteRecord(id, on),
+  pastSessionDelete: (id) => chats.deleteRecord(id),
+  pastSessionRestore: (id) => chats.restoreRecord(id),
+  chatLogs: () => chats.chatLogList(),
+  chatLogOpen: (id) => chats.openChatLog(id),
+  chatLogDelete: (id) => chats.deleteChatLog(id),
+  chatLogRestore: (id) => chats.restoreChatLog(id),
+  chatLogDeleteMany: (ids) => chats.deleteChatLogs(ids),
+  // 폰 새 대화: 에이전트만 폰이 고른다. 폴더·프로필·권한 모드·샌드박스는 데스크톱 새 채팅의 기본값 그대로 (우회 플래그 없음)
+  chatCreate: (agent, useDefaultPrompt) => chats.open({ agent, profile: listProfiles().active[agent], cwd: ensureWorkDir(loadState().settings.defaultCwd), injectRules: true, role: 'chat', permissionMode: 'auto', sandbox: 'workspace-write', useDefaultPrompt }),
+  chatNew: (q) => {
+    // 권한 모드·샌드박스는 데스크톱 새 대화와 같은 기본값. Claude 계정은 앱 전체에 하나라 늘 활성 계정이다
+    return chats.open({ agent: q.agent, profile: listProfiles().active[q.agent], cwd: projects.folderFor(q.projectId), injectRules: true, role: q.kind, permissionMode: 'auto', sandbox: 'workspace-write', useDefaultPrompt: q.useDefaultPrompt })
+  },
+  projects: { list: () => projects.phoneState(projectActivity()), create: (name) => projects.create(name) },
+  projectOf: (cwd) => projects.idOf(cwd),
+  profiles: phoneProfiles,
+  defaultPrompt: () => loadState().settings.defaultPrompt,
+  setDefaultPrompt: (input) => {
+    const st = loadState()
+    const r = parseDefaultPrompt(input, st.settings.defaultPrompt)
+    if (!r.ok) return r
+    const was = rulesSettings()
+    st.settings.defaultPrompt = r.value
+    saveState(st)
+    if (rulesSettings() !== was) send('rules:changed')
+    return r
+  },
+  agents: () => listPhoneAgents(agentProbe),
+  permPending: () => permissions.pendingList(),
+  permRespond: (id, d) => permissions.respond(id, d, 'phone'),
+  permModes: () => modeState(),
+  setPermMode: (mode, chatId) => setMode(mode, chatId, 'phone'),
+  setPermAsk: (what, on) => setAsk(what, on, 'phone'),
+  rules: {
+    get: (target) => ({ ...phoneRules(rulesDir(target)), ...rulesView() }),
+    save: (target, base, text) => saveRulesFromPhone(target, base, text),
+    preview: (project) => phoneRulesPreview(rulesDir(project), project === null ? '' : (projects.get(project)?.name ?? '')),
+    setEvery: (on) => {
+      const st = loadState()
+      if (st.settings.prependRules !== on) {
+        st.settings.prependRules = on
+        saveState(st)
+        permHistory.record(everyEntry(on))
+        send('rules:changed')
+      }
+      return on
+    }
+  },
+  permHistory: () => permHistory.list(),
+  secret: {
+    pending: () => secretHub.pending(),
+    submit: (id, token, value) => secretHub.submit(id, token, value),
+    cancel: (id, token) => secretHub.cancel(id, token)
+  },
+  push,
+  voice: {
+    transcribe: async (wav) => {
+      requireWhisper() // 프로그램이 없으면 모델을 받아도 쓸 수 없다: 먼저 알린다
+      if (!modelReady()) throw new VoiceError(503, 'model-missing', '맥에 Whisper 모델이 없어요. 맥의 마에로에서 받아쓰기를 한 번 켜 모델을 받아 주세요')
+      return dictation.transcribeFile(wav)
+    },
+    busy: () => dictation.active,
+    log: (rec) => {
+      try {
+        ensureDir(join(DATA_DIR, 'logs'))
+        appendFileSync(join(DATA_DIR, 'logs', 'remote-voice.jsonl'), JSON.stringify({ ts: Date.now(), ...rec }) + '\n')
+      } catch {
+        /* 로그 실패는 무시 */
+      }
+    }
+  },
+  conversation: {
+    handle: (c, m, a) => phoneConv.handle(c, m, a),
+    audio: (c, b) => phoneConv.audio(c, b),
+    drop: (c) => phoneConv.drop(c)
+  }
+}, undefined, undefined, {
+  config: () => loadState().settings.remote,
+  // 이 맥에서 연 폰 화면은 보기와 거부만 된다: 셸이 원격 토큰으로 폰인 척 승인하지 못하게 한다 (시험할 때만 끈다)
+  selfPeer: process.env.MAERO_ALLOW_SELF_PHONE === '1' ? undefined : selfPeer,
+  language: () => loadState().settings.phoneLanguage,
+  approvalBlock: () => (PHONE_FILES.some(isUntrusted) ? '폰 등록 파일이 마에로 밖에서 바뀌어 폰 승인을 멈췄어요. 맥의 마에로 창에서 확인해 주세요' : null)
+})
+// 비밀값 입력 요청 (로컬 소켓 → 폰 입력 시트). 값은 키체인에만 쓰고 기록에는 변수명·결과·글자 수만 남긴다
+const secretHub = new SecretInputHub({
+  store: (name, value) => keychainWrite(name, value),
+  // 폰에만 보낸다 (데스크톱 렌더러에는 1회용 토큰을 보내지 않는다)
+  emit: (ch, args) => {
+    remote.forward(ch, args)
+    // 맥 알림에는 요청 id만 넘긴다 (토큰·변수명·설명은 넘기지 않는다)
+    if (ch === 'secret:request') macNotifier.request(secretItem((args[0] as { id: string }).id))
+    else macNotifier.resolved(secretItem(String(args[0])).id)
+  },
+  push: () => void push.notifySecret().catch(() => 'failed'),
+  phoneReady: () => {
+    const s = remote.status()
+    return s.enabled && s.running && (s.devices > 0 || (s.push?.subscriptions ?? 0) > 0)
+  },
+  allowed: (name) => keychainStore().allowed(name),
+  log: (rec) => {
+    try {
+      ensureDir(join(DATA_DIR, 'logs'))
+      appendFileSync(join(DATA_DIR, 'logs', 'secret-input.jsonl'), JSON.stringify(rec) + '\n')
+    } catch {
+      /* 기록 실패는 무시 */
+    }
+  }
+})
+const secretServer = new SecretInputServer(secretHub)
+remote.onStatus((s) => send('remote:status', s))
+snippets.onChange = () => send('snippets:changed')
+/** 폰 알림을 보낼 곳이 있는가. 승인할 수 있는지와는 상관없다 (승인은 언제나 맥에서도 된다) */
+const phoneReachable = () => {
+  const st = remote.status()
+  return st.running && (st.devices > 0 || (st.push?.subscriptions ?? 0) > 0)
+}
+const orchestrator = new Orchestrator(chats, join(__dirname, 'bridge-server.js'), (p) => send('chat:pulse', p))
+// 끝난 작업자 탭 자동 닫기: 유예 뒤, 사용 중이 아닐 때만
+const janitor = new WorkerJanitor({
+  now: () => Date.now(),
+  settings: () => loadState().settings,
+  list: () => chats.list(),
+  hasPendingPermission: (id) => permissions.pendingList().some((r) => r.chatId === id),
+  queueLength: (id) => chats.queueOf(id).length,
+  inUse: (id) => chats.inUse(id),
+  isFinished: (i) => chats.isFinished(i),
+  close: (id) => chats.closeWorker(id, 'auto'),
+  holdsClose: (id) => chats.notifier.isHeld(id),
+  recheck: () => chats.notifier.tick() // 작업자 완료 전달 안전장치 점검 (recheckSec 간격으로 스스로 걸러 돈다)
+})
+// 30분 넘게 쓰지 않은 대화의 CLI 프로세스를 조용히 내린다. 다음 메시지 때 같은 세션으로 이어 뜬다
+const idleRelease = new IdleRelease({
+  now: () => Date.now(),
+  live: () => chats.restable(),
+  busy: (id) => {
+    const conv = conversation.state()
+    return !chats.resting(id) || phoneViews.watching(id) || (conv.phase !== 'off' && (conv.targetChatId === id || conv.pin?.id === id))
+  },
+  hold: () => dictation.active,
+  release: (id) => chats.releaseRested(id)
+})
+// 완료 알림: 언제 알릴지는 DoneJudge가 정하고 폰(묶어서 웹 푸시)과 맥이 각자 설정대로 보낸다. 지금 보고 있는 것이 확실한 대화만 폰에 보내지 않는다
+const phoneViews = new PhoneViews({ onView: (id) => (sessionPush.markRead(id), idleRelease.touch(id)), ask: (n, ids) => remote.forward('ui:see', [n, ids]) })
+/** 이만큼 맥을 쓰지 않았으면 앞에 있는 창도 보고 있지 않을 수 있다 */
+const MAC_IDLE_SEC = 60
+const sessionPush = new SessionPushQueue({
+  prefs: () => push.prefs(),
+  failure: () => void push.notifyWorker().catch(() => 'failed'),
+  enabled: () => remote.status().enabled && phoneReachable(),
+  watching: (id) => chats.visible(id) && atMac(windowInFront(), powerMonitor.getSystemIdleState(MAC_IDLE_SEC)),
+  phone: phoneViews,
+  log: (rec) => pushLog({ ts: new Date().toISOString(), ...rec }),
+  onUnread: (ids) => remote.forward('session:unread', [ids]),
+  deliver: (notes) => void push.notifySession(notes).catch(() => 'failed')
+})
+const doneJudge = new DoneJudge({
+  view: (id) => chats.workState(id),
+  report: (id) => chats.lastReport(id),
+  emit: (ev) => {
+    sessionPush.note(ev)
+    macNotifier.finished(ev)
+  },
+  fresh: (id) => {
+    sessionPush.fresh(id)
+    macNotifier.fresh(id)
+  },
+  staleMs: () => loadState().settings.workerDone.staleMinutes * 60_000
+})
+chats.onUserSent = (id) => doneJudge.userSent(id)
+chats.onStatus = (i) => {
+  janitor.observe(i)
+  idleRelease.touch(i.id)
+  doneJudge.observe(i)
+}
+chats.onWorkerClosed = (n) => send('chat:closed', n)
+chats.onSubagents = (n) => {
+  send('chat:subagents-changed', n)
+  doneJudge.poke(n.rootId)
+}
+chats.onChatLogChanged = () => send('chats:changed')
+// 이 기능 이전의 일반 채팅을 CLI 자체 대화 기록에서 가져온다 (시작할 때마다, 새로 생긴 기록만). 시작을 붙잡지 않게 조금 뒤에 돈다
+setTimeout(() => {
+  if (!canWrite()) return
+  try {
+    const p = listProfiles()
+    // 오케스트레이션 이력(지운 것 포함)과 지금 열린 오케스트레이터·작업자의 CLI 세션 id는 채팅이 아니다
+    const exclude = [
+      ...sessionStore.cliSessionIds(),
+      ...chats.list().filter((c) => c.role !== 'chat').map((c) => c.sessionId)
+    ].filter((x): x is string => !!x)
+    const r = backfillChats({ store: chats.chatLog!, sources: defaultSources(homedir(), [...p.claude, ...p.codex, ...p.gemini]), stateFile: join(DATA_DIR, 'chat-import.json'), excludeSessionIds: exclude })
+    if (r.imported.length || r.removed.length) chats.onChatLogChanged?.()
+    console.log(`[chat-import] 살펴본 파일 ${r.scanned}, 가져옴 ${r.imported.length}, 작업자로 밝혀져 .trash로 옮김 ${r.removed.length}`)
+  } catch (e) {
+    console.error('[chat-import]', (e as Error).message)
+  }
+}, 5000)
+chats.onNotifyChange = (n) => {
+  send('chat:worker-notify', n)
+  doneJudge.poke(n.rootId)
+}
+chats.onWorkerPush = (it) => doneJudge.failure(it)
+orchestrator.onDelivered = (id) => janitor.markDelivered(id)
+janitor.start()
+idleRelease.start()
+// 에이전트 브라우저 엔진: 기본은 ego lite, 설정 browserEngine='builtin'이면 내장 브라우저. 호출마다 설정을 읽어 바로 바뀐다
+const ego = new EgoBrowser()
+const builtin = builtinProvider(() => browser)
+// 사용자 탭의 방문 기록·북마크: 이 맥에만, 암호화해서. 에이전트 도구와 폰 경로에는 연결하지 않는다
+const library = new BrowserLibraryStore(
+  { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) },
+  () => {
+    send('browser:library-changed', null)
+    browser?.pushState()
+  }
+)
+chats.onClosed = (id, info) => {
+  // 어느 쪽에서 닫았든 PC 창과 폰 목록에서 함께 사라지게 한다. 닫힌 오케스트레이션은 이력으로 넘어간다
+  send('chat:closed', { ids: [id], parentId: info.parentId ?? '', by: 'manual' } satisfies WorkerClosedNotice)
+  if (info.role === 'orchestrator') historyChanged()
+  doneJudge.forget(id)
+  sessionPush.forget(id)
+  macNotifier.fresh(id)
+  ego.release(id)
+  browser?.release(id) // 그 대화가 연 내장 탭만 닫는다
+  conversation.sessionsChanged() // 고정한 대화였으면 고정을 푼다
+}
+orchestrator.browserAgent = new BrowserAgent(
+  () => (loadState().settings.browserEngine === 'builtin' ? builtin : ego),
+  (a) => send('browser:agent', a)
+)
+// 에이전트가 부르는 승인 (request_user_approval)
+const userApprovals = new UserApprovals({
+  ask: (caller, req, timeoutMs) => permissions.askUser({ ...caller, root: rootOf(caller.id) }, req, timeoutMs),
+  log: (rec) => {
+    try {
+      ensureDir(join(DATA_DIR, 'logs'))
+      appendFileSync(join(DATA_DIR, 'logs', 'approvals.jsonl'), JSON.stringify(rec) + '\n')
+    } catch {
+      /* 기록 실패는 무시 */
+    }
+  }
+})
+/** 지휘자 대화의 id (작업자면 부모) */
+const rootOf = (chatId: string) => chats.get(chatId)?.info.parentId ?? chatId
+// 승인 모드와 규칙 한 줄 (approval-mode.ts): 대화 기록 id로 저장해 재시작해도 이어지고, 작업자는 지휘자를 따른다. 바꾸는 길은 아래 setMode·setAsk뿐이고, 앱 창의 IPC와 인증된 폰 연결만 부른다
+const approvalModes = new ApprovalModes()
+const modeKey = (rootId: string) => chats.recordIdOf(rootId) ?? rootId
+chats.modeOf = (chatId) => approvalModes.of(modeKey(rootOf(chatId)))
+chats.approvalRule = () => approvalLine(approvalModes.asks())
+chats.trustedFor = (cwd) => projects.trustedFor(cwd)
+const modeState = (): ApprovalModeState => ({ default: approvalModes.default, asks: approvalModes.asks(), chats: Object.fromEntries(chats.list().map((c) => [c.id, chats.modeOf(c.id)])) })
+const modesChanged = (): ApprovalModeState => {
+  chats.applyModes()
+  const st = modeState()
+  send('perm:modes', st)
+  return st
+}
+/** 승인 모드를 바꾼다. chatId가 null이면 기본 모드. 폰에서 바꾼 것은 승인 내역에 남긴다 */
+const setMode = (mode: ApprovalMode, chatId: string | null, from: 'desktop' | 'phone'): ApprovalModeState => {
+  const key = chatId === null ? null : modeKey(rootOf(chatId))
+  const was = key === null ? approvalModes.default : approvalModes.of(key)
+  if (key === null) approvalModes.setDefault(mode)
+  else approvalModes.setChat(key, mode)
+  if (from === 'phone' && was !== mode) permHistory.record(modeEntry(was, mode, chatId === null ? null : (chats.get(rootOf(chatId))?.info.title ?? '')))
+  return modesChanged()
+}
+const setAsk = (what: AskToggle, on: boolean, from: 'desktop' | 'phone'): ApprovalModeState => {
+  const was = approvalModes.asks()[what]
+  approvalModes.setAsk(what, on)
+  if (from === 'phone' && was !== on) permHistory.record(askEntry(what, on))
+  return modesChanged()
+}
+/** 폰이 고른 규칙의 폴더. 등록된 프로젝트 id만 온다 (service.ts가 검사). null이면 글로벌 */
+const rulesDir = (target: string | null): string | null => {
+  if (target === null) return null
+  const p = projects.get(target)
+  if (!p) throw new Error('bad argument')
+  return p.path
+}
+/** 규칙 화면이 규칙 글과 함께 보이는 것 */
+const rulesView = () => ({ everyMessage: loadState().settings.prependRules, project: projects.idOf(loadState().settings.defaultCwd) ?? null })
+/** 규칙 화면에 보이는 설정. 바뀌었을 때만 맥 창과 폰에 알린다 */
+const rulesSettings = (): string => JSON.stringify([loadState().settings.prependRules, loadState().settings.defaultPrompt])
+/** 폰에서 절대 규칙을 저장한다. 맥 창과 다른 폰에 알리고, 고쳤다는 사실만 승인 내역에 남긴다 */
+const saveRulesFromPhone = (target: string | null, base: string, text: string) => {
+  const { ok, changed, text: now, version } = savePhoneRules(rulesDir(target), text, base)
+  if (changed) {
+    permHistory.record(rulesEntry(target === null ? null : (projects.get(target)?.name ?? '')))
+    send('rules:changed')
+  }
+  return { ok, text: now, version, ...rulesView() }
+}
+orchestrator.requestApproval = (caller, args) => userApprovals.request(caller, args)
+// 프로젝트와 신뢰한 폴더 안 파일은 묻지 않고 맥 휴지통으로 옮긴다 (trash.ts가 경로를 검사한다)
+const trash = new Trash({
+  move: (path) => shell.trashItem(path),
+  scope: (chatId) => {
+    const cwd = chats.get(chatId)?.info.cwd
+    return cwd ? { cwd, trusted: projects.trustedFor(chats.homeOf(chatId)) } : null
+  },
+  done: (caller, path) => permissions.trashed(caller, path)
+})
+orchestrator.trashFiles = (caller, args) => trash.run(caller, args)
+orchestrator.addProject = (path) => addProject(projects, path)
+orchestrator.computerAgent = new ComputerAgent()
+permissions.phoneState = () => {
+  const st = remote.status()
+  return { remote: st.running, devices: st.devices, subscriptions: st.push?.subscriptions ?? 0 }
+}
+// 인증창이 뜨면 폰에 알린다
+orchestrator.computerAgent.onAttention = () => void push.notify('attention')
+const dictation = new DictationService(
+  (ev) => send('voice:event', ev),
+  () => loadState().settings.dictationEngine
+)
+
+/** 데스크톱 창에만 보낸다 (폰 원격으로는 보내지 않는다) */
+const toWindow = (ch: string, ...args: unknown[]) => {
+  if (win && !win.isDestroyed()) win.webContents.send(ch, ...args)
+}
+
+// ── 음성 대화: 모든 턴·동작은 logs/voice-conversation.jsonl에 남긴다 ──
+const voiceLog = (rec: Record<string, unknown>) => {
+  try {
+    ensureDir(join(DATA_DIR, 'logs'))
+    // 폰 대화는 말·답 내용을 남기지 않는다 (글자 수만)
+    appendFileSync(join(DATA_DIR, 'logs', 'voice-conversation.jsonl'), JSON.stringify({ ts: Date.now(), ...(conversation.source === 'phone' ? redactVoiceLog(rec) : rec) }) + '\n')
+  } catch {
+    /* 기록 실패가 대화를 막지 않는다 */
+  }
+}
+const licenseText = () => readFileSync(modelLicense(MODEL_LICENSE.file), 'utf8')
+const voiceSetup = new VoiceChatSetup({
+  // MAERO_FAKE_MACOS는 낮은 macOS의 화면을 시험할 때만 쓴다
+  macOS: process.env.MAERO_FAKE_MACOS || process.getSystemVersion(),
+  helperDir: voiceDir(),
+  store: new ModelStore({ root: join(DATA_DIR, 'models'), licenseText: () => licenseText(), fetch: (u, o) => net.fetch(u as string, o) }),
+  saveConsent: (c) => {
+    const st = loadState()
+    st.voiceConsent = c
+    saveState(st)
+  },
+  onModel: (m) => toWindow('voice-chat:model', m),
+  log: voiceLog
+})
+/** 설정에서 켰고 이 Mac에서 쓸 수 있다 */
+const voiceOn = () => loadState().settings.voiceChat && voiceSetup.support === 'ok'
+// 전역 단축키(기본 Option+Space): 눌림·등록 상태는 데스크톱 창에만 보낸다. 음성 대화가 켜져 있을 때만 잡는다
+const voiceHotkey = new VoiceHotkey(
+  globalShortcut,
+  () => toWindow('conv:hotkey'),
+  (st) => toWindow('conv:hotkey-status', st)
+)
+const applyVoiceHotkey = () => (voiceOn() ? voiceHotkey.apply(loadState().settings.voiceHotkey) : voiceHotkey.dispose())
+const conversation = new ConversationService({
+  emit: (ev) => {
+    toWindow('conv:event', ev)
+    phoneConv.onEvent(ev)
+  },
+  paths: { helperDir: voiceDir(), vadModel: vadModel() },
+  claudeBin: BIN.claude,
+  claudeEnv: voiceClaudeEnv,
+  models: () => ({ front: loadState().settings.voiceFrontModel }),
+  tts: () => {
+    const model = voiceSetup.modelDir
+    return model ? { supertonic: { entry: join(__dirname, 'supertonic-worker.js'), model, fork: electronFork, sid: VOICE_POLICY.voiceId, lang: VOICE_POLICY.language } } : { supertonic: null, missing: '음성 모델을 아직 내려받지 않았습니다' }
+  },
+  savePin: (pin) => {
+    const st = loadState()
+    st.voicePin = pin ? { record: chats.recordIdOf(pin.id) ?? null, title: pin.title } : undefined
+    saveState(st)
+  },
+  session: chatSessionPort(chats, { asking: (id) => permissions.pendingList().some((p) => p.chatId === id) }),
+  talk: () => {
+    const s = loadState().settings
+    return { progress: s.voiceProgress, phoneBarge: s.voicePhoneBarge }
+  },
+  log: voiceLog
+})
+const phoneConv = new ConversationHub({
+  service: conversation,
+  ready: () => voiceOn(),
+  chat: (id) => chats.list().find((c) => c.id === id) ?? null,
+  log: voiceLog
+})
+conversation.on('turn', (rec: Record<string, unknown>) => phoneConv.onTurn(rec))
+
+/** 앱 메뉴를 지금 언어로 다시 만든다. 설정…(⌘,)과 사용법 보기는 창을 앞으로 가져와 연다 */
+function installMenu(): void {
+  const open = (ch: 'settings:open' | 'first-run:guide') => () => {
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.webContents.focus()
+    win.webContents.send(ch)
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(mt('설정…'), open('settings:open'), mt('사용법 보기'), open('first-run:guide'))))
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1600,
+    height: 1000,
+    minWidth: 900,
+    minHeight: 600,
+    title: APP_NAME,
+    backgroundColor: '#1b1d23',
+    titleBarStyle: 'hiddenInset',
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  browser = new BuiltinBrowser(win, { visit: (u, t) => library.visit(u, t), retitle: (u, t) => library.retitle(u, t), isBookmarked: (u) => library.isBookmarked(u), outside: () => (egoApp() ? 'ego' : 'default') })
+
+  // 확대/축소: Cmd+= / Cmd++ / Cmd+- / Cmd+0, 트랙패드 핀치(시각 확대)
+  win.webContents.setVisualZoomLevelLimits(1, 3).catch(() => {})
+  win.webContents.on('did-finish-load', () => win?.webContents.setZoomFactor(clampZoom(loadState().settings.zoomFactor)))
+  win.webContents.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown' || !input.meta || input.control || input.alt) return
+    const cur = win?.webContents.getZoomFactor() ?? 1
+    if (input.key === '=' || input.key === '+') (e.preventDefault(), setZoom(cur + 0.1))
+    else if (input.key === '-' || input.key === '_') (e.preventDefault(), setZoom(cur - 0.1))
+    else if (input.key === '0') (e.preventDefault(), setZoom(1))
+  })
+
+  // 앱 창 자체는 외부로 이동하지 않는다. 링크는 기본 브라우저로.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win?.webContents.getURL()) e.preventDefault()
+  })
+
+  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else win.loadFile(join(__dirname, '../renderer/index.html'))
+
+  win.on('closed', () => {
+    dictation.dispose()
+    conversation.stop()
+    killAll()
+    disposeChats()
+    win = null
+    browser = null
+  })
+}
+
+function registerIpc(): void {
+  const fromMain = (e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => e.sender === win?.webContents
+
+  ipcMain.handle('pty:spawn', (e, req: SpawnRequest) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return spawnSession(req, e.sender)
+  })
+  ipcMain.on('pty:write', (e, id: string, data: string) => fromMain(e) && writeSession(id, data))
+  ipcMain.on('pty:resize', (e, id: string, c: number, r: number) => fromMain(e) && resizeSession(id, c, r))
+  ipcMain.handle('pty:foreground', (e, id: unknown) => (fromMain(e) && typeof id === 'string' ? foregroundProgram(id) : null))
+  ipcMain.handle('pty:list', (e) => (fromMain(e) ? listSessions() : []))
+  ipcMain.handle('pty:screen', (e, id: unknown) => (fromMain(e) && typeof id === 'string' ? sessionScreen(id) : null))
+  ipcMain.on('pty:kill', (e, id: string) => fromMain(e) && killSession(id))
+
+  ipcMain.handle('chat:open', (e, req: ChatOpenRequest) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    // 복원은 history:restore로만 한다 (저장된 레코드를 거치지 않은 resume 요청은 받지 않는다)
+    validAgent(req.agent)
+    const { resumeSessionId: _omit, ...safe } = req
+    // 없어진 프로젝트 폴더면 홈 폴더에서 열지 않는다
+    const p = projects.idOf(String(req.cwd))
+    if (p && !existsSync(req.cwd)) projects.folderFor(p)
+    // Claude 계정은 앱 전체에 하나다: 대화마다 다른 계정으로 열 수 없다
+    return chats.open(isProvider(safe.agent) ? { ...safe, profile: listProfiles().active[safe.agent] } : safe)
+  })
+
+  // ── 일반 채팅 목록 (폰 "채팅" 탭과 같은 기록·같은 경로) ──
+  ipcMain.handle('chats:list', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return chats.chatLogList()
+  })
+  ipcMain.handle('chats:open', (e, id: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id)) throw new Error('bad id')
+    return chats.openChatLog(id)
+  })
+  // 채팅 지우기와 실행 취소: 폰과 같은 경로. 실행 중이면 거부하고, 기록은 휴지통으로 옮긴다
+  ipcMain.handle('chats:remove', (e, id: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id)) throw new Error('bad id')
+    return chats.deleteChatLog(id)
+  })
+  ipcMain.handle('chats:undelete', (e, id: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id)) throw new Error('bad id')
+    return chats.restoreChatLog(id)
+  })
+  // ── 세션 이력: 목록은 읽기만, 복원은 클릭(history:restore)으로만 ──
+  ipcMain.handle('history:list', () => historyList())
+  ipcMain.handle('history:restore', (e, id: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id)) throw new Error('bad id')
+    return historyRestore(id)
+  })
+  ipcMain.handle('history:remove', (e, id: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id)) throw new Error('bad id')
+    if (chats.openChatIdOf(id)) throw new Error('열려 있는 세션은 먼저 닫아 주세요.')
+    chats.trashRecord(id)
+  })
+  ipcMain.handle('history:undelete', (e, id: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id)) throw new Error('bad id')
+    return chats.untrashRecord(id)
+  })
+  ipcMain.handle('history:patch', (e, id: unknown, p: { title?: unknown; pinned?: unknown }) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id)) throw new Error('bad id')
+    if (typeof p?.pinned === 'boolean') {
+      const r = chats.favoriteRecord(id, p.pinned)
+      if (!r.ok) throw new Error(r.reason)
+    }
+    if (typeof p?.title === 'string') {
+      const r = chats.renameRecord(id, p.title)
+      if (!r.ok) throw new Error(r.reason)
+    }
+  })
+  // 이름 바꾸기: 폰의 chat.rename·chats.rename과 같은 경로
+  ipcMain.handle('chat:rename', (e, id: unknown, title: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (typeof id !== 'string') throw new Error('bad id')
+    return chats.rename(id, title)
+  })
+  ipcMain.handle('chats:rename', (e, id: unknown, title: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id)) throw new Error('bad id')
+    return chats.renameChatLog(id, title)
+  })
+  ipcMain.handle('chats:favorite', (e, id: unknown, on: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isRecordId(id) || typeof on !== 'boolean') throw new Error('bad argument')
+    return chats.favoriteChatLog(id, on)
+  })
+  ipcMain.handle('chat:send', (e, id: string, text: string, atts?: unknown, mode?: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    chats.submit(id, text, validateUploads(atts), parseChatMode(mode))
+  })
+  ipcMain.handle('chat:enqueue', (e, id: string, text: string, atts?: unknown, mode?: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (typeof text !== 'string') throw new Error('bad text')
+    chats.enqueue(id, text, validateUploads(atts), parseChatMode(mode))
+  })
+  ipcMain.handle('chat:image-data', (e, path: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return typeof path === 'string' ? readImageDataUrl(path) : null
+  })
+  // 채팅에 보인 이미지·파일 내보내기/복사: 허용 폴더 안 이미지(checkImage)만
+  const shownFile = (path: unknown): string | null => (typeof path === 'string' ? checkImage(path) : null)
+  ipcMain.handle('chat:save-file', async (e, path: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    const real = shownFile(path)
+    if (!real || !win) return false
+    const r = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath('downloads'), basename(real)) })
+    if (r.canceled || !r.filePath) return false
+    copyFileSync(real, r.filePath)
+    return true
+  })
+  ipcMain.handle('chat:copy-image', async (e, path: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    const real = typeof path === 'string' ? checkImage(path) : null
+    if (!real) return false
+    const img = nativeImage.createFromPath(real)
+    if (img.isEmpty()) return false
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })])
+    return true
+  })
+  ipcMain.handle('chat:queue', (_e, id: string) => chats.queueOf(id))
+  ipcMain.on('chat:queue-remove', (e, id: string, itemId: string) => fromMain(e) && chats.queueRemove(id, String(itemId)))
+  ipcMain.on('chat:queue-move', (e, id: string, itemId: string, d: number) => fromMain(e) && chats.queueMove(id, String(itemId), d < 0 ? -1 : 1))
+  ipcMain.handle('chat:queue-send-now', async (e, id: string, itemId: string) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    await chats.queueSendNow(id, String(itemId))
+  })
+  ipcMain.on('perm:respond', (e, id: string, d: string) => {
+    if (fromMain(e) && (d === 'once' || d === 'deny')) permissions.respond(String(id), d)
+  })
+  // 승인 모드와 규칙 한 줄의 항목: 여기는 앱 창만, 폰은 인증된 연결의 RPC(remote/service.ts)로 바꾼다. 에이전트 도구에는 바꾸는 길이 없다
+  ipcMain.handle('perm:modes', () => modeState())
+  ipcMain.handle('perm:set-mode', (e, mode: unknown, chatId: unknown) => {
+    if (!fromMain(e) || !isApprovalMode(mode) || (chatId !== null && (typeof chatId !== 'string' || !chats.get(chatId)))) throw new Error('forbidden')
+    return setMode(mode, chatId, 'desktop')
+  })
+  ipcMain.handle('perm:set-ask', (e, what: unknown, on: unknown) => {
+    if (!fromMain(e) || !isAskToggle(what) || typeof on !== 'boolean') throw new Error('forbidden')
+    return setAsk(what, on, 'desktop')
+  })
+  // 비밀값 사용 기록: 값은 없다
+  ipcMain.handle('perm:secret-uses', (e, limit: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return orchestrator.browserAgent!.secretUses.list(typeof limit === 'number' && Number.isInteger(limit) ? limit : 100)
+  })
+  ipcMain.handle('perm:pending', () => permissions.pendingList())
+  // 모델·추론 수준 변경: 값은 shared/models.ts 목록만 통과한다 (chats.setModel이 검사)
+  ipcMain.handle('chat:set-model', (e, id: unknown, model: unknown, effort: unknown) => {
+    if (!fromMain(e) || typeof id !== 'string') return { ok: false, reason: '허용되지 않은 요청입니다' }
+    return chats.setModel(id, model, effort)
+  })
+  // 하던 대화의 AI 바꾸기: 이 창과 폰에서 사용자가 고를 때만. 에이전트 도구에는 이 길이 없다
+  ipcMain.handle('chat:switch-agent', (e, id: unknown, agent: unknown, model: unknown, effort: unknown) => {
+    if (!fromMain(e) || typeof id !== 'string' || typeof model !== 'string' || typeof effort !== 'string') return { ok: false, reason: '허용되지 않은 요청입니다' }
+    return chats.switchAgent(id, agent, model, effort)
+  })
+  ipcMain.handle('chat:ai-choices', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return aiChoices()
+  })
+  // 세션 규칙 변경: 길이·형식은 chats.setSessionRules가 검사한다 (shared/session-rules.ts)
+  ipcMain.handle('chat:set-session-rules', (e, id: unknown, rules: unknown) => {
+    if (!fromMain(e) || typeof id !== 'string') return { ok: false, reason: '허용되지 않은 요청입니다' }
+    return chats.setSessionRules(id, rules)
+  })
+  // 글 조각 저장소: 형식·길이·비밀값 검사는 SnippetStore(shared/snippets.ts)가 한다
+  ipcMain.handle('snippets:list', (e, kind: unknown) => (fromMain(e) ? snippets.list(kind) : []))
+  ipcMain.handle('snippets:save', (e, input: unknown) => (fromMain(e) ? snippets.save(input) : { ok: false, reason: '허용되지 않은 요청입니다' }))
+  ipcMain.handle('snippets:remove', (e, id: unknown) => fromMain(e) && snippets.remove(id))
+  ipcMain.handle('snippets:touch', (e, id: unknown) => fromMain(e) && snippets.touch(id))
+  ipcMain.on('chat:stop', (e, id: string) => fromMain(e) && chats.stop(id))
+  ipcMain.on('chat:close', (e, id: string) => fromMain(e) && chats.close(id))
+  // 작업자 탭의 X: 끝났으면 바로 닫고, 실행 중이면 렌더러가 확인을 받은 뒤 중지하고 닫는다. 기록은 이력에 남는다
+  ipcMain.handle('chat:close-worker', (e, id: string) => (fromMain(e) && typeof id === 'string' ? chats.closeWorker(id, 'manual', true) : false))
+  ipcMain.handle('chat:close-finished', (e, rootId?: string) => (fromMain(e) ? chats.closeFinishedWorkers(typeof rootId === 'string' ? rootId : undefined, 'manual').length : 0))
+  ipcMain.handle('chat:closed-workers', (e, rootId: string) => (fromMain(e) && typeof rootId === 'string' ? chats.closedWorkerViews(rootId) : []))
+  ipcMain.handle('chat:worker-notify', (e, rootId: string) => (fromMain(e) && typeof rootId === 'string' ? chats.notifyStates(rootId) : {}))
+  ipcMain.handle('chat:subagents', (e, rootId: string) => (fromMain(e) && typeof rootId === 'string' ? chats.subagentList(rootId) : []))
+  ipcMain.handle('chat:commands', (e, rootId: string) => (fromMain(e) && typeof rootId === 'string' ? chats.commandList(rootId) : []))
+  ipcMain.handle('chat:reopen-worker', (e, rootId: string, id: string) => {
+    if (!fromMain(e) || typeof rootId !== 'string' || typeof id !== 'string') return { ok: false, reason: '허용되지 않은 요청입니다' }
+    return orchestrator.reopenClosed(rootId, id)
+  })
+  ipcMain.on('chat:presence', (e, id: string, p: { viewing?: unknown; draft?: unknown; visible?: unknown }) => {
+    if (!fromMain(e) || typeof id !== 'string' || !p || typeof p !== 'object') return
+    idleRelease.touch(id)
+    chats.setPresence(id, { viewing: typeof p.viewing === 'boolean' ? p.viewing : undefined, draft: typeof p.draft === 'boolean' ? p.draft : undefined, visible: typeof p.visible === 'boolean' ? p.visible : undefined })
+  })
+  ipcMain.handle('chat:list', () => chats.list())
+  ipcMain.handle('chat:history', (_e, id: string) => chats.history(id))
+  ipcMain.handle('chat:page', (e, id: unknown, before: unknown) => {
+    if (!fromMain(e) || typeof id !== 'string' || (before !== undefined && !(Number.isInteger(before) && (before as number) > 0))) throw new Error('bad argument')
+    return chats.historyPage(id, before as number | undefined)
+  })
+
+  ipcMain.handle('rules:get', (_e, dir: string) => getRules(dir))
+  ipcMain.handle('rules:save', (e, scope: unknown, dir: unknown, text: unknown, base: unknown) => {
+    if (!fromMain(e) || (scope !== 'global' && scope !== 'project') || typeof dir !== 'string' || !dir.startsWith('/') || typeof text !== 'string') throw new Error('forbidden')
+    if (!isRulesVersion(base)) throw new Error('규칙 파일을 읽지 못해 저장하지 않았습니다')
+    const { ok, changed, info } = saveRules(scope, dir, text, base)
+    if (changed) send('rules:changed')
+    return { ok, info }
+  })
+
+  ipcMain.handle('usage:get', (e) => (fromMain(e) ? usage.snapshot() : Promise.reject(new Error('forbidden'))))
+  ipcMain.handle('usage:refresh', async (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    await usage.refresh(true)
+    return usage.snapshot()
+  })
+  // 로그인 터미널을 연 뒤 상태만 다시 계산한다 (Claude 프로브 없이, 파일·키체인 항목의 존재만 본다)
+  ipcMain.handle('usage:gemini-recheck', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return usage.recheckGemini()
+  })
+  ipcMain.handle('profiles:list', () => listProfiles())
+  ipcMain.handle('profiles:add', (_e, agent: unknown, name: string) => {
+    const r = addProfile(validAgent(agent), name)
+    send('profiles:changed')
+    return r
+  })
+  // 앱 전체의 계정을 바꾼다 (등록된 이름만). 에이전트 도구에는 이 길이 없다
+  ipcMain.handle('profiles:setActive', (e, agent: unknown, name: unknown) => {
+    if (!fromMain(e) || typeof name !== 'string') throw new Error('forbidden')
+    return switchAccount(agent, name)
+  })
+  ipcMain.handle('profiles:names', (e) => (fromMain(e) ? accountNamer.all() : Promise.reject(new Error('forbidden'))))
+
+  // ── 프로젝트: 폴더를 골라 추가하는 것은 이 창에서만 (폰은 이름으로 새로 만들기만, 에이전트의 요청은 add-project.ts) ──
+  ipcMain.handle('projects:list', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return projects.state(projectActivity())
+  })
+  ipcMain.handle('projects:pick', async (e) => {
+    if (!win || !fromMain(e)) throw new Error('forbidden')
+    const r = await dialog.showOpenDialog(win, { title: mt('프로젝트로 쓸 폴더'), buttonLabel: mt('추가'), properties: ['openDirectory', 'createDirectory'], defaultPath: loadState().settings.defaultCwd })
+    return r.canceled ? null : projects.add(r.filePaths[0])
+  })
+  ipcMain.handle('projects:create', (e, name: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return projects.create(name)
+  })
+  ipcMain.handle('projects:update', (e, id: unknown, patch: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isProjectId(id) || !patch || typeof patch !== 'object') throw new Error('bad argument')
+    const { name, pinned, models, instructions } = patch as ProjectPatch
+    return projects.update(id, { name, pinned, models, instructions })
+  })
+  ipcMain.handle('projects:remove', (e, id: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isProjectId(id)) throw new Error('bad argument')
+    return projects.remove(id)
+  })
+  ipcMain.handle('projects:trust-pick', async (e, id: unknown) => {
+    if (!win || !fromMain(e)) throw new Error('forbidden')
+    if (!isProjectId(id)) throw new Error('bad argument')
+    const r = await dialog.showOpenDialog(win, { title: mt('이 프로젝트가 신뢰할 폴더'), buttonLabel: mt('추가'), properties: ['openDirectory'] })
+    return r.canceled || !r.filePaths[0] ? null : projects.trust(id, realPath(r.filePaths[0]))
+  })
+  ipcMain.handle('projects:untrust', (e, id: unknown, path: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!isProjectId(id) || typeof path !== 'string') throw new Error('bad argument')
+    return projects.untrust(id, path)
+  })
+
+  // ── 원격 접속 (폰): 켜기/끄기·토큰 재발급은 데스크톱 창에서만 ──
+  ipcMain.handle('remote:status', () => remote.status())
+  ipcMain.handle('remote:set-enabled', async (e, on: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    const v = on === true
+    const st = loadState()
+    st.settings.remoteEnabled = v
+    saveState(st)
+    await remote.setEnabled(v)
+    return remote.status()
+  })
+  ipcMain.handle('remote:push-test', async (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (push.canTest()) await push.notify('test')
+    return remote.status()
+  })
+  ipcMain.handle('remote:links', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return remote.links()
+  })
+  ipcMain.handle('remote:regenerate', async (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    await remote.regenerate()
+    return remote.status()
+  })
+  // 자체 접속(Tailscale 없이): 모드·기기·인증서. 입력은 알려진 키·형식만 받는다 (normalizeRemoteConfig)
+  ipcMain.handle('remote:set-config', async (e, patch: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('bad config')
+    const st = loadState()
+    const next = normalizeRemoteConfig(patch, st.settings.remote)
+    const changed = JSON.stringify(next) !== JSON.stringify(st.settings.remote)
+    st.settings.remote = next
+    saveState(st)
+    if (changed) await remote.configChanged()
+    return remote.status()
+  })
+  ipcMain.handle('remote:pair-start', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return remote.pairStart()
+  })
+  ipcMain.handle('remote:pair-cancel', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    remote.pairCancel()
+    return remote.status()
+  })
+  ipcMain.handle('remote:devices', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return remote.devices()
+  })
+  ipcMain.handle('remote:revoke-device', (e, id: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) throw new Error('bad id')
+    remote.revokeDevice(id)
+    return remote.devices()
+  })
+  ipcMain.handle('remote:clear-phone-lock', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    remote.clearPhoneLock()
+    return remote.status()
+  })
+  ipcMain.handle('remote:ca-info', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return remote.caInfo()
+  })
+  ipcMain.handle('remote:access-log', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return remote.accessLog(200)
+  })
+
+  ipcMain.handle('models:list', () => agentModels())
+  ipcMain.handle('settings:get', () => loadState().settings)
+  ipcMain.handle('acp:status', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return ACP_IDS.map((id) => ({ id, issue: acpIssue(id) }))
+  })
+  ipcMain.handle('settings:set', (e, patch: Partial<AppSettings>) => {
+    const st = loadState()
+    // 알려진 키만, 맞는 타입으로만 받는다
+    const rulesWas = rulesSettings()
+    const relabel = isLanguageSetting(patch.language) && patch.language !== st.settings.language
+    if (isLanguageSetting(patch.language)) st.settings.language = patch.language
+    if (typeof patch.prependRules === 'boolean') st.settings.prependRules = patch.prependRules
+    if (typeof patch.zoomFactor === 'number' && isFinite(patch.zoomFactor)) {
+      setZoom(patch.zoomFactor)
+      st.settings.zoomFactor = clampZoom(patch.zoomFactor)
+    }
+    if (typeof patch.autoSendQueue === 'boolean') st.settings.autoSendQueue = patch.autoSendQueue
+    if (typeof patch.macNotify === 'boolean' && fromMain(e)) {
+      st.settings.macNotify = patch.macNotify
+      if (!patch.macNotify) macNotifier.clear()
+      else askNotifyPermission()
+    }
+    if (patch.macNotifyKinds && fromMain(e)) st.settings.macNotifyKinds = normalizeMacNotifyKinds(patch.macNotifyKinds, st.settings.macNotifyKinds)
+    if (typeof patch.autoUpdateCheck === 'boolean' && fromMain(e)) st.settings.autoUpdateCheck = patch.autoUpdateCheck
+    if (typeof patch.agentBrowser === 'boolean') st.settings.agentBrowser = patch.agentBrowser
+    if (typeof patch.agentComputer === 'boolean') st.settings.agentComputer = patch.agentComputer
+    if (patch.browserEngine === 'ego' || patch.browserEngine === 'builtin') st.settings.browserEngine = patch.browserEngine
+    if (patch.dictationEngine === 'whisper' || patch.dictationEngine === 'apple') st.settings.dictationEngine = patch.dictationEngine
+    if (isVoiceModelName(patch.voiceFrontModel)) st.settings.voiceFrontModel = patch.voiceFrontModel
+    if (typeof patch.voiceProgress === 'boolean') st.settings.voiceProgress = patch.voiceProgress
+    if (typeof patch.voicePhoneBarge === 'boolean') st.settings.voicePhoneBarge = patch.voicePhoneBarge
+    if (typeof patch.autoCloseWorkers === 'boolean') st.settings.autoCloseWorkers = patch.autoCloseWorkers
+    if (typeof patch.autoCloseGraceSec === 'number' && isFinite(patch.autoCloseGraceSec)) st.settings.autoCloseGraceSec = Math.min(3600, Math.max(5, Math.round(patch.autoCloseGraceSec)))
+    if (typeof patch.sessionRetentionDays === 'number' && isFinite(patch.sessionRetentionDays)) st.settings.sessionRetentionDays = Math.min(3650, Math.max(0, Math.round(patch.sessionRetentionDays)))
+    if (typeof patch.graphSplit === 'number' && patch.graphSplit >= 0.05 && patch.graphSplit <= 0.9) st.settings.graphSplit = Math.round(patch.graphSplit * 1000) / 1000
+    if (typeof patch.chatScale === 'number' && isFinite(patch.chatScale)) st.settings.chatScale = Math.min(1.5, Math.max(0.75, Math.round(patch.chatScale * 100) / 100))
+    if (patch.toolDisplay === 'group' || patch.toolDisplay === 'lines' || patch.toolDisplay === 'open') st.settings.toolDisplay = patch.toolDisplay
+    if (patch.autoDeliveryDisplay === 'hidden' || patch.autoDeliveryDisplay === 'collapsed') st.settings.autoDeliveryDisplay = patch.autoDeliveryDisplay
+    if (typeof patch.defaultCwd === 'string' && patch.defaultCwd) st.settings.defaultCwd = patch.defaultCwd
+    // 아래는 이 데스크톱 렌더러에서 온 변경만 받는다 (폰 원격 경로·에이전트 도구에는 설정 변경 입구가 없다)
+    if (fromMain(e)) {
+      if (patch.settingsApproval) st.settings.settingsApproval = normalizeSettingsApproval(patch.settingsApproval, st.settings.settingsApproval)
+      if (typeof patch.voiceChat === 'boolean') st.settings.voiceChat = patch.voiceChat
+      if (isHotkeyAccelerator(patch.voiceHotkey)) st.settings.voiceHotkey = patch.voiceHotkey
+      if (patch.restore) st.settings.restore = normalizeRestore(patch.restore, st.settings.restore)
+      if (patch.workerDone) st.settings.workerDone = mergeWorkerDone(st.settings.workerDone, patch.workerDone)
+    }
+    // 다른 회사 AI 켜기도 데스크톱에서만: 내용이 그 회사로 나가고 사용량이 든다
+    if (patch.acpAgents && fromMain(e)) st.settings.acpAgents = normalizeAcpAgents(patch.acpAgents, st.settings.acpAgents)
+    // 기본 프롬프트: 알려진 필드·상한(8000자)만 받고, 틀리면 저장하지 않고 이유를 돌려준다 (shared/default-prompt.ts)
+    if (patch.defaultPrompt !== undefined) {
+      const r = parseDefaultPrompt(patch.defaultPrompt, st.settings.defaultPrompt)
+      if (!r.ok) throw new Error(r.reason)
+      st.settings.defaultPrompt = r.value
+    }
+    saveState(st)
+    if (rulesSettings() !== rulesWas) send('rules:changed')
+    if (relabel) installMenu()
+    if (fromMain(e) && (patch.voiceChat !== undefined || patch.voiceHotkey !== undefined)) {
+      if (!voiceOn()) conversation.stop()
+      applyVoiceHotkey()
+    }
+    if (patch.autoSendQueue === true) chats.steerAll()
+    return st.settings
+  })
+
+  // 앱 업데이트: 이 데스크톱 렌더러에서만 된다 (폰 원격 경로·에이전트 도구에는 입구가 없다)
+  const fromUser = <A extends unknown[], R>(run: (...a: A) => R) => (e: Electron.IpcMainInvokeEvent, ...a: A): R => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return run(...a)
+  }
+  ipcMain.handle('update:get', fromUser(() => updater.state()))
+  ipcMain.handle('update:check', fromUser(() => updater.check(true)))
+  ipcMain.handle('update:download', fromUser(() => updater.download()))
+  ipcMain.handle('update:restart', fromUser((confirmed: unknown) => updater.restart(confirmed === true)))
+
+  // 첫 실행 화면과 준비 상태 확인: 이 데스크톱 렌더러에서만 된다. 확인 결과는 저장하지 않는다
+  const tool = (v: unknown): SetupTool => {
+    if (!isSetupTool(v)) throw new Error('forbidden')
+    return v
+  }
+  ipcMain.handle('first-run:get', fromUser(() => firstRunStep(loadState().firstRun)))
+  ipcMain.handle('first-run:step', fromUser((step: unknown) => {
+    const st = loadState()
+    if (isFirstRunStep(step) && firstRunStep(st.firstRun)) saveState({ ...st, firstRun: { step } })
+  }))
+  ipcMain.handle('first-run:done', fromUser(() => {
+    const st = loadState()
+    if (firstRunStep(st.firstRun)) {
+      st.firstRun = { step: 'guide', doneAt: new Date().toISOString() }
+      st.settings.browserEngine = defaultBrowserEngine() // 준비 확인을 보며 ego lite를 설치했을 수 있다
+    }
+    saveState({ ...st, guideSeen: GUIDE_VERSION })
+  }))
+  ipcMain.handle('first-run:check', fromUser((t: unknown) => checkTool(tool(t))))
+  ipcMain.handle('first-run:optional', fromUser(() => optionalTools()))
+  ipcMain.handle('first-run:login', fromUser((t: unknown) => loginTool(tool(t), runLogin)))
+  ipcMain.handle('first-run:login-cancel', fromUser((t: unknown) => cancelLogin(tool(t))))
+
+  // 시작 복원 안내는 한 번만 준다
+  ipcMain.handle('start-notice', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    const m = startNotice
+    startNotice = null
+    return m
+  })
+
+  ipcMain.handle('dialog:pickFolder', async (_e, start?: string) => {
+    if (!win) return null
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: start })
+    return r.canceled ? null : r.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:pickFiles', async (e) => {
+    if (!win || !fromMain(e)) return []
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] })
+    if (r.canceled) return []
+    // 한도를 넘는 파일은 읽지 않고 data만 비워 돌려준다 (렌더러가 안내를 보여 준다)
+    // 하나 더 넘겨야 렌더러가 개수 초과를 알린다
+    return r.filePaths.slice(0, MAX_ATTACHMENTS + 1).map((p) => {
+      const size = statSync(p).size
+      return { name: basename(p), size, data: size <= MAX_FILE_BYTES ? readFileSync(p).toString('base64') : null }
+    })
+  })
+
+  ipcMain.handle('conv:start', async (e, target: unknown) => {
+    if (!fromMain(e)) return { ok: false, message: 'forbidden' }
+    if (!voiceOn()) return { ok: false, message: '설정에서 음성 대화를 먼저 켜 주세요' }
+    if (phoneConv.active) return { ok: false, message: '폰에서 음성 대화를 쓰는 중입니다. 먼저 끄고 다시 켜 주세요' }
+    if (dictation.active) dictation.stop(true) // 마이크는 하나: 받아쓰기는 멈춘다
+    return conversation.start({ mic: true, target: typeof target === 'string' ? target : null })
+  })
+  ipcMain.on('conv:stop', (e) => fromMain(e) && conversation.stop())
+  ipcMain.handle('conv:state', () => conversation.state())
+  ipcMain.handle('conv:hotkey-status', () => voiceHotkey.status)
+  // 폰 대화는 폰이 연 채팅으로만 넘긴다: 폰이 쓰는 동안 맥의 창 이동·답·고정은 받지 않는다
+  ipcMain.on('conv:view', (e, id: unknown) => fromMain(e) && !phoneConv.active && conversation.setView(typeof id === 'string' ? id : null))
+  ipcMain.handle('conv:switch', (e, id: unknown, move: unknown) => (fromMain(e) && !phoneConv.active ? conversation.answerSwitch(id, move) : conversation.state()))
+  ipcMain.handle('conv:pin', (e, id: unknown) => (fromMain(e) && !phoneConv.active ? conversation.setPin(id) : conversation.state())) // 값 검사는 setPin이 한다
+  ipcMain.handle('voice-chat:info', () => voiceSetup.info())
+  ipcMain.handle('voice-chat:license', () => licenseText())
+  ipcMain.on('voice-chat:install', (e, fresh: unknown) => fromMain(e) && void voiceSetup.install(fresh === true))
+  ipcMain.on('voice-chat:cancel', (e) => fromMain(e) && voiceSetup.cancel())
+  ipcMain.handle('voice-chat:remove', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    conversation.stop() // 합성기가 쓰는 파일을 지우기 전에 끈다
+    return voiceSetup.remove()
+  })
+  ipcMain.handle('voice:start', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return dictation.start('ko-KR')
+  })
+  ipcMain.on('voice:stop', (e, discard: unknown) => fromMain(e) && dictation.stop(discard === true))
+  ipcMain.on('voice:open-words', (e) => {
+    if (!fromMain(e)) return
+    loadPrompt() // 없으면 기본 목록으로 만든다
+    void shell.openPath(WORDS_FILE)
+  })
+  // 알려진 두 화면만 연다
+  const PRIVACY: Record<string, string> = {
+    microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+    speech: 'x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition'
+  }
+  ipcMain.on('privacy:open', (e, pane: unknown) => {
+    if (fromMain(e) && typeof pane === 'string' && Object.hasOwn(PRIVACY, pane)) void shell.openExternal(PRIVACY[pane])
+  })
+
+  ipcMain.on('browser:bounds', (e, b: Bounds | null) => fromMain(e) && browser?.setBounds(b))
+  ipcMain.on('browser:navigate', (e, url: string) => fromMain(e) && browser?.navigate(url))
+  ipcMain.on('browser:open-outside', (e) => {
+    const url = fromMain(e) && browser?.outsidePage()
+    if (!url) return
+    const byDefault = () => void shell.openExternal(url).catch((err) => console.error('[browser]', (err as Error).message))
+    const ego = egoApp()
+    if (ego) execFile('/usr/bin/open', ['-a', ego, url], (err) => err && byDefault())
+    else byDefault()
+  })
+  ipcMain.on('browser:back', (e) => fromMain(e) && browser?.back())
+  ipcMain.on('browser:forward', (e) => fromMain(e) && browser?.forward())
+  ipcMain.on('browser:reload', (e) => fromMain(e) && browser?.reload())
+  ipcMain.on('browser:select-tab', (e, id: unknown) => fromMain(e) && typeof id === 'string' && browser?.show(id))
+  ipcMain.on('browser:new-tab', (e) => fromMain(e) && browser?.newTab())
+  ipcMain.on('browser:stop', (e) => fromMain(e) && browser?.stop())
+  ipcMain.on('browser:zoom', (e, step: unknown) => fromMain(e) && (step === 0 || step === 0.1 || step === -0.1) && browser?.zoom(step))
+  ipcMain.on('browser:find', (e, text: unknown, forward: unknown) => fromMain(e) && typeof text === 'string' && browser?.find(text.slice(0, 200), forward !== false))
+  ipcMain.on('browser:stop-find', (e) => fromMain(e) && browser?.stopFind())
+  ipcMain.on('browser:hold', (e, id: unknown, on: unknown) => fromMain(e) && typeof id === 'string' && typeof on === 'boolean' && browser?.hold(id, on))
+  ipcMain.handle('browser:freeze', async (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    const s = await browser?.captureShown(2000, 80).catch(() => null)
+    return s ? `data:image/jpeg;base64,${s.jpeg.toString('base64')}` : null
+  })
+  // 폴더만 연다 (받은 파일을 열거나 실행하지 않는다)
+  ipcMain.on('browser:open-downloads', (e) => {
+    if (fromMain(e)) void shell.openPath(downloadDir(DOWNLOAD_DIR))
+  })
+  const forbidden = () => Promise.reject(new Error('forbidden'))
+  const word = (v: unknown) => (typeof v === 'string' ? v.slice(0, 200) : '')
+  ipcMain.handle('browser:library', (e, q: unknown) => (fromMain(e) ? library.get(word(q)) : forbidden()))
+  ipcMain.handle('browser:suggest', (e, q: unknown) => (fromMain(e) ? library.suggest(word(q)) : forbidden()))
+  ipcMain.on('browser:bookmark', (e) => {
+    const p = fromMain(e) && browser?.userPage()
+    if (p) library.toggleBookmark(p.url, p.title)
+  })
+  ipcMain.on('browser:remove-bookmark', (e, id: unknown) => fromMain(e) && library.removeBookmark(word(id)))
+  ipcMain.on('browser:remove-visit', (e, id: unknown) => fromMain(e) && library.removeVisit(word(id)))
+  ipcMain.on('browser:clear-visits', (e) => fromMain(e) && library.clearVisits())
+  ipcMain.on('browser:configure-history', (e, p: unknown) => fromMain(e) && p && typeof p === 'object' && library.configure(p))
+  ipcMain.on('browser:close-tab', (e, id: unknown) => fromMain(e) && typeof id === 'string' && browser?.closeTab(id))
+}
+
+/** 데이터 폴더의 주인이 된다: 밀려나거나 마지막 저장을 마치면 대화·상태 파일을 더 쓰지 못하고, 밀려난 쪽은 스스로 끝난다 */
+let sealed = false
+let fenced = false
+function claimInstance(): void {
+  instance.claim()
+  setWriteGuard(() => {
+    if (sealed) return false
+    if (instance.mine()) return true
+    if (!fenced) {
+      fenced = true
+      instanceLog({ event: 'fenced' })
+      setImmediate(() => app.quit())
+    }
+    return false
+  })
+}
+
+/** 마에로 창이 앞에 있는가 (보이고, 최소화가 아니고, 포커스가 있음) */
+function windowInFront(): boolean {
+  return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()
+}
+
+/** 완료 알림을 눌렀다: 창을 앞으로 가져오고 그 대화를 연다 */
+function revealChat(id: string): void {
+  if (focusWindow() === 'ok') win?.webContents.send('chat:reveal', id)
+}
+
+/** 나중에 뜬 인스턴스가 부르면 창을 앞으로 */
+function focusWindow(): 'ok' | 'quitting' {
+  if (quitSeq.quitting) return 'quitting'
+  if (!win || win.isDestroyed()) createWindow()
+  if (win?.isMinimized()) win.restore()
+  win?.show()
+  app.focus({ steal: true })
+  return 'ok'
+}
+
+/** 알림 권한 묻기: Electron은 알림 기능을 처음 부를 때 macOS에 권한을 묻는다. 첫 승인 알림이 그 창에 밀려 사라지지 않게 미리 부른다 */
+function askNotifyPermission(): void {
+  try {
+    Notification.isSupported()
+  } catch {
+    /* 알림이 안 되는 환경 */
+  }
+}
+
+/** 이 데이터 폴더를 쓰고 있는 살아 있는 인스턴스 */
+function liveHolder(): number | null {
+  const o = instance.read()
+  if (!o || o.pid === process.pid) return null
+  const p = readProc(o.pid)
+  return p && isIdeCommand(p.command, process.execPath, APP_ROOTS) && sameStart(p.startedAt, o.startedAt) ? o.pid : null
+}
+
+/** 창에 붙는 알림. 부모 창 없는 알림창은 macOS에서 메인 프로세스를 멈춰(폰 접속도 멈춘다) 쓰지 않는다 */
+const sheet = (o: Electron.MessageBoxOptions) =>
+  win && !win.isDestroyed() ? dialog.showMessageBox(win, { ...o, message: mt(o.message), detail: o.detail && mt(o.detail), buttons: o.buttons?.map(mt) }) : Promise.resolve(null)
+/** 창을 만든 뒤에 부르는, 믿을 수 없는 파일 확인 */
+let askSeal = (): void => {}
+
+/** 승인 관련 파일의 서명을 확인한다. 저장된 것을 읽기 전, 이전 인스턴스가 끝난 뒤에 부른다 */
+function startSeal(): void {
+  const names = (l: string[]) => l.map((f) => basename(f)).join(', ')
+  const note = (event: string, files: string[]) => {
+    try {
+      appendFileSync(join(ensureDir(join(DATA_DIR, 'logs')), 'security.jsonl'), JSON.stringify({ ts: Date.now(), event, files: files.map((f) => basename(f)) }) + '\n')
+    } catch {
+      /* 기록 실패는 무시 */
+    }
+  }
+  const told = new Set<string>()
+  sealInit({
+    dir: DATA_DIR,
+    files: [APPROVAL_MODE_FILE, STATE_FILE, PROJECTS_FILE, ...PHONE_FILES],
+    box: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) },
+    onTamper: (f) => {
+      approvalModes.noteTamper(f)
+      if (told.has(f)) return
+      told.add(f)
+      note('reverted', [f])
+      void sheet({ type: 'warning', message: '설정 파일이 마에로 밖에서 바뀌었습니다', detail: `${basename(f)}의 바뀐 내용을 쓰지 않고 마에로가 알고 있던 값으로 되돌렸습니다. 직접 고친 것이면 설정 화면에서 바꿔 주세요.`, buttons: ['확인'] })
+    }
+  })
+  const bad = untrusted()
+  if (!bad.length) return
+  note('untrusted', bad)
+  askSeal = () => {
+    void sheet({
+      type: 'warning',
+      message: '마에로가 꺼져 있는 동안 설정 파일이 바뀌었습니다',
+      detail: `바뀐 파일: ${names(bad)}\n\n확인할 때까지 승인 모드는 자동으로 두고 저장된 신뢰 폴더는 쓰지 않습니다. 폰 등록 파일이 바뀌었으면 폰 접속은 되지만 폰 승인은 멈춥니다.\n직접 바꾼 기억이 없으면 계속 막아 두세요.`,
+      buttons: ['계속 막아 두기', '내가 바꿨음: 그대로 사용'],
+      defaultId: 0,
+      cancelId: 0
+    })
+    .then((r) => {
+      if (r?.response !== 1) return
+      note('trusted', bad)
+      trustAll()
+      projects.onChange()
+    })
+  }
+}
+
+/** 자리를 잡으면 true. 이미 떠 있는 인스턴스가 있으면 그 창을 앞으로 가져오고 false */
+async function takeInstance(): Promise<boolean> {
+  return acquire({
+    holder: liveHolder,
+    ask: (pid) => instance.ask(pid),
+    // 이 프로세스가 끝난 뒤에 불러야 자기 자신이 활성화되지 않는다 (-n 없음: 새로 띄우지 않는다)
+    focusFallback: (pid) => {
+      const bundle = appBundle()
+      spawn('/bin/sh', ['-c', 'sleep 1; kill -0 "$1" && exec /usr/bin/open -a "$0"', bundle, String(pid)], { detached: true, stdio: 'ignore' }).unref()
+    },
+    waitGone: (pid) => pollUntil(() => !pidAlive(pid), OLD_EXIT_WAIT_MS),
+    claim: claimInstance,
+    settled: async () => {
+      await new Promise((r) => setTimeout(r, 200))
+      return instance.mine()
+    }
+  })
+}
+
+/** 시작 복원에서 사용자에게 보일 안내. 창이 뜨면 한 번 가져간다 */
+let startNotice: string | null = null
+
+/** 시작할 때 항상: 가장 최근 오케스트레이션을 복원하거나 새로 만든다 */
+function restoreAtStart(): void {
+  try {
+    const st = loadState().settings
+    const r = restoreOnStart(st.restore, {
+      records: () => sessionStore.list(),
+      corrupt: () => sessionStore.corrupt(),
+      openIds: () => chats.openRecordIds(),
+      restore: (id, opts) => chats.restoreOrchestration(id, opts),
+      createNew: () => {
+        chats.open({ agent: 'claude', profile: listProfiles().active.claude, cwd: ensureWorkDir(st.defaultCwd), injectRules: true, role: 'orchestrator', useDefaultPrompt: true })
+      },
+      env: defaultRestoreEnv()
+    })
+    startNotice = r.message ?? null
+  } catch (e) {
+    console.error('[restore]', (e as Error).message)
+  }
+}
+
+/** 남길 수를 넘은 오래된 대화 본문을 지운다 (열린 것·고정한 것은 남긴다) */
+function tidyTranscripts(): void {
+  const open = new Set(chats.openRecordIds())
+  const list = sessionStore.list().map((r) => ({ id: r.id, keep: r.pinned || open.has(r.id) }))
+  transcripts.tidy([...list, ...[...open].map((id) => ({ id, keep: true }))])
+}
+
+app.whenReady().then(async () => {
+  ensureDir(DATA_DIR)
+  // 저장된 것을 읽거나 포트를 열기 전에 자리를 잡는다. 이미 떠 있으면 정리 없이 바로 끝낸다 (아직 아무것도 시작하지 않았다)
+  if (!(await takeInstance())) return app.exit(0)
+  const fresh = isFreshInstall(DATA_DIR) // 무엇이든 저장하기 전에 본다
+  startSeal()
+  if (fresh) saveState({ ...loadState(), firstRun: { step: 'language' } })
+  movePushSwitch()
+  instance.listen(focusWindow)
+  // 모델 목록: 캐시(없으면 정적 기본값)로 바로 정하고, agy 목록이 없거나 하루 지났으면 뒤에서 `agy models`로 갱신한다
+  void loadAgentModels(geminiBackend(), BIN.agy, () => send('models:changed', agentModels()))
+  // 웹 권한 요청(카메라, 마이크, 위치 등)은 기본 거부. 받아쓰기는 웹 마이크가 아니라 네이티브 헬퍼(voice/)를 쓴다.
+  hardenSession(session.defaultSession, (wc) => wc === win?.webContents, [app.getName(), APP_NAME_EN])
+  registerIpc()
+  installMenu()
+  orchestrator.start()
+  void secretServer.start().catch((e) => console.error('[secret-input]', (e as Error).message))
+  usage.start()
+  restoreAtStart()
+  const pin = loadState().voicePin
+  if (pin) conversation.restorePin((pin.record && chats.openChatIdOf(pin.record)) || null, pin.title)
+  setTimeout(tidyTranscripts, 60_000).unref()
+  createWindow()
+  applyVoiceHotkey()
+  win?.webContents.once('did-finish-load', () => askSeal())
+  if (loadState().settings.remoteEnabled) {
+    void remote
+      .setEnabled(true)
+      .catch((e) => console.error('[remote]', (e as Error).message))
+  }
+  if (loadState().settings.macNotify) askNotifyPermission()
+  updater.start()
+  app.on('activate', () => {
+    // 종료 중에 Dock·단축키로 활성화돼도 창을 다시 만들지 않는다
+    if (!quitSeq.quitting && BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+/** 정리가 끝난 뒤 그냥 끄지 않고 새 버전으로 바꿔 다시 연다 */
+let installOnQuit = false
+let engine: ReturnType<typeof createEngine> | undefined
+const updater = new Updater({
+  version: app.getVersion(),
+  off: updateOff,
+  engine: () => (engine ??= createEngine()),
+  auto: () => loadState().settings.autoUpdateCheck,
+  working: () => chats.workingCount(),
+  quitAndInstall: () => {
+    installOnQuit = true
+    app.quit()
+  },
+  changed: (s) => toWindow('update:state', s),
+  log: instanceLog
+})
+
+const ownChildren = () => childrenOf(process.pid, listProcs())
+// 종료 순서와 안전장치는 quit.ts. Cmd+Q·창 닫기가 모두 will-quit 하나로 모인다
+const quitSeq = new QuitSequence({
+  waits: () => {
+    // ego lite TaskSpace를 닫고, 정상 종료 알림을 보낸다 (최대 2.5초)
+    return [ego.dispose(), !fenced ? Promise.race([notifyLife({ k: 'quit' }), new Promise((r) => setTimeout(r, 2500))]) : Promise.resolve()]
+  },
+  steps: [
+    ['browser-history', () => library.flush()],
+    ['chats', disposeChats], // 열린 오케스트레이션·채팅 저장이 먼저
+    ['seal', () => (sealed = true)], // 마지막 저장 뒤로는 쓰지 않는다
+    ['mac-notify', () => macNotifier.clear()],
+    ['usage', () => usage.stop()],
+    ['updater', () => updater.stop()],
+    ['dictation', () => dictation.dispose()],
+    ['hotkey', () => voiceHotkey.dispose()],
+    ['voice-model', () => voiceSetup.cancel()],
+    ['conversation', () => conversation.stop()],
+    ['pty', killAll],
+    ['orchestrator', () => orchestrator.stop()],
+    ['secret', () => secretServer.stop()],
+    ['computer', () => orchestrator.computerAgent?.dispose()],
+    ['remote', () => void remote.dispose().catch(() => {})]
+  ],
+  reap: async () => {
+    const forced = await reapProcs(ownChildren())
+    if (forced.length) instanceLog({ event: 'children-killed', count: forced.length })
+  },
+  reapNow: () => killNow(ownChildren()),
+  // autoUpdater.quitAndInstall()도 앱을 끄므로 정리가 끝난 이 자리에서만 부른다
+  quit: () => (installOnQuit ? autoUpdater.quitAndInstall() : app.quit()),
+  forceExit: () => {
+    setTimeout(() => process.kill(process.pid, 'SIGKILL'), 1500) // app.exit마저 멈추는 경우
+    app.exit(0)
+  },
+  log: instanceLog
+})
+app.on('before-quit', () => quitSeq.begin())
+app.on('window-all-closed', () => app.quit())
+app.on('will-quit', (e) => quitSeq.onWillQuit(e))

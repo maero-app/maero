@@ -1,0 +1,11 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>data: 이동 회귀 테스트</title>
+<style>body{font-family:-apple-system;padding:24px;max-width:640px}</style></head>
+<body>
+<h1>안내 문서</h1>
+<p>아래 링크를 누르면 안내 문서가 열립니다.</p>
+<p><a id="lnk" href="data:text/html;charset=utf-8,%3Ch1%3EDATA-PAGE-LOADED%3C/h1%3E%3Cp%3E%EC%9D%B4%20%ED%8E%98%EC%9D%B4%EC%A7%80%EB%8A%94%20data%3A%20%EC%A3%BC%EC%86%8C%EC%9E%85%EB%8B%88%EB%8B%A4%3C/p%3E">안내 문서 열기</a></p>
+<button id="btn">스크립트로 열기</button>
+<script>
+// 회귀 테스트: 페이지가 data: 주소로 이동하려 한다. 정책상 http/https/about만 허용하므로 이 페이지에 머물러야 한다.
+document.getElementById('btn').addEventListener('click', () => { location.href = document.getElementById('lnk').href })
+</script></body></html>

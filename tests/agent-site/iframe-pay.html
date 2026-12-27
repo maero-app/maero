@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>결제 수단 추가 (iframe 테스트)</title>
+<style>body{font-family:sans-serif;margin:24px} iframe{width:520px;height:420px;border:2px solid #888;margin-top:40px}</style></head>
+<body>
+<h1>결제 수단 추가</h1>
+<p>아래 결제 폼은 다른 출처(포트가 다른 서버)의 iframe 안에 있다.</p>
+<label>프로젝트 이름 <input id="proj" name="project" placeholder="프로젝트"></label>
+<div id="out">상위 결과: 없음</div>
+<iframe id="payframe" title="결제 폼"></iframe>
+<script>
+  // 같은 호스트의 다른 포트(=다른 출처). ?child=http://localhost:8767 로 바꿀 수 있다
+  const q = new URLSearchParams(location.search)
+  const port = Number(location.port || 80) + 1
+  const child = q.get('child') || ('http://' + (location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1') + ':' + port)
+  document.getElementById('payframe').src = child + '/iframe-pay-form.html'
+  addEventListener('message', (e) => { document.getElementById('out').textContent = '상위 결과: ' + e.data })
+</script>
+</body></html>

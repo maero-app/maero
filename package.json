@@ -1,0 +1,78 @@
+{
+  "name": "maero",
+  "version": "0.1.0",
+  "description": "Run Claude Code, Codex and Gemini side by side on your Mac, and approve what they do from your phone.",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "node scripts/build-dictation.mjs && node scripts/build-voice.mjs && electron-vite dev",
+    "build": "node scripts/build-dictation.mjs && node scripts/build-voice.mjs && electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "postinstall": "node scripts/postinstall.cjs",
+    "arch": "node scripts/check-arch.mjs",
+    "build:dictation": "node scripts/build-dictation.mjs --force",
+    "build:voice": "node scripts/build-voice.mjs --force",
+    "test": "node scripts/run-tests.mjs",
+    "test:browser": "node scripts/browser-e2e.mjs builtin",
+    "package:mac": "node scripts/package-mac.mjs",
+    "check:i18n": "node scripts/check-i18n.mjs"
+  },
+  "author": "maero-app",
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "dependency-cruiser": "^18.9.1",
+    "electron": "^45.8.2",
+    "electron-builder": "26.18.0",
+    "electron-vite": "^6.0.0",
+    "lefthook": "^2.3.3",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "overrides": {
+    "semver@~7.7.3": "^7.8.6"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/pretendard": "^5.2.2",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "@xyflow/react": "^13.1.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
+    "electron-updater": "6.8.11",
+    "lucide-react": "^1.94.0",
+    "node-pty": "^1.1.0",
+    "qrcode": "^1.5.4",
+    "radix-ui": "^1.9.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "sherpa-onnx-node": "2.0.4",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.3",
+    "ws": "^8.23.4"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true,
+    "electron@45.8.2": true,
+    "lefthook@2.3.3": true
+  },
+  "private": true,
+  "homepage": "https://github.com/maero-app/maero",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maero-app/maero.git"
+  }
+}

@@ -1,0 +1,198 @@
+# Maero
+
+[한국어](README.ko.md)
+
+**Run AI coding agents on your Mac, and approve what matters from your phone.**
+
+Maero is a macOS desktop app for working with Claude Code, Codex, and Gemini in one place. Agents can split up work and use a browser. They are told to ask you before sensitive steps, and you can answer on your Mac or on your phone.
+
+It is optimized for [ego lite](https://lite.ego.app/) and also includes a built-in browser.
+
+> Preview software. Agents can run commands and change files on your Mac. Start with a folder you have backed up.
+
+## What it does
+
+- **Chat with agents.** Use Claude Code, Codex, and Gemini side by side, each with its own sign-in. Attach files and images.
+- **Split bigger work.** An orchestrator hands tasks to several agents, shows them as a graph, and collects the results.
+- **Change the AI mid-chat.** Continue a chat or an orchestration with Claude, GPT, or Gemini. See [Changing the AI or account](#changing-the-ai-or-account).
+- **Organize by project.** Each project is a folder with its own chats.
+- **Use the browser.** Agents work in ego lite or in the built-in browser. You can watch, take over, and hand control back.
+- **Control Mac apps.** Off by default. With [Open Computer Use](https://www.npmjs.com/package/open-computer-use) installed separately, agents can read and operate other Mac apps.
+- **Choose how much agents ask.** Pick Bypass, Auto, or Manual for everything or for one chat. Approval cards appear on your Mac, and on your phone once you connect it. See [Approvals](#approvals).
+- **See what is running.** Subagents and background commands show up in the chat and the graph. Fold panes you don't need, and get a Mac notification when an approval is waiting.
+- **Follow along on your phone.** A web app shows your chats and requests, with push notifications and an optional Face ID lock.
+- **Dictate.** Speech is turned into text on your Mac with Whisper or Apple's on-device recognition.
+- **Talk with agents.** Voice chat listens, answers aloud, and hands work to a chat, on your Mac or your phone. Korean only for now, and off by default. See [Voice chat](#voice-chat).
+- **Also included:** a terminal, one place to see and switch accounts, usage display, and your own rules for every session.
+
+The app is available in English and Korean. Some status messages in dictation, and the instructions Maero gives to agents, are Korean only.
+
+Grok and Muse can be turned on in settings if you have your own account. Muse has not been tested with a real account.
+
+## Requirements
+
+- A Mac with Apple silicon. There is no build for Intel Macs.
+- macOS 13 or later. Development and testing happen on macOS 27; older versions have not been tested.
+- At least one of these, installed and signed in:
+  - [Claude Code](https://code.claude.com/docs)
+  - [Codex CLI](https://github.com/openai/codex)
+  - [Antigravity CLI](https://antigravity.google/) for Gemini
+- Optional: [ego lite](https://lite.ego.app/download)
+- For voice chat: macOS 26 or later, and Claude Code
+
+Usage counts toward your own plan or API account with each provider.
+
+## Install
+
+1. Download the `.dmg` for Apple silicon from [Releases](https://github.com/maero-app/maero/releases).
+2. Open it and drag Maero to your Applications folder.
+3. Install and sign in to at least one of the agent tools above. Maero does not include them, and it shows the install command for any that are missing.
+
+## Build from source
+
+You need Node.js 22.12 or later and the Xcode command line tools.
+
+```bash
+git clone https://github.com/maero-app/maero.git
+cd maero
+npm ci
+npm run build
+npm start
+```
+
+## First steps
+
+The first time you open Maero, it walks you through three steps: choose a language, check that your agent tools are installed and signed in, and see a few short cards on how it works. You can skip all of it. To see it again, use **Help › Show how it works**, **Settings › General** (How it works), or **Settings › Accounts & AI** (Check your setup). Maero checks sign-in only through each tool's own status command and does not read sign-in files.
+
+1. Maero looks for the agent tools in your `PATH`, then in the Homebrew folders, `~/.local/bin`, and the usual npm, nvm, fnm, Volta, Bun, pnpm, mise, and asdf folders. If yours are somewhere else, set `MAERO_CLAUDE_BIN`, `MAERO_CODEX_BIN`, `MAERO_AGY_BIN`, or `MAERO_GEMINI_BIN` to the full path.
+2. Agents work in `~/Documents/Maero` unless you choose another folder. Maero creates it when it is first needed. Change the default in **Settings › General**.
+3. Maero starts with ego lite if it is installed, and with the built-in browser if it is not. You can switch in **Settings › Advanced**.
+4. If there is something agents should follow in every chat, write it as an absolute rule in **Settings › Rules**, on your Mac or a connected phone. Rules apply to chats you open after you save. Agents are told the rules, but Maero does not enforce them.
+5. Start a chat, or create an orchestrator for bigger work.
+
+## Changing the AI or account
+
+**AI.** Open the model menu next to the message box, pick Claude, GPT, or Gemini, and then a model. The change happens after the current turn and any background commands finish. If you change an orchestrator's AI, its workers follow from their next instruction, except workers that were created for a specific AI. Maero never changes the AI by itself.
+
+- The new AI can't read the old AI's session, so Maero sends it a written summary of the chat so far. Long chats are shortened. **That text goes to the company behind the AI you choose.**
+- If the new AI can't continue, Maero goes back to the previous one and keeps your message.
+
+**Accounts.** **Settings › Accounts & AI** lists Claude, GPT, and Gemini. Open one to see its accounts, their usage, and the one in use. Choosing an account applies to every chat with that AI, from each chat's next message. The past history of those chats goes to the new account, and an admin of a company or team account may be able to see it. The Antigravity CLI supports one sign-in, so Gemini accounts can't be switched with it. Switching between two GPT accounts has not been tried with real accounts.
+
+You can do both from a connected phone. If the app lock is on, the phone asks for Face ID.
+
+## Using ego lite
+
+ego lite is a separate app from another company, with its own terms. Maero does not include it. Install it from the [official page](https://lite.ego.app/download), or with Homebrew:
+
+```bash
+brew install --cask ego-lite
+```
+
+On first launch, ego lite offers to import Chrome data and installs skills in your agent folders.
+
+## Connecting your phone
+
+Open the remote panel, turn on remote access, and scan the QR code. Remote access is off by default. There are two usual ways to connect:
+
+- **Tailscale.** Works away from home. Tailscale must be on for both devices.
+- **Same Wi-Fi.** Maero serves HTTPS with its own certificate, which you install on your phone.
+
+The default port is 4787.
+
+Only iPhone has been tried.
+
+## Dictation
+
+```bash
+brew install whisper-cpp
+```
+
+The first use downloads a speech model of about 1.6 GB. You can switch to Apple's on-device recognition in **Settings › Voice**.
+
+If your phone's recording can't be converted, install `ffmpeg` with Homebrew. Most phones don't need it.
+
+## Voice chat
+
+Voice chat needs macOS 26 or later and **speaks and understands Korean only** for now. On older versions the menu is dimmed.
+
+1. Turn it on in **Settings › Voice**, or click the voice chat icon at the top right.
+2. Read the terms of the speech model and agree. Maero then downloads about 129 MB. If you skip this, answers appear as text only.
+3. Speak. Short questions are answered right away. Work goes to the chat you are viewing, and a short summary is read to you when it is done. Say "멈춰" (stop) to stop work in progress.
+
+On your phone, open a chat and tap the voice button. Your Mac has to be on, with voice chat turned on. The Mac and the phone can't use it at the same time.
+
+Speech recognition and the voice both run on your Mac, and recordings are not kept. The text of what you say goes to Claude and counts toward your plan.
+
+The speech model has its own license with use restrictions (OpenRAIL-M).
+
+## Saved passwords
+
+Agents can fill a password into a web page without seeing it. The value stays in the macOS keychain. There is no screen for adding one yet, so use Terminal. The command asks for the value after you run it:
+
+```bash
+security add-generic-password -U -s io.github.maero-app.maero.secrets -a EXAMPLE_PASSWORD -j "What it is for" -w
+```
+
+`EXAMPLE_PASSWORD` is the name you tell the agent. Use capital letters, digits, and underscores. Maero does not ask before filling it in, so give an agent a name only for the site it belongs to.
+
+## Approvals
+
+An approval card appears in two cases only: the agent's own CLI asks for permission, or the agent calls Maero's approval tool. Maero does not read commands or buttons and decide to stop them.
+
+**Modes.** Set the default in **Settings › Approvals**. Use the menu next to the message box to change one chat. On a connected phone, use the mode button at the top of a chat, or **Settings › Approvals**. Only turning on Bypass asks you to confirm. Workers follow their orchestrator.
+
+| Mode | What happens |
+|---|---|
+| Bypass | The CLI runs everything without asking, including deleting files, running commands, and sending data out. One wrong step can't be undone. Use it only for work you could afford to lose. |
+| Auto (default) | The CLI decides for itself. Claude Code asks when it thinks it should. Codex and Gemini workers can't ask while running, so they send no permission cards. |
+| Manual | Claude Code asks for every permission it would normally ask for. Codex works as in Auto. Gemini skips anything it would have to ask about. |
+
+**Protection differs by AI.** The same mode does not give the same protection.
+
+| | Claude Code | Codex (GPT) | Gemini |
+|---|---|---|---|
+| Permission cards from the CLI | Yes, in Auto and Manual | No | No for chats and workers. An orchestrator you switched to Gemini can send them |
+| Reading sensitive folders such as SSH keys and browser profiles | Up to the CLI's permission mode | Blocked, if your Codex version supports it | Blocked by a macOS sandbox. The block has not been checked with the real CLI |
+
+If you want to be asked more often, use Claude Code in Manual. A Gemini orchestrator has been tried with Antigravity CLI, not with the older Gemini CLI.
+
+Maero's own tools (browser, Mac apps, saved passwords, moving files to the Trash) don't trigger a CLI permission card in any mode.
+
+**Things to ask about first.** Every message carries one line telling the agent to get your approval right before payments and transfers, entering your Mac password, sending or posting messages, `git push`, and permanent deletion. You can turn each item off in **Settings › Approvals**. This is an instruction to the AI. **Maero's code does not enforce it**, so an agent that ignores or misreads it won't be stopped.
+
+**Deleting files.** Agents have a tool that moves files in the project to the Trash, where you can get them back. `rm` is not blocked, and **files removed with `rm` are gone for good**. Keep backups or use Git.
+
+## Safety
+
+- Approvals reduce mistakes, but they do not isolate the agents. Agents that can run shell commands have your user account's access.
+- Web pages can contain instructions meant to mislead agents. Review requests before you allow them.
+- Control of other Mac apps is off by default. Turn it on in the status bar only when you need it.
+
+[SECURITY.md](SECURITY.md) explains what Maero does and does not protect against, and how to report a problem privately.
+
+## Privacy
+
+Chats and settings are stored on your Mac, in `~/Library/Application Support/Maero`. Prompts and files you share with an agent go to that agent's provider under its terms. Phone notifications pass through your phone's push service.
+
+If you change the AI or account of a chat, its past conversation goes to the new provider or account.
+
+A signed app checks GitHub for a new version when it opens and once a day, and downloads it in the background. GitHub can see your IP address and your Mac's language. Maero does not send your current version, chats, settings, or a device ID. Nothing is installed until you choose **Restart**, and you can turn off automatic updates in **Settings › General › Updates**. An app run from source does not check.
+
+## Not included yet
+
+- A screen for saving passwords. Use the Terminal command in [Saved passwords](#saved-passwords).
+- A build for Intel Macs, and a Windows or Linux version.
+- A native phone app. The phone uses a web app, and only iPhone has been tried.
+- Voice chat in languages other than Korean.
+- Approval cards from Codex and Gemini workers.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+The code is licensed under [Apache-2.0](LICENSE). Other components keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Maero is an independent project. It is not affiliated with, endorsed by, or sponsored by Anthropic, OpenAI, Google, CitroLabs, xAI, or Meta. Product names belong to their owners.

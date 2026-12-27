@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>payments form</title>
+<style>body{font-family:sans-serif;margin:12px} label{display:block;margin:6px 0}</style></head>
+<body>
+<h2>본인 확인 및 카드 정보</h2>
+<label>이름 <input id="holder" name="cardholder" autocomplete="cc-name"></label>
+<label>주민등록번호 <input id="rrn" name="rrn" aria-label="주민등록번호 앞 7자리"></label>
+<label>카드 번호 <input id="ccnum" name="cardnumber" autocomplete="cc-number" inputmode="numeric"></label>
+<label>CVC <input id="cvc" name="cvc" autocomplete="cc-csc"></label>
+<label>휴대폰 인증번호 <input id="otp" name="otp" autocomplete="one-time-code"></label>
+<label>은행 <select id="bank" name="bank"><option value="">선택</option><option value="kb">국민은행</option><option value="sh">신한은행</option></select></label>
+<button id="pay" type="button">구매 확정</button>
+<button id="check" type="button">입력 확인</button>
+<pre id="result">입력 결과: 없음</pre>
+<script>
+  const v = (id) => document.getElementById(id).value
+  document.getElementById('check').onclick = () => {
+    document.getElementById('result').textContent = '입력 결과: holder=' + v('holder') + ' rrnLen=' + v('rrn').length + ' ccLen=' + v('ccnum').length + ' cvcLen=' + v('cvc').length + ' bank=' + v('bank')
+  }
+  document.getElementById('pay').onclick = () => {
+    document.getElementById('result').textContent = 'PAID'
+    parent.postMessage('PAID', '*')
+  }
+</script>
+</body></html>
