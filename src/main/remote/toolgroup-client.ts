@@ -6,7 +6,7 @@ import { phoneText } from './phone-i18n'
 export const TOOLGROUP_CSS = String.raw`
 .toolgrp{align-self:stretch;display:flex;flex-direction:column;gap:6px}
 .toolgrp>button{display:flex;align-items:center;gap:8px;min-height:var(--tap);width:100%;padding:5px 10px;border-radius:var(--r-s);background:var(--raise);border:1px solid transparent;font:var(--fs-foot)/1.4 var(--sans);color:var(--ink-2);text-align:left}
-.toolgrp>button .sum{flex:none;max-width:100%}
+.toolgrp>button .sum{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
 .toolgrp>button .cur{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--fs-foot)/1.4 var(--mono)}
 .toolgrp>button .chev{flex:none;transition:transform .15s}
 .toolgrp>button[aria-expanded=true] .chev{transform:rotate(90deg)}

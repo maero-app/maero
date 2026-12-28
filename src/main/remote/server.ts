@@ -12,7 +12,7 @@ import { modePolicy } from './modes'
 import type { ModePolicy } from './modes'
 import type { DeviceStore, PairingCodes } from './devices'
 import type { AccessLog } from './access-log'
-import type { RemoteAccessEntry, RemoteAddress, RemoteDevice } from '@shared/types'
+import type { RemoteAccessEntry, RemoteAddress, RemoteDevice, WidgetSummary, WidgetTokenInfo, WidgetTokenIssued } from '@shared/types'
 import type { LocalAddress } from './net'
 import { ASSETS_BY_LANG, ASSET_VERSION } from './mobile-ui'
 import { langCookie, localizeArgs, localizeHttp, localizeResult, phoneLang } from './phone-lang'
@@ -38,6 +38,8 @@ import type { PushService } from './push'
 import { SELF_MESSAGE, isApproval, peerBlock } from './self-peer'
 import type { Peer } from './self-peer'
 import type { ConvClient } from './conversation'
+import { isWidgetToken } from './widget'
+import type { WidgetTokenStore } from './widget'
 
 export interface RemoteServerOptions {
   port: number
@@ -91,6 +93,11 @@ export interface RemoteServerOptions {
   bootstrap?: BootstrapPages
   /** 접속 로그 (짝 맺기·로그인 시도) */
   log?: AccessLog
+  /**
+   * 폰 위젯(읽기 전용). w1. 토큰은 GET /api/widget/summary 하나만 받고 다른 모든 경로·WebSocket은 거부한다.
+   * 토큰 발급·폐기(/api/widget/tokens*)는 기기 인증(쿠키·d1, Tailscale 모드의 공용 토큰)으로만 한다. 없으면 404
+   */
+  widget?: { tokens: WidgetTokenStore; summary(locked: boolean): WidgetSummary; issue(name: unknown, device?: string): WidgetTokenIssued; list(): WidgetTokenInfo[]; revoke(id: unknown): boolean }
   onPaired?: (d: RemoteDevice) => void
   /** 작업 결과물 뷰어(/av/<서명 토큰>/…). 기본은 공용 저장소(artifacts.ts). 토큰은 로그인된 RPC로만 나간다 */
   artifacts?: ArtifactStore
@@ -188,6 +195,8 @@ export class RemoteServer {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 }) // 로그인한 폰만 붙는다. 긴 글과 규칙이 64KB를 넘을 수 있다
   private clients = new Set<Client>()
   private limiter = new RateLimiter()
+  /** 위젯 토큰 실패는 따로 센다: 해지된 폰의 위젯이 계속 물어도 같은 IP의 짝 맺기·로그인이 막히지 않는다 */
+  private widgetLimiter = new RateLimiter()
   private voiceHits = new Map<string, number[]>()
   private timer: NodeJS.Timeout | null = null
   private ping: NodeJS.Timeout | null = null
@@ -591,6 +600,12 @@ export class RemoteServer {
     this.o.global?.fail()
   }
 
+  /** 로그인·짝 맺기에 성공했다. 위젯 요청은 맞는 토큰이어도 여기를 부르지 않는다 (다른 실패 횟수를 지우지 못하게) */
+  private passed(ip: string): void {
+    this.limiter.ok(ip)
+    this.widgetLimiter.ok(ip)
+  }
+
   private devCookie(req: IncomingMessage, value: string, maxAge: number): string {
     return `${DEV_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${this.secure(req) ? '; Secure' : ''}`
   }
@@ -641,10 +656,14 @@ export class RemoteServer {
     this.route(req, res, ip, ctx)
   }
 
+  private tooMany(req: IncomingMessage, res: ServerResponse, wait: number): void {
+    this.json(res, req, 429, { error: 'too many attempts' }, { 'Retry-After': String(Math.ceil(wait / 1000)) })
+  }
+
   private route(req: IncomingMessage, res: ServerResponse, ip: string, ctx: { device?: string; note?: string }): void {
     if (!this.checkHost(req)) return this.json(res, req, 421, { error: 'bad host' })
     const wait = this.limiter.blocked(ip)
-    if (wait) return this.json(res, req, 429, { error: 'too many attempts' }, { 'Retry-After': String(Math.ceil(wait / 1000)) })
+    if (wait) return this.tooMany(req, res, wait)
 
     const url = new URL(req.url ?? '/', 'http://x')
     const method = req.method ?? 'GET'
@@ -657,6 +676,9 @@ export class RemoteServer {
     // 응답 헤더(CSP sandbox·frame-ancestors 등)는 artifacts.ts가 정한다. 앱 공통 헤더(frame-ancestors 'none')는 쓰지 않는다
     if (url.pathname.startsWith('/av/')) return this.onArtifact(req, res, url)
 
+    // 위젯 토큰: 읽기 전용 요약 하나만. 다른 어떤 경로(쓰기·로그인·짝 맺기 포함)에도 쓰이지 않는다
+    const wb = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
+    if (isWidgetToken(wb)) return this.onWidgetToken(req, res, ip, url, wb, ctx)
 
     // 이 맥의 프로그램이 폰인 척 바꾸는 요청을 보내지 못하게 한다 (읽기·로그인·로그아웃은 받는다)
     if (this.o.selfPeer && method !== 'GET' && method !== 'HEAD' && url.pathname !== '/auth' && url.pathname !== '/api/logout') {
@@ -705,6 +727,7 @@ export class RemoteServer {
     if (locked && method === 'GET' && url.pathname === '/api/push/pending' && this.o.push) return this.json(res, req, 200, this.o.lock!.gate.push(this.o.push.pending()))
     if (method === 'POST' && url.pathname === '/api/voice' && this.o.voice) return this.onVoice(req, res, ip)
     if (this.o.push && url.pathname.startsWith('/api/push/')) return this.onPush(req, res, url)
+    if (this.o.widget && url.pathname.startsWith('/api/widget/')) return this.onWidgetDevice(req, res, url, a.device)
     if (url.pathname.startsWith('/api/image/')) return handleImage(media)
     if (this.o.attach && (url.pathname === '/api/attach' || url.pathname.startsWith('/api/attach/'))) return handleAttach(this.o.attach, { ...this.uploadCtx(req, res, ip, url), raw: media.raw })
     // 이 폰의 화면 언어. 열려 있는 연결은 폰이 앱을 다시 불러오며 새 언어로 붙는다
@@ -752,6 +775,44 @@ export class RemoteServer {
         res.end('error')
       }
     )
+  }
+
+  /** 위젯 토큰 요청: GET /api/widget/summary만 200, 나머지는 토큰이 맞아도 403 */
+  private onWidgetToken(req: IncomingMessage, res: ServerResponse, ip: string, url: URL, token: string, ctx: { device?: string; note?: string }): void {
+    const wait = this.widgetLimiter.blocked(ip)
+    if (wait) return this.tooMany(req, res, wait)
+    const id = this.o.widget?.tokens.verify(token) ?? null
+    if (!id) {
+      this.widgetLimiter.fail(ip)
+      ctx.note = 'bad widget token'
+      return this.json(res, req, 401, { error: 'unauthorized' })
+    }
+    ctx.device = `widget:${id}`
+    if (req.method !== 'GET' || url.pathname !== '/api/widget/summary') {
+      ctx.note = 'widget token write denied'
+      return this.json(res, req, 403, { error: 'read-only widget token' })
+    }
+    this.o.widget!.tokens.touch(id)
+    this.json(res, req, 200, this.o.widget!.summary(this.widgetLocked(this.o.widget!.tokens.deviceOf(id))))
+  }
+
+  /** 위젯은 Face ID를 받을 수 없다: 그 폰이 앱 잠금을 켰으면 풀려 있어도 제목과 답을 뺀다. 어느 폰의 위젯인지 모르면(공용 토큰) 한 대라도 켰을 때 뺀다 */
+  private widgetLocked(device: string | undefined): boolean {
+    const s = this.o.lock?.store
+    return !!s && (device ? s.enabled(device) : s.size > 0)
+  }
+
+  /** 기기 인증으로 부르는 위젯 경로: 요약 보기, 토큰 목록·발급·폐기 (POST는 Origin 필수) */
+  private onWidgetDevice(req: IncomingMessage, res: ServerResponse, url: URL, device: string | undefined): void {
+    const w = this.o.widget!
+    const method = req.method ?? 'GET'
+    if (method === 'GET' && url.pathname === '/api/widget/summary') return this.json(res, req, 200, w.summary(this.widgetLocked(device)))
+    if (method === 'GET' && url.pathname === '/api/widget/tokens') return this.json(res, req, 200, { tokens: w.list() })
+    if (method !== 'POST') return this.json(res, req, url.pathname === '/api/widget/tokens' || url.pathname === '/api/widget/summary' ? 405 : 404, { error: 'not found' })
+    if (!this.checkOrigin(req) || req.headers.origin === undefined) return this.json(res, req, 403, { error: 'bad origin' })
+    if (url.pathname === '/api/widget/tokens') return this.readJson(req, res, (j) => this.json(res, req, 200, w.issue(j.name, device)))
+    if (url.pathname === '/api/widget/tokens/revoke') return this.readJson(req, res, (j) => this.json(res, req, 200, { ok: w.revoke(j.id), tokens: w.list() }))
+    this.json(res, req, 404, { error: 'not found' })
   }
 
   /** 폰 승인 알림 경로: 인증은 위에서 통과했다. POST는 Origin·본문 크기를 여기서 검사한다 */
@@ -854,7 +915,7 @@ export class RemoteServer {
           ctx.note = 'bad device token'
           return this.json(res, req, 401, { error: 'unauthorized' })
         }
-        this.limiter.ok(ip)
+        this.passed(ip)
         ctx.device = this.seen(id, ip).device
         return this.json(res, req, 200, { ok: true }, { 'Set-Cookie': this.devCookie(req, j.device, DEV_MAX_AGE) })
       }
@@ -865,7 +926,7 @@ export class RemoteServer {
         ctx.note = 'bad token'
         return this.json(res, req, 401, { error: 'unauthorized' })
       }
-      this.limiter.ok(ip)
+      this.passed(ip)
       this.json(res, req, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=${sessionCookieValue(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${60 * 60 * 24 * 90}${this.secure(req) ? '; Secure' : ''}` })
     })
   }
@@ -881,7 +942,7 @@ export class RemoteServer {
         ctx.note = 'bad pair code'
         return this.json(res, req, 401, { error: 'bad code', message: '짝 코드가 틀렸거나 만료됐어요. 맥의 마에로에서 새 코드를 만들어 주세요' })
       }
-      this.limiter.ok(ip)
+      this.passed(ip)
       const { device, token } = this.o.devices!.add(j.name, ip)
       ctx.device = device.id
       ctx.note = 'paired'
@@ -973,6 +1034,8 @@ export class RemoteServer {
     // 브라우저는 항상 Origin을 보낸다. 쿠키 인증은 같은 출처에서만 받는다 (cross-site WebSocket 하이재킹 방지)
     const cookieAuth = !req.headers.authorization
     if (req.headers.origin === undefined ? cookieAuth : !this.checkOrigin(req)) return deny(403, 'Forbidden')
+    // 위젯 토큰은 읽기 전용: WebSocket(모든 RPC 쓰기 경로)에는 붙을 수 없다
+    if (isWidgetToken(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1])) return deny(403, 'Forbidden')
     const a = this.auth(req, ip)
     if (!a.ok) return deny(401, 'Unauthorized')
     if (!this.room()) return deny(503, 'Service Unavailable')

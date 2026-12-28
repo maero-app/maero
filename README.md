@@ -179,6 +179,8 @@ If you change the AI or account of a chat, its past conversation goes to the new
 
 A signed app checks GitHub for a new version when it opens and once a day, and downloads it in the background. GitHub can see your IP address and your Mac's language. Maero does not send your current version, chats, settings, or a device ID. Nothing is installed until you choose **Restart**, and you can turn off automatic updates in **Settings › General › Updates**. An app run from source does not check.
 
+An iPhone app is in preparation and is not available yet. Its privacy policy is in [PRIVACY.md](PRIVACY.md).
+
 ## Not included yet
 
 - A screen for saving passwords. Use the Terminal command in [Saved passwords](#saved-passwords).

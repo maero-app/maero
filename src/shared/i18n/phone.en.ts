@@ -775,6 +775,7 @@ export const phoneEn: Record<keyof typeof phoneKo, string> = {
   language: 'Language',
   matchPhone: 'Match phone',
   usedForThisPhonesScreens: 'Used for this phone\'s screens and notifications. It doesn\'t change the language the AI replies in.',
+  usedForThisPhonesScreensInApp: 'Used for this phone\'s screens. It doesn\'t change the language the AI replies in.',
   couldntChangeTheLanguage: 'Couldn\'t change the language. {message}',
   n5MinAfterLeaving: '5 min after leaving',
   n1HourAfterLeaving: '1 hour after leaving',
@@ -889,4 +890,6 @@ export const phoneEn: Record<keyof typeof phoneKo, string> = {
   couldntChangeTheAccount: 'Couldn\'t change the account. {message}',
   accountAddOnMac: 'You can add accounts and sign in only on the Mac.',
   sendsWhenBack: 'Sends when you\'re back online',
+  widgetsAndConnection: 'Widgets and connection',
+  couldntOpenIt: 'Couldn\'t open it: {message}',
 }

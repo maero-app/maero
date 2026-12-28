@@ -1,6 +1,6 @@
 {
   "name": "maero",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run Claude Code, Codex and Gemini side by side on your Mac, and approve what they do from your phone.",
   "main": "./out/main/index.js",
   "scripts": {

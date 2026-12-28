@@ -234,6 +234,7 @@ export const wireEn: Record<keyof typeof wireKo, string> = {
   sessionNotFound: 'Session not found',
   orchestrator3: 'Orchestrator',
   worker: 'Worker',
+  widget: 'Widget',
   chat: 'Chat',
   hidden: '[hidden]',
   paymentOrTransfer: 'Payment or transfer',

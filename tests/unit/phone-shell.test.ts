@@ -132,7 +132,7 @@ test('뺀 기능: 스크립트·화면이 없고 서버도 그 주소와 요청�
   try {
     const get = (path: string, method = 'GET') => fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { Authorization: `Bearer ${token}`, Origin: `http://127.0.0.1:${port}` } }).then((r) => r.status)
     assert.equal(await get('/api/status'), 200)
-    for (const p of ['/api/album', '/api/album/thumb/x', '/api/widget/summary', '/api/widget/tokens', '/api/file/a/b', '/api/screen/x', '/api/conv']) assert.equal(await get(p), 404, p)
+    for (const p of ['/api/album', '/api/album/thumb/x', '/api/file/a/b', '/api/screen/x', '/api/conv']) assert.equal(await get(p), 404, p)
     assert.equal(await get('/api/album?name=a.png', 'POST'), 404)
   } finally {
     await srv.stop()

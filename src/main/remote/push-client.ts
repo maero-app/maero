@@ -184,7 +184,9 @@ export const PUSH_JS = phoneText(String.raw`(function () {
   'use strict'
   var TAG = 'maero-approval'
   var standalone = !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches))
-  var supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+  // 아이폰 앱 안에서는 웹 푸시를 쓸 수 없고, 이 맥은 앱으로 보내는 알림을 지원하지 않는다. RidePush가 없으면 화면은 알림에 관한 것을 하나도 보이지 않는다
+  var inApp = !!window.MaeroApp
+  var supported = !inApp && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
   var regP = null
 
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n }
@@ -266,7 +268,7 @@ export const PUSH_JS = phoneText(String.raw`(function () {
     return current().then(function (sub) { return Notification.permission === 'granted' && sub ? 'on' : 'off' }, function () { return 'off' })
   }
 
-  window.RidePush = {
+  if (!inApp) window.RidePush = {
     state: state,
     onChange: function (f) { listeners.push(f) },
     /** 헤더용 벨 버튼. 꺼져 있으면 빨간 점과 "알림 받기", 켜져 있으면 체크 */

@@ -392,7 +392,7 @@ test('잠긴 연결: 승인·비밀값 말고는 모든 요청과 주소를 거�
       assert.match(r.err ?? '', /잠겨/, m)
       assert.equal(r.code, 'locked', m)
     }
-    for (const [p, o] of [['/api/perms/history', {}], ['/api/perms/history?k=' + k, {}], ['/api/image/x', {}], ['/api/attach/' + CHAT + '/x.png', {}], ['/api/voice', { method: 'POST', body: PNG }], ['/api/새경로', {}]] as [string, any][]) assert.equal((await w.api(encodeURI(p), o)).status, 423, p)
+    for (const [p, o] of [['/api/perms/history', {}], ['/api/perms/history?k=' + k, {}], ['/api/image/x', {}], ['/api/attach/' + CHAT + '/x.png', {}], ['/api/voice', { method: 'POST', body: PNG }], ['/api/widget/tokens', {}], ['/api/widget/summary', {}], ['/api/새경로', {}]] as [string, any][]) assert.equal((await w.api(encodeURI(p), o)).status, 423, p)
     assert.equal((await w.api('/api/status')).status, 200)
     // 알림 내용: 건수와 상태는 남기고 제목·이유는 뺀다
     const n = await w.api('/api/push/pending')

@@ -10,6 +10,7 @@ import type { HostName } from './server'
 import { modePolicy } from './modes'
 import { TlsManager, fileCaKeyStore, keychainCaKeyStore, mobileConfig } from './tls'
 import { DeviceStore, PairingCodes, formatPairCode } from './devices'
+import { WidgetTokenStore } from './widget'
 import { MdnsAdvertiser, localHostName } from './mdns'
 import { AccessLog } from './access-log'
 import { parsePhoneMetrics, type PhoneMetrics } from './phone-metrics'
@@ -44,7 +45,7 @@ import type { ChatRenameResult } from '@shared/chat-title'
 import { DEFAULT_PROMPT_MAX, mergeDefaultPrompt, parseDefaultPrompt } from '@shared/default-prompt'
 import type { DefaultPromptParse, DefaultPromptSettings } from '@shared/default-prompt'
 import type { Snippet, SnippetSaveResult } from '@shared/snippets'
-import type { AttachmentRef, ChatAgent, ChatEvent, ChatInfo, ChatLogSummary, ChatPage, PermHistoryEntry, PermissionDecision, PermissionRequest, QueueItem, RemoteAccessEntry, RemoteCaInfo, RemoteDevice, RemoteLink, RemotePairing, RemoteStatus, FavoriteResult, HistoryRestoreResult, SessionSummary, SetModelResult, SetSessionRulesResult, UsageSnapshot } from '@shared/types'
+import type { AttachmentRef, ChatAgent, ChatEvent, ChatInfo, ChatLogSummary, ChatPage, PermHistoryEntry, PermissionDecision, PermissionRequest, QueueItem, RemoteAccessEntry, RemoteCaInfo, RemoteDevice, RemoteLink, RemotePairing, RemoteStatus, FavoriteResult, HistoryRestoreResult, SessionSummary, SetModelResult, SetSessionRulesResult, UsageSnapshot, WidgetSummary, WidgetTokenIssued } from '@shared/types'
 
 /** 환경 변수로 포트를 고정하면 설정값보다 우선한다 (테스트·개발용) */
 export const REMOTE_PORT = Number(process.env.MAERO_REMOTE_PORT) || 0
@@ -56,6 +57,7 @@ export interface SelfHostDeps {
   dataDir?: string
   tls?: TlsManager
   devices?: DeviceStore
+  widgets?: WidgetTokenStore
   log?: AccessLog
   mdns?: Pick<MdnsAdvertiser, 'host' | 'start' | 'stop'>
   /** 이 맥의 프로그램이 폰인 척하는지 보는 검사 (index.ts가 넣는다) */
@@ -141,6 +143,8 @@ export interface RemoteBackend {
   rules?: { get(target: RulesTarget): RulesDoc; save(target: RulesTarget, base: string, text: string): RulesSaved<RulesDoc>; preview(project: RulesTarget): string; setEvery(on: boolean): boolean }
   /** 최근 승인 처리 내역 (최신순, 최대 50건). 없으면 /api/perms/history는 404 */
   permHistory?(): PermHistoryEntry[]
+  /** 폰 위젯 요약 (읽기 전용). 없으면 /api/widget/*를 받지 않는다 */
+  widgetSummary?(locked: boolean): WidgetSummary
   /**
    * 비밀값 입력 요청 (SecretInputHub). 폰은 대기 목록 읽기와 1회용 토큰으로 저장·취소만 한다.
    * 새 요청을 만드는 RPC는 없다. 없으면 secret.*를 받지 않는다
@@ -614,6 +618,7 @@ export class RemoteService {
   private cfg: () => RemoteConfig
   private tls: TlsManager
   private devs: DeviceStore
+  private widgets: WidgetTokenStore
   private phoneLock: PhoneLock
   private lockReport: LockReportLog
   private linkLog: LinkLog
@@ -633,6 +638,7 @@ export class RemoteService {
     const tlsDir = join(dir, 'remote-tls')
     this.tls = deps.tls ?? new TlsManager(tlsDir, keychainCaKeyStore(keychainItem('remote-ca-key'), fileCaKeyStore(tlsDir)))
     this.devs = deps.devices ?? new DeviceStore(join(dir, 'remote-devices.json'))
+    this.widgets = deps.widgets ?? new WidgetTokenStore(join(dir, 'remote-widget-tokens.json'))
     this.phoneLock = new PhoneLock(join(dir, 'remote-lock.json'))
     this.lockReport = new LockReportLog(join(dir, 'logs', 'phone-lock.jsonl'))
     this.linkLog = new LinkLog(join(dir, 'logs', 'phone-link.jsonl'))
@@ -749,7 +755,13 @@ export class RemoteService {
             }
           }
         : undefined,
-      onPaired: () => this.pairing.cancel()
+      onPaired: () => {
+        this.pairing.cancel()
+        this.widgets.keepDevices(this.devs.list().map((d) => d.id))
+      },
+      widget: this.backend.widgetSummary
+        ? { tokens: this.widgets, summary: (locked) => this.backend.widgetSummary!(locked), issue: (name, device) => this.widgetIssue(name, device), list: () => this.widgets.list(), revoke: (id) => this.widgets.revoke(id) }
+        : undefined
     })
   }
 
@@ -802,7 +814,15 @@ export class RemoteService {
     this.server?.disconnectAll()
     this.devs.setShared(false)
     this.backend.push?.revokeAll() // 토큰이 바뀌면 이전 구독도 폐기한다
+    this.widgets.revokeAll() // 위젯 토큰도 함께 폐기한다
     this.emit()
+  }
+
+  /** 위젯 토큰 발급. 원문은 이 반환값에만 있다. urls는 위젯에 넣을 서버 주소 후보 (https 우선) */
+  private widgetIssue(name: unknown, device?: string): WidgetTokenIssued {
+    const { info, token } = this.widgets.add(name, device)
+    const urls = (this.server?.status().addresses ?? []).map((a) => a.url).sort((a, b) => Number(b.startsWith('https:')) - Number(a.startsWith('https:')))
+    return { info, token, urls }
   }
 
   /** 데스크톱 이벤트를 연결된 폰에 전달한다 */
@@ -852,6 +872,7 @@ export class RemoteService {
     if (ok) {
       this.server?.disconnectDevice(id)
       this.phoneLock.drop(id)
+      this.widgets.revokeDevice(id)
       // 마지막 폰을 해지했으면 남은 알림 구독도 그 폰의 것이다
       if (this.devs.registration() === 'none') this.backend.push?.revokeAll()
     }

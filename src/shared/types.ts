@@ -1364,3 +1364,58 @@ export interface IdeApi {
     onLibrary(cb: () => void): () => void
   }
 }
+
+// ── 폰 위젯 (아이폰 앱, 읽기 전용) ──
+/** 위젯 토큰 목록 항목 (해시·원문 없음) */
+export interface WidgetTokenInfo {
+  id: string
+  name: string
+  createdAt: number
+  /** 마지막으로 요약을 읽은 시각 (없으면 null) */
+  lastUsedAt: number | null
+}
+
+/** 위젯 토큰 발급 결과: 원문은 이 한 번만 보인다 */
+export interface WidgetTokenIssued {
+  info: WidgetTokenInfo
+  token: string
+  /** 위젯에 넣을 서버 주소 후보 (Tailscale·자체 원격 모드 주소) */
+  urls: string[]
+}
+
+/** 위젯에서 고르는 대화 상대. id는 기록 id(ChatInfo.thread)라서 맥을 다시 켜도 그대로다 */
+export interface WidgetPeer {
+  id: string
+  kind: 'chat' | 'orchestrator'
+  agent: ChatAgent
+  /** 앱 잠금이 켜져 있으면 없다 */
+  title?: string
+  favorite: boolean
+  status: ChatStatus
+  /** 지금 도는 수: 오케스트레이션이면 작업자까지 */
+  running: number
+  /** 대기 중인 승인 수: 오케스트레이션이면 작업자까지 */
+  approvals: number
+  /** 마지막 답 한 줄. 앱 잠금이 켜져 있거나 답이 없으면 없다 */
+  last?: string
+  /** 마지막 활동 시각 */
+  at: number
+}
+
+/** GET /api/widget/summary 응답. 경로·명령·규칙·토큰은 없다 */
+export interface WidgetSummary {
+  v: 1
+  /** 이 위젯의 폰이 앱 잠금을 켰다: 제목과 답을 빼고 보낸다 */
+  locked: boolean
+  /** 열린 대화 가운데 도는 수 (지휘자·작업자·채팅 모두) */
+  running: number
+  /** 대화 상대: 즐겨찾기 먼저, 그다음 최근 것 */
+  peers: WidgetPeer[]
+  ide: { up: true; startedAt: number }
+  orchestrator: { status: ChatStatus; title: string } | null
+  workers: { running: number; waiting: number; items: { title: string; status: ChatStatus; waiting: boolean }[] }
+  approvals: { pending: number }
+  /** 남은 % (0~100). 값이 없으면 null */
+  usage: Record<UsageAgent, { left: number | null; limitReached: boolean; state: AgentUsage['state'] } | null>
+  updatedAt: number
+}

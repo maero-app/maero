@@ -232,6 +232,7 @@ export const wireKo = {
   sessionNotFound: '세션을 찾을 수 없습니다',
   orchestrator3: '오케스트레이터',
   worker: '작업자',
+  widget: '위젯',
   chat: '채팅',
   hidden: '[숨김]',
   paymentOrTransfer: '결제·송금',

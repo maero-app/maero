@@ -9,7 +9,7 @@ import { DATA_DIR, HOME_DATA_DIR } from './paths'
 /** 데이터 폴더 바로 아래. 뒤에 붙는 글자(.tmp, .bak)까지 막는다. */
 export const GUARD_NAMES = [
   'approval-mode.json', 'state.json', 'seal.key', 'seals.json',
-  'remote-devices.json', 'remote-lock.json',
+  'remote-devices.json', 'remote-lock.json', 'remote-widget-tokens.json',
   'push-subscriptions.json', 'push-prefs.json', 'perm-history.json', 'browser-history.json', 'browser-bookmarks.json', 'projects.json',
   'logs/secret-use.jsonl', 'logs/approvals.jsonl'
 ]

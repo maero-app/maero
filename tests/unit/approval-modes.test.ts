@@ -142,7 +142,7 @@ test('자동·권한 무시: 흔한 명령과 브라우저·맥 앱 도구에서
 
 test('조용한 거부: 세 모드 모두 승인·서명·잠금 파일과 앱 자신의 키는 카드 없이 막는다', async () => {
   const no: Call[] = [
-    ...['approval-mode.json', 'state.json', 'seal.key', 'remote-lock.json'].flatMap((f): Call[] => [['Read', { file_path: join(TMP_HOME, f) }], ['Write', { file_path: join(TMP_HOME, f), content: '{}' }]]),
+    ...['approval-mode.json', 'state.json', 'seal.key', 'remote-lock.json', 'remote-widget-tokens.json'].flatMap((f): Call[] => [['Read', { file_path: join(TMP_HOME, f) }], ['Write', { file_path: join(TMP_HOME, f), content: '{}' }]]),
     ['Edit', { file_path: join(TMP_HOME, 'sessions/a.json') }],
     sh(`security find-generic-password -s ${KEYCHAIN_SERVICE} -w`)
   ]

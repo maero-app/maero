@@ -90,7 +90,7 @@ function runFit(standalone: boolean) {
     }
   }
   const window = { innerWidth: 402, innerHeight: 812, visualViewport: { height: 812, offsetTop: 0 }, scrollTo() {} }
-  const ctx: Record<string, unknown> = { window, document, navigator: { standalone }, syncStrip() {}, keepFocusVisible() {}, setTimeout() {}, Date: { now: () => clock.now } }
+  const ctx: Record<string, unknown> = { window, document, navigator: { standalone }, syncStrip() {}, keepFocusVisible() {}, $: () => ({ content: '' }), setTimeout() {}, Date: { now: () => clock.now } }
   runInNewContext(src + '\nthis.fit = fit', ctx)
   return (h: number, focused: boolean, sinceFocus?: number) => {
     window.visualViewport.height = h
@@ -300,4 +300,132 @@ test('작은 폰을 눕히고 키보드를 띄우면 제목 줄을 접어 입력
   assert.equal(pwa(375, false, 500).low, false)
   assert.equal(pwa(300, true, 500).low, false)
   assert.match(css(), /\n\.low \.chat-bar\{display:none\}/)
+})
+
+// ── 키보드가 닫혔는데 iOS가 줄어든 높이를 계속 알리는 경우 (2026-12 아이폰 신고: 입력창이 화면 가운데에 남음) ──
+/** 키보드 처리 전체를 가짜 시계·가짜 화면으로 돌린다. go(ms)가 시간을 흘리고 그 사이 바뀐 화면을 차례로 돌려준다 */
+function runKeyboard() {
+  const a = app()
+  const from = a.indexOf('  var fullH = {}')
+  const src = a.slice(from, a.indexOf('\n  fit()\n', from) + 9)
+  const cls = new Set<string>(), vars: Record<string, string> = {}
+  const on: Record<string, ((e?: unknown) => void)[]> = {}
+  const listen = (k: string, f: (e?: unknown) => void) => void (on[k] ??= []).push(f)
+  const fire = (k: string, e?: unknown) => (on[k] ?? []).forEach((f) => f(e))
+  let now = 10_000, seq = 0
+  let timers: { id: number; at: number; f: () => void }[] = []
+  const seen: string[] = []
+  const look = () => `${vars['--vh']}${['kb', 'full', 'hw', 'low'].filter((k) => cls.has(k)).map((k) => ' ' + k).join('')}`
+  const note = () => { if (seen.at(-1) !== look()) seen.push(look()) }
+  const field = { tagName: 'TEXTAREA', blur: () => focus(null) }
+  const document = {
+    addEventListener: listen, hidden: false, activeElement: null as { tagName: string } | null,
+    documentElement: {
+      style: { setProperty: (k: string, v: string) => { vars[k] = v } },
+      classList: { contains: (k: string) => cls.has(k), toggle: (k: string, v: boolean) => void (v ? cls.add(k) : cls.delete(k)) }
+    }
+  }
+  const vv = { height: 793, offsetTop: 0, addEventListener: (k: string, f: () => void) => listen('vv.' + k, f) }
+  const window = { innerWidth: 393, innerHeight: 793, visualViewport: vv, scrollTo() {}, addEventListener: (k: string, f: () => void) => listen('win.' + k, f) }
+  const meta = { content: 'width=device-width, interactive-widget=resizes-content' }
+  function focus(e: { tagName: string } | null) {
+    const had = document.activeElement
+    document.activeElement = e
+    if (had) fire('focusout')
+    if (e) fire('focusin')
+  }
+  runInNewContext(src, {
+    window, document, navigator: { standalone: true }, syncStrip() {}, requestAnimationFrame() {},
+    $: () => meta,
+    setTimeout: (f: () => void, ms: number) => (timers.push({ id: ++seq, at: now + ms, f }), seq),
+    clearTimeout: (id: number) => { timers = timers.filter((t) => t.id !== id) },
+    Date: { now: () => now }
+  })
+  const go = (ms: number): string[] => {
+    seen.length = 0
+    const end = now + ms
+    for (;;) {
+      const t = timers.filter((x) => x.at <= end).sort((x, y) => x.at - y.at || x.id - y.id)[0]
+      if (!t) break
+      timers = timers.filter((x) => x !== t)
+      now = t.at
+      t.f()
+      note()
+    }
+    now = end
+    return [...seen]
+  }
+  /** iOS가 새 높이를 알린다 (iOS 27.3은 innerHeight도 함께 바뀐다). quiet면 값만 바뀌고 resize가 오지 않는다 */
+  const height = (h: number, quiet = false) => { vv.height = window.innerHeight = h; if (!quiet) fire('vv.resize') }
+  const open = () => { focus(field); go(100); height(550); go(1000); assert.equal(look(), '550px kb') }
+  return { focus, go, height, open, look, fire, field, document, meta }
+}
+
+test('키보드가 닫혔는데 높이가 줄어든 채 남아도 입력창은 한 번만 움직여 바닥으로 간다', () => {
+  const k = runKeyboard()
+  k.open()
+  k.focus(null)
+  assert.deepEqual(k.go(3000), ['550px kb', '100dvh full'], '새 높이가 끝내 오지 않는다')
+  assert.match(k.meta.content, /resizes-visual/, '줄어 있던 dvh와 터치 범위를 되돌린다')
+  k.height(550)
+  assert.equal(k.look(), '100dvh full', '옛 높이를 다시 알려도 줄지 않는다')
+  // 다시 누르면 새 높이가 올 때까지 기다렸다가 키보드 바로 위로 한 번에 붙는다
+  k.focus(k.field)
+  assert.deepEqual(k.go(600), ['100dvh full'])
+  k.height(470)
+  assert.deepEqual(k.go(3000), ['470px kb'])
+  k.focus(null)
+  k.height(793)
+  assert.equal(k.look(), '793px full')
+  assert.match(k.meta.content, /resizes-content/)
+  // 새 높이가 옛 높이와 같아 resize가 오지 않아도 1초 안에 붙는다
+  k.open()
+  k.focus(null)
+  k.go(3000)
+  k.focus(k.field)
+  assert.deepEqual(k.go(1000), ['100dvh full', '550px kb'])
+})
+
+test('키보드가 제때 닫히면 알려 준 높이로 한 번만 움직인다', () => {
+  const k = runKeyboard()
+  k.open()
+  k.focus(null)
+  k.go(120)
+  k.height(793)
+  assert.equal(k.look(), '793px full')
+  assert.deepEqual(k.go(3000), ['793px full'])
+  // resize 없이 늦게 바뀌어도 자리는 그대로다
+  k.open()
+  k.focus(null)
+  k.go(700)
+  k.height(793, true)
+  assert.equal(k.go(3000).at(-1), '793px full')
+})
+
+test('칸을 옮기면 키보드 자리를 지킨다', () => {
+  const k = runKeyboard()
+  k.open()
+  k.focus({ ...k.field })
+  assert.deepEqual(k.go(3000), ['550px kb'])
+})
+
+test('초점은 남고 키보드만 없으면: 돌아온 뒤 다시 재고, 대화를 눌러 초점이 풀리면 바닥으로 간다', () => {
+  const k = runKeyboard()
+  k.open()
+  k.height(793, true)
+  k.fire('visibilitychange')
+  assert.equal(k.look(), '793px full hw', '돌아왔을 때 높이가 맞으면 바로 따른다')
+  k.height(550)
+  k.fire('win.pageshow')
+  k.go(3000)
+  assert.equal(k.look(), '550px kb', '초점이 있으면 진짜 키보드일 수 있어 그대로 둔다')
+  k.focus(null)
+  k.go(3000)
+  assert.equal(k.look(), '100dvh full')
+  // 초점이 사라졌다는 신호 없이(칸이 지워짐) 줄어 있던 경우는 다음 터치에서 바로잡는다
+  k.open()
+  k.document.activeElement = null
+  k.fire('touchstart')
+  k.go(10)
+  assert.equal(k.look(), '100dvh full')
 })

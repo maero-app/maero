@@ -773,6 +773,7 @@ export const phoneKo = {
   language: '화면 언어',
   matchPhone: '폰 언어 따르기',
   usedForThisPhonesScreens: '이 폰의 화면과 알림에 쓰는 언어예요. AI가 답하는 언어는 바뀌지 않아요.',
+  usedForThisPhonesScreensInApp: '이 폰의 화면에 쓰는 언어예요. AI가 답하는 언어는 바뀌지 않아요.',
   couldntChangeTheLanguage: '언어를 바꾸지 못했어요. {message}',
   n5MinAfterLeaving: '나간 뒤 5분',
   n1HourAfterLeaving: '나간 뒤 1시간',
@@ -887,4 +888,6 @@ export const phoneKo = {
   couldntChangeTheAccount: '계정을 바꾸지 못했어요. {message}',
   accountAddOnMac: '계정 추가와 로그인은 맥에서만 합니다.',
   sendsWhenBack: '연결되면 보내요',
+  widgetsAndConnection: '위젯과 연결',
+  couldntOpenIt: '열지 못했어요: {message}',
 } as const

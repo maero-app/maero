@@ -106,6 +106,21 @@ test('대화가 길어도 #msgs의 어떤 자식도 눌리지 않는다 (도구 
   assert.ok(cards.every((h) => h >= 44), cards.join(' '))
 })
 
+test('도구 묶음 요약은 상자 안에서 줄이 바뀌고 화살표가 보인다 (큰 글자 포함)', { skip }, async () => {
+  const names = ['browser_click', 'browser_wait', 'browser_tabs', 'browser_screenshot']
+  await load([{ type: 'user', text: '눌러 줘', at: 1 }, ...names.map((n, i) => tool(i, i ? 'done' : 'failed', 'mcp__maero__' + n)), say(1), ...names.map((n, i) => tool(10 + i, i === 3 ? 'running' : 'done', 'mcp__maero__' + n)), say(2), tool(20, 'done', 'mcp__x__' + 'very_long_tool_name_'.repeat(5))])
+  for (const width of [390, 320]) {
+    await chrome.tab.cdp('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true })
+    for (const size of ['', '18px', '26px']) {
+      await js(`document.documentElement.style.setProperty('--fs-foot','${size}')`)
+      const bad: string[] = await js(`[].flatMap.call(document.querySelectorAll('.toolgrp>button'),function(b){var o=b.getBoundingClientRect(),s=b.querySelector('.sum'),r=document.createRange();r.selectNodeContents(s);var t=r.getBoundingClientRect(),c=b.querySelector('.chev').getBoundingClientRect(),e=[];if(t.right>c.left)e.push('글 '+t.right+'>'+c.left);if(c.width<8||c.right>o.right-8)e.push('화살표 '+c.right+'/'+o.right);if(t.bottom>o.bottom)e.push('아래');return e})`)
+      assert.deepEqual(bad, [], `${width}px 글자 ${size || '기본'}`)
+    }
+  }
+  await js(`document.documentElement.style.removeProperty('--fs-foot')`)
+  await chrome.tab.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+})
+
 // ── 진행 줄 ──
 /** 지금 보이는 진행 줄: [자리, 글] */
 const lines = (): Promise<[string, string][]> => js(`(function(){var b=document.querySelector('#msgs').getBoundingClientRect(),o=[];[].forEach.call(document.querySelectorAll('.prog'),function(e){var r=e.getBoundingClientRect(),m=!!e.closest('#msgs');if(r.height&&(!m||(r.bottom>b.top+8&&r.top<b.bottom-8)))o.push([m?'대화':'위',[].filter.call(e.querySelectorAll('b,.pd,.pt,.pn'),function(x){return x.offsetHeight}).map(function(x){return x.textContent}).join(' | ')])});return o})()`)

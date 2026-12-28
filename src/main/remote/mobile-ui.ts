@@ -850,25 +850,43 @@ const JS = phoneText(String.raw`(function () {
   }
 
   // ── 키보드: 보이는 화면 높이에 맞춰 입력창이 키보드 바로 위에 남게 한다 ──
-  var fullH = {}, focusAt = 0
+  var fullH = {}, focusAt = 0, blurAt = 0, staleH = 0
   function textField() { var a = document.activeElement; return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(checkbox|radio|range|file|button)$/.test(a.type))) }
   // 화면 키보드는 올라오는 데 시간이 걸린다. 그 사이에 막대 자리를 비우면 입력창이 두 번 움직이므로 잠깐 기다렸다가 본다
-  document.addEventListener('focusin', function () { focusAt = Date.now(); if (textField()) setTimeout(fit, 500) })
-  document.addEventListener('focusout', function () { setTimeout(fit, 0) })
+  document.addEventListener('focusin', function () { focusAt = Date.now(); if (textField()) setTimeout(fit, staleH ? 950 : 500) })
+  document.addEventListener('focusout', function () { blurAt = Date.now(); setTimeout(fit, 0) })
+  // 글 칸에 초점이 없으면 화면 키보드도 없다. iOS가 키보드가 닫힌 뒤에도 줄어든 높이를 계속 알릴 때가 있어 그 값을 믿지 않는다.
+  // 보통은 iOS가 곧 새 높이를 알리므로 0.3초는 기다린다. iframe 안의 글 칸은 여기서 보이지 않으니 알려 준 높이를 따른다.
+  // 그 상태에서 다시 글 칸을 누르면 새 높이가 올 때까지(최대 0.9초) 옛 높이로 옮기지 않는다 (입력창이 두 번 움직인다)
+  function noKeyboard(h) {
+    var a = document.activeElement
+    if (textField()) return h === staleH && Date.now() - focusAt < 900
+    return !(a && a.tagName === 'IFRAME') && Date.now() - blurAt > 300
+  }
+  // 옛 높이에 머문 동안에는 dvh와 터치를 받는 범위도 줄어 있다(iOS 27.3 실측). 키보드가 레이아웃을 줄이지 않는 방식으로 바꾸면 둘 다 돌아온다
+  function keyboardResizes(what) {
+    var m = $('meta[name=viewport]'), c = m.content.replace(/resizes-[a-z]+/, 'resizes-' + what)
+    if (c !== m.content) m.content = c
+  }
   function fit() {
     var vv = window.visualViewport
     var h = vv ? vv.height : window.innerHeight
-    document.documentElement.style.setProperty('--vh', Math.round(h) + 'px')
     // 키보드: 같은 폭에서 본 가장 큰 높이보다 20% 넘게 줄면 키보드가 올라온 것으로 본다 (키보드가 열리면 대기 칩·상태 줄을 접는다).
     // 방향을 폭 > 높이로 고르면 작은 폰(375x667)은 키보드가 올라올 때 287 < 375라 가로로 잘못 본다. 키보드는 폭을 바꾸지 않으므로 폭으로 묶는다
     var wk = 'w' + Math.round(window.innerWidth)
     fullH[wk] = Math.max(fullH[wk] || 0, h, document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName) ? 0 : window.innerHeight)
     var kb = h < fullH[wk] * 0.8
+    var stale = kb && noKeyboard(h)
+    staleH = stale ? h : 0
+    // 손가락으로 확대해도 높이가 준다. 그때 viewport를 바꾸면 확대가 풀릴 수 있어 건드리지 않는다
+    if (stale) { kb = false; h = fullH[wk]; if (!(vv.scale > 1.01)) keyboardResizes('visual') }
+    else if (!kb && !textField()) keyboardResizes('content')
+    document.documentElement.style.setProperty('--vh', stale ? '100dvh' : Math.round(h) + 'px')
     // 홈 화면 앱에서 키보드가 닫혀 있으면 --vh 대신 화면 바닥까지 채운다(.full). 외장 키보드의 입력 보조 막대처럼 조금만 줄 때는 --vh를 따른다
     var typing = !!document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName)
     document.documentElement.classList.toggle('full', navigator.standalone === true && !kb && (!typing || h >= fullH[wk] - 1))
     // 외부 키보드의 입력 보조 막대는 화면 높이에 반영되지 않고 바닥을 덮는다(iOS 27.2 실측). 입력 중인데 화면이 그대로면 그만큼 비운다(.hw)
-    var hw = navigator.standalone === true && textField() && !kb && h >= fullH[wk] - 1 && Date.now() - focusAt > 450
+    var hw = navigator.standalone === true && textField() && !kb && !stale && h >= fullH[wk] - 1 && Date.now() - focusAt > 450
     document.documentElement.classList.toggle('hw', hw)
     // 작은 폰을 눕히고 키보드를 띄우면 100px 남짓만 남는다. 제목 줄을 접어 쓰는 글이 보이게 한다(.low)
     document.documentElement.classList.toggle('low', kb && h < 190)
@@ -890,7 +908,13 @@ const JS = phoneText(String.raw`(function () {
   document.addEventListener('focusin', function () { setTimeout(keepFocusVisible, 350) })
   if (window.visualViewport) { window.visualViewport.addEventListener('resize', fit); window.visualViewport.addEventListener('scroll', fit) }
   window.addEventListener('resize', fit)
-  document.addEventListener('focusout', function () { setTimeout(fit, 350) })
+  // 닫힌 뒤나 앱으로 돌아온 뒤에는 높이가 늦게 바뀌거나 resize가 오지 않을 수 있어 몇 번 더 잰다
+  var settleT = []
+  function settle() { settleT.forEach(clearTimeout); settleT = [350, 800, 1600].map(function (ms) { return setTimeout(fit, ms) }) }
+  document.addEventListener('focusout', settle)
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { fit(); settle() } })
+  window.addEventListener('pageshow', function () { fit(); settle() })
+  document.addEventListener('touchstart', function () { if (document.documentElement.classList.contains('kb')) setTimeout(fit, 0) }, { passive: true, capture: true })
   fit()
 
   // ── 화면 치수: 앱을 연 뒤 첫 연결에서 한 번만 맥 로컬 로그(logs/phone-metrics.jsonl)로 보낸다. 숫자와 iOS 버전뿐이다 ──
@@ -1426,7 +1450,7 @@ const JS = phoneText(String.raw`(function () {
       loadHistory(),
       rpc('usage.get').then(function (u) { st.usage = u; st.usageErr = !u; renderUsage(); renderAccounts() }, function (e) { if (e.code !== 'net') { st.usageErr = true; renderUsage() } }),
       loadAgents(),
-      window.RideConversation ? RideConversation.sync() : Promise.resolve(),
+      syncTalk(),
       // 작업자 완료 자동 전달 표시 방식 (맥 설정: 숨김 기본 / 접힌 줄)
       rpc('session.unread').then(setUnread),
       rpc('ui.prefs').then(function (p) { var d = p && p.autoDeliveryDisplay === 'collapsed' ? 'collapsed' : 'hidden'; if (d !== st.delivery) { st.delivery = d; if (st.sel) renderMsgs() } })
@@ -1436,6 +1460,7 @@ const JS = phoneText(String.raw`(function () {
       if (LK.locked()) return
       if (st.pushOpen) { st.pushOpen = false; pushOpenNow() }
       if (st.chatReq !== undefined) { var cr = st.chatReq; st.chatReq = undefined; openFromNotice(cr) }
+      if (st.openReq) { var oq = st.openReq; st.openReq = null; openPeer(oq) }
     })
   }
 
@@ -2061,6 +2086,12 @@ const JS = phoneText(String.raw`(function () {
     if (window.RideVoice && RideVoice.card) g.appendChild(setRow('set-voice', 'mic', T('voiceInput'), RideVoice.autoSend() ? T('sendRightAway') : T('sendManually'), function () { openSettings('voice') }))
     g.appendChild(setRow('set-lang', 'globe', T('language'), st.lang ? langName(st.lang) : '', function () { openSettings('lang') }))
     box.appendChild(g)
+    // 아이폰 앱 안에서만: 위젯과 맥 연결은 앱의 설정에 있다
+    if (window.MaeroApp) {
+      var g2 = el('div', 'set-list')
+      g2.appendChild(setRow('set-app', 'phone', T('widgetsAndConnection'), '', function () { MaeroApp.settings() }))
+      box.appendChild(g2)
+    }
   }
   // ── 화면 언어: 맥이 이 폰의 쿠키에 적고, 화면과 알림 코드를 그 언어로 다시 받는다 ──
   var LANGS = [['system', T('matchPhone')], ['ko', '한국어'], ['en', 'English']]
@@ -2077,7 +2108,7 @@ const JS = phoneText(String.raw`(function () {
     }).then(function () { location.reload() })
   }
   function langCard() {
-    var box = el('div', 'lk-card'), p = el('p', '', T('usedForThisPhonesScreens')), g = el('div', 'lk-gap')
+    var box = el('div', 'lk-card'), p = el('p', '', window.MaeroApp ? T('usedForThisPhonesScreensInApp') : T('usedForThisPhonesScreens')), g = el('div', 'lk-gap')
     g.setAttribute('role', 'radiogroup'); g.setAttribute('aria-label', T('language'))
     var bs = LANGS.map(function (l) {
       var b = el('button', '', l[1]); b.type = 'button'
@@ -3319,7 +3350,18 @@ const JS = phoneText(String.raw`(function () {
   // 입력이 비었으면 마이크와 음성 대화, 글이나 첨부가 있으면 음성 대화 자리에 보내기 (녹음 중에는 마이크를 남겨 멈출 수 있게).
   // 두 버튼이 같은 자리에서 바뀌므로 바뀐 직후의 누름은 버린다: 보내기를 연달아 눌러도 음성 대화가 켜지지 않는다
   var TALK_GUARD = 700, SEND_GUARD = 300, TIP_KEY = 'maero.talkTip', swapAt = 0
-  function talkWhy() { return window.RideConversation ? RideConversation.why() : T('voiceChatIsntAvailableOn') }
+  // 아이폰 앱은 음성 대화를 앱의 것으로 바꿔 끼우고 init·why·start만 남긴다: 맥에서 켜 두었는지는 여기서 직접 묻는다
+  var appTalk = false
+  function syncTalk() {
+    if (!window.RideConversation) return Promise.resolve()
+    if (RideConversation.sync) return RideConversation.sync()
+    return rpc('conv.info', []).then(function (r) { return !!r && r.ready === true }, function () { return false }).then(function (v) { if (v !== appTalk) { appTalk = v; updateSend() } })
+  }
+  function talkWhy() {
+    if (!window.RideConversation) return T('voiceChatIsntAvailableOn')
+    if (!RideConversation.sync && !appTalk) return T('voiceChatIsOffOnThe')
+    return RideConversation.why()
+  }
   function tipSeen() { try { return localStorage.getItem(TIP_KEY) === '1' } catch (e) { return true } }
   function closeTip() { try { localStorage.setItem(TIP_KEY, '1') } catch (e) {} $('#talkTip').hidden = true }
   $('#talk').onclick = function () {
@@ -3504,7 +3546,7 @@ const JS = phoneText(String.raw`(function () {
       if (!st.sel && !v && !st.booted) { try { v = JSON.parse(sessionStorage.getItem(VIEW_KEY)) } catch (_) {} }
       st.booted = true
       st.chats = l; st.listOk = true; st.listErr = false; renderList()
-      if (!v || !v.id || (!st.sel && st.tab !== 'chats') || st.pushOpen || st.chatReq !== undefined) { if (st.sel) openChat(st.sel, true); return }
+      if (!v || !v.id || (!st.sel && st.tab !== 'chats') || st.pushOpen || st.openReq || st.chatReq !== undefined) { if (st.sel) openChat(st.sel, true); return }
       var hit = l.filter(function (c) { return c.id === v.id })[0] || l.filter(function (c) { return v.thread && c.thread === v.thread })[0]
       if (hit) return moveTo(hit.id)
       // 다른 대화가 그대로면 맥은 다시 켜지지 않았고, 이 대화만 닫힌 것이다
@@ -4114,7 +4156,7 @@ const JS = phoneText(String.raw`(function () {
     var lg = selLog()
     if (lg) { m.appendChild(logTimes('info', lg)); m.appendChild(el('div', 'sep')) }
     // 음성 대화는 입력창 버튼으로 켠다. 이 접속에서 못 쓰면 버튼이 없으므로 여기서 이유를 알려 준다
-    if (window.RideConversation) RideConversation.sync()
+    syncTalk()
     var why = talkWhy()
     if (why) m.appendChild(menuItem('conv', 'voice-wave', T('voiceChat'), T('unavailable'), function () { toast(why, true) }))
     var fv = lg ? logFav(lg) : teamFav(c)
@@ -4219,7 +4261,7 @@ const JS = phoneText(String.raw`(function () {
       loadHistory()
     ]).then(function (res) {
       var j = res[0]
-      st.permNote = j && j.test ? T('noApprovalRequestsWaitingThe') : T('alreadyHandledSeeTheResult')
+      st.permNote = j && j.test && window.RidePush ? T('noApprovalRequestsWaitingThe') : T('alreadyHandledSeeTheResult')
       st.hl = !(j && j.test) && st.ph.length ? st.ph[0].id : null
       st.permSig = ''
       renderPermTab()
@@ -4231,7 +4273,8 @@ const JS = phoneText(String.raw`(function () {
     if (st.ws && st.ws.readyState === 1) refreshAll()
     else if (!st.ws || st.ws.readyState > 1) { st.retry = 0; connect() }
   }
-  document.addEventListener('maero:open-perm', pushOpenRequest)
+  // ride:로 시작하는 이름은 아이폰 앱이 보내는 것이다 (open-perm, open-chat, open-peer)
+  ;['maero:open-perm', 'ride:open-perm'].forEach(function (n) { document.addEventListener(n, pushOpenRequest) })
   // ── 세션 상태 알림: 푸시로만 온다(앱 안 토스트 없음). 끝났는데 아직 열지 않은 대화는 목록에 "안 읽음"으로 보인다.
   // 알림을 누르면 그 대화로 (여러 개를 묶은 알림은 안 읽은 대화가 있는 목록으로) ──
   function setUnread(ids) {
@@ -4262,7 +4305,7 @@ const JS = phoneText(String.raw`(function () {
     showTab('chats')
     if (id) toast(T('thatChatIsAlreadyClosed'))
   }
-  document.addEventListener('maero:open-chat', function (e) {
+  ;['maero:open-chat', 'ride:open-chat'].forEach(function (n) { document.addEventListener(n, function (e) {
     var id = e.detail || ''
     // 아는 대화면 목록을 다시 받기 전에 바로 연다
     if (id && st.ws && st.ws.readyState === 1 && st.chats.some(function (c) { return c.id === id })) { openFromNotice(id); return }
@@ -4270,11 +4313,42 @@ const JS = phoneText(String.raw`(function () {
     if ($('#app').hidden) return // 아직 켜지는 중: 처음 연결되면 연다
     if (st.ws && st.ws.readyState === 1) refreshAll()
     else if (!st.ws || st.ws.readyState > 1) { st.retry = 0; connect() }
-  })
+  }) })
   ;(function () {
     var m = /[?&]chat=([\w-]{1,80})(&|$)/.exec(location.search)
     if (m || /[?&]from=sess\b/.test(location.search)) { st.chatReq = m ? m[1] : ''; try { history.replaceState(null, '', location.pathname) } catch (_) {} }
   })()
+  // ── 아이폰 앱이 여는 화면: ride:open-peer {open: chat|new|approvals, peer: 기록 id} (위젯과 단축어) ──
+  function peerRoom(id) {
+    var live = id ? st.chats.filter(function (c) { return (c.thread || c.id) === id })[0] : st.chats.filter(function (c) { return c.role === 'orchestrator' && !c.parentId })[0] || st.chats.filter(function (c) { return !c.parentId })[0]
+    if (live) return Promise.resolve(live.id)
+    if (!id) return Promise.resolve('')
+    var orch = past.list.some(function (p) { return p.id === id })
+    return rpc(orch ? 'history.open' : 'chats.open', [id]).then(function (r) {
+      return rpc('chat.list').then(function (l) { st.chats = l; return orch ? r.chatId : r.info.id })
+    })
+  }
+  function openPeer(q) {
+    // 잠겨 있으면 풀린 뒤에 연다
+    if (LK.locked()) { st.openReq = q; return }
+    if (q.open === 'approvals') return pushOpenRequest()
+    clearOverlays()
+    if (q.open === 'new') { if (st.sel) goBack(); showTab('chats'); openNew(); return }
+    peerRoom(q.peer).then(function (id) {
+      if (LK.locked()) { st.openReq = q; return }
+      if (!id) { if (st.sel) goBack(); showTab('chats'); return }
+      if (st.sel !== id) openChat(id)
+      $('#input').focus()
+    }, function (e) { toast(T('couldntOpenIt', { message: e.message }), true) })
+  }
+  document.addEventListener('ride:open-peer', function (e) {
+    var q = e.detail || {}
+    if (['chat', 'new', 'approvals'].indexOf(q.open) < 0) return
+    st.openReq = { open: q.open, peer: String(q.peer || '') }
+    if ($('#app').hidden) return // 아직 켜지는 중: 처음 연결되면 연다
+    if (st.ws && st.ws.readyState === 1) refreshAll()
+    else if (!st.ws || st.ws.readyState > 1) { st.retry = 0; connect() }
+  })
   if (/[?&]from=push\b/.test(location.search)) { st.pushOpen = true; try { history.replaceState(null, '', location.pathname) } catch (_) {} }
   var AP_HEAD = { payment: T('approveThisPayment'), send: T('approveSending'), delete: T('approveDeletion'), publish: T('approvePosting'), other: T('approveThisAction') }
   function permHeading(p, risky) {

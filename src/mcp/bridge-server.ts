@@ -315,7 +315,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         return reply(id, {
           protocolVersion: params?.protocolVersion || '2025-06-18',
           capabilities: { tools: {} },
-          serverInfo: { name: `${APP_SLUG}-bridge`, version: '0.1.0' }
+          serverInfo: { name: `${APP_SLUG}-bridge`, version: '0.1.1' }
         })
       case 'ping':
         return reply(id, {})

@@ -2,7 +2,7 @@
 // 옮기는 곳은 보내기 직전 한 곳이다. 판정·잠금·기록은 그 앞에서 원문(한국어)으로 끝난다.
 import { isOwnSay } from '@shared/voice'
 import type { IncomingHttpHeaders } from 'node:http'
-import type { AgentUsage, ChatEvent, ChatPage, PermHistoryEntry, PermissionRequest } from '@shared/types'
+import type { AgentUsage, ChatEvent, ChatPage, PermHistoryEntry, PermissionRequest, WidgetSummary } from '@shared/types'
 import { isLanguageSetting, resolveLang } from '@shared/i18n/core'
 import type { Lang, LanguageSetting } from '@shared/i18n/core'
 import { approvalLine, localizeEvent, localizeHistory, localizeLabels, localizeRequest, localizeTitles, localizeUsage } from '@shared/i18n/view'
@@ -40,6 +40,8 @@ function fields(lang: Lang, v: unknown, names: readonly string[]): unknown {
 
 const usage = (lang: Lang, v: unknown) => (v && typeof v === 'object' ? Object.fromEntries(Object.entries(v as Record<string, AgentUsage>).map(([k, u]) => [k, u && localizeUsage(lang, u)])) : v)
 const DEFAULT_ACCOUNT = profileLabel('default')
+/** 이름을 보일 수 없는 작업자의 제목 (widget.ts) */
+const NO_NAME = '작업자'
 /** 코드가 만든 말만 들어오는 칸 */
 const SAID = ['message', 'reason', 'warnings'] as const
 
@@ -101,6 +103,11 @@ export function localizeHttp(lang: Lang, path: string, o: unknown): unknown {
   if (path === '/api/push/pending') {
     if (typeof v.approval === 'string') v.approval = approvalLine(lang, v.approval)
     if (v.life) v.life = fields(lang, v.life, SAID)
+  }
+  // 위젯 요약: 코드가 붙인 기본 제목만 옮긴다 (작업자는 이름이 없거나 잠겼을 때 '작업자')
+  if (path === '/api/widget/summary' && Array.isArray(v.peers)) {
+    const s = v as unknown as WidgetSummary
+    return { ...s, peers: localizeTitles(lang, s.peers), orchestrator: localizeTitles(lang, s.orchestrator), workers: { ...s.workers, items: s.workers.items.map((i) => (i.title === NO_NAME ? { ...i, title: wire(lang, i.title) } : i)) } }
   }
   return v
 }

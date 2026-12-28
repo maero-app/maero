@@ -40,7 +40,7 @@ export const VOICE_JS = phoneText(String.raw`(function () {
   }
   function mediaError(e) {
     var n = e && e.name
-    if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError') return T('microphoneAccessWasDeniedAllow2')
+    if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError') return window.MaeroApp ? T('microphoneAccessWasDeniedAllow') : T('microphoneAccessWasDeniedAllow2')
     if (n === 'NotFoundError' || n === 'OverconstrainedError') return T('couldntFindAMicrophone')
     if (n === 'NotReadableError' || n === 'AbortError') return T('cantUseTheMicrophoneCheck')
     return T('couldntTurnOnTheMicrophone', { v: n || T('unknownError') })

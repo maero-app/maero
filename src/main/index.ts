@@ -53,6 +53,7 @@ import { createEngine, updateOff } from './update-engine'
 import { canWrite, setWriteGuard } from './write-guard'
 import { artifacts } from './remote/artifacts'
 import { RemoteService } from './remote/service'
+import { widgetSummary } from './remote/widget'
 import { listPhoneAgents, type AgentProbe } from './remote/agents'
 import { PROVIDERS, PROVIDER_NAME, isProvider, type AiChoice, type Provider } from '@shared/provider-switch'
 import { PushService, fileStore, isUrgentApproval, loadVapid, prefsFile } from './remote/push'
@@ -122,6 +123,8 @@ function setZoom(f: number): number {
 }
 
 let win: BrowserWindow | null = null
+/** 앱이 켜진 시각 (폰 위젯 요약) */
+const STARTED_AT = Date.now()
 /** 폰 등록·잠금 파일. 앱 밖에서 바뀌었으면 접속은 두고 폰 승인만 멈춘다 */
 const PHONE_FILES = ['remote-devices.json', 'remote-lock.json'].map((f) => join(DATA_DIR, f))
 let browser: BuiltinBrowser | null = null
@@ -443,6 +446,9 @@ const remote = new RemoteService({
     cancel: (id, token) => secretHub.cancel(id, token)
   },
   push,
+  // 폰 위젯(읽기 전용): 대화 상대·작업자·승인 대기·한도 요약. 경로·명령·규칙은 넣지 않고, 앱 잠금이면 제목과 답도 뺀다
+  widgetSummary: (locked) =>
+    widgetSummary({ chats: chats.list(), pendingChatIds: permissions.pendingList().map((r) => r.chatId), queueLength: (id) => chats.queueOf(id).length, usage: usage.snapshot(), startedAt: STARTED_AT, now: Date.now(), logs: chats.chatLogList(), sessions: historyList(), lastText: (id) => chats.lastReport(id), locked }),
   voice: {
     transcribe: async (wav) => {
       requireWhisper() // 프로그램이 없으면 모델을 받아도 쓸 수 없다: 먼저 알린다

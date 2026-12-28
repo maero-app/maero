@@ -545,7 +545,7 @@ export class ComputerAgent {
     this.ready = this.request('initialize', {
       protocolVersion: '2025-06-18',
       capabilities: {},
-      clientInfo: { name: APP_SLUG, version: '0.1.0' }
+      clientInfo: { name: APP_SLUG, version: '0.1.1' }
     }, 30_000).then(() => {
       proc.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
     })
