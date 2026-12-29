@@ -14,6 +14,7 @@ import { shellGuard } from './shell-guard'
 import { remotePort } from './state'
 import { foregroundGroup } from './pty-foreground'
 import type { SpawnRequest, SpawnResult } from '@shared/types'
+import { tagProc, untagProc } from './proc-tags'
 
 const sessions = new Map<string, pty.IPty>()
 /** 화면이 새로고침돼도 터미널을 다시 붙일 수 있게 두는 것: 연 정보와 최근 출력, 지금까지 보낸 조각 수 */
@@ -88,6 +89,7 @@ export function spawnSession(req: SpawnRequest, wc: WebContents): SpawnResult {
   const id = randomUUID()
   const proc = pty.spawn(p.file, p.args, { name: 'xterm-256color', cols: 100, rows: 30, cwd, env: p.env })
   sessions.set(id, proc)
+  tagProc({ pid: proc.pid }, 'terminal')
   if (req.agent === 'shell') shells.add(id)
   const info: SpawnResult = { id, agent: req.agent, profile: req.profile, cwd, commandLine: p.display.trim(), rulesInjected: p.rules }
   const screen = { info, tail: '', seq: 0 }
@@ -98,6 +100,7 @@ export function spawnSession(req: SpawnRequest, wc: WebContents): SpawnResult {
     if (!wc.isDestroyed()) wc.send('pty:data', id, d, screen.seq)
   })
   proc.onExit(({ exitCode }) => {
+    untagProc(proc.pid)
     sessions.delete(id)
     shells.delete(id)
     screens.delete(id)

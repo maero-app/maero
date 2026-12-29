@@ -17,6 +17,7 @@ import type { DictationEngine, VoiceErrorCode, VoiceEvent, VoiceStartResult } fr
 import { dictationBin } from '../app-paths'
 import { DATA_DIR, ensureDir } from '../paths'
 import { ensureModel, failureKind, modelReady, MODEL_NAME, WhisperEngine, whisperBins } from './whisper'
+import { tagProc } from '../proc-tags'
 
 const ERROR_CODES: VoiceErrorCode[] = ['mic-denied', 'speech-denied', 'unsupported', 'failed', 'missing-helper', 'missing-engine']
 const LOG = join(DATA_DIR, 'logs', 'dictation.jsonl')
@@ -147,6 +148,7 @@ export class DictationService {
     const proc = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'] })
     const run = (this.run = { discard: false })
     this.proc = proc
+    tagProc(proc, 'voice')
     let buf = ''
     let stoppedSent = false
     let stderr = ''

@@ -134,7 +134,7 @@ export default function OrchestratorPane({ root, all, prependRules, onEnd, onOpe
       </Dialog>
       {renaming && <RenameDialog name={renaming.title} onSave={(t) => window.api.chat.rename(renaming.id, t)} onClose={() => setRenaming(null)} />}
       {sel ? (
-        <ChatPane key={sel.id} info={sel} prependRules={prependRules} embedded onOpenTerminal={onOpenTerminal} />
+        <ChatPane key={sel.id} info={sel} root={root} prependRules={prependRules} embedded onOpenTerminal={onOpenTerminal} />
       ) : (
         <ChatPane key={root.id} info={root} workers={workers} prependRules={prependRules} embedded onEnd={onEnd} onOpenTerminal={onOpenTerminal} />
       )}

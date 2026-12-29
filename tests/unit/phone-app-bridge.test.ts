@@ -99,7 +99,7 @@ test('떠 있는 화면은 ride:open-peer를 받으면 목록을 새로 받은 �
 })
 
 test('앱이 보내는 이름(ride:)과 서비스 워커가 쓰는 이름(maero:)을 모두 듣는다', () => {
-  for (const n of ['open-perm', 'open-chat']) assert.match(APP, new RegExp(`\\['maero:${n}', 'ride:${n}'\\]\\.forEach`))
+  for (const n of ['open-perm', 'open-chat']) assert.ok(APP.includes(`onTap('${n}', function`), n)
 })
 
 const part = (a: string, b: string): string => {
@@ -123,7 +123,7 @@ test('설정: "위젯과 연결"은 앱 안에서만 보이고 앱의 설정을 
     const box = new El()
     const env: Record<string, unknown> = {
       $: () => box, st: { tab: 'settings', sel: null, lang: '' }, el, ic: () => new El('svg'), T: (k: string) => k, window: { MaeroApp }, MaeroApp,
-      MODE: { of: () => 'auto', name: () => '' }, RideRules: { unsaved: () => false }, LK: { status: () => '' }, openAbsRules() {}, openSettings() {}, PUSH_WORD: {}, pushState: 'off'
+      MODE: { of: () => 'auto', name: () => '' }, RideRules: { unsaved: () => false }, RideResource: { card: () => new El() }, LK: { status: () => '' }, openAbsRules() {}, openSettings() {}, PUSH_WORD: {}, pushState: 'off'
     }
     new Function(...Object.keys(env), part('  function setRow(', '  // ── 화면 언어:') + '\n;renderSettings()')(...Object.values(env))
     return box.all().filter((x) => x.tag === 'button')
@@ -182,7 +182,7 @@ test('알림 줄·창·배너·빨간 점은 앱 안에서 나오지 않고, 브
     const env: Record<string, unknown> = {
       $: (q: string) => (q === '#tab-settings' ? tab : q === '#setsheet' ? sheet : box), st: { tab: 'settings', sel: null, lang: '' }, el, ic: () => new El('svg'), RidePush,
       window: { RidePush, ...(state === null ? { MaeroApp: {} } : {}) }, document: { addEventListener: (t: string, f: () => void) => (on[t] = f) }, localStorage: { getItem: () => null }, renderList() {}, closeRules() {}, closeNew() {},
-      MODE: { of: () => 'auto', name: () => '' }, RideRules: { unsaved: () => false }, LK: { status: () => '' }, openAbsRules() {}, RideVoice: {}, langCard() {}
+      MODE: { of: () => 'auto', name: () => '' }, RideRules: { unsaved: () => false }, RideResource: { card: () => new El() }, LK: { status: () => '' }, openAbsRules() {}, RideVoice: {}, langCard() {}
     }
     const js = part("  var BANNER_KEY = 'maero.pushBannerDismissed'", '  // ── 화면 언어:') + part('  function openSettings(what', '  if (window.RideArtifacts)')
     const x = new Function(...Object.keys(env), js + '\n;return { renderSettings, openSettings, pushBanner }')(...Object.values(env))

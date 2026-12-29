@@ -9,6 +9,8 @@ export interface PhonePastSession {
   /** 계정 프로필 이름 */
   profile: string
   projectId?: string
+  /** 직접 정한 소속이다 */
+  placed?: true
   favorite?: true
   updatedAt: number
   workerCount: number
@@ -37,6 +39,7 @@ export function pastSessions(list: SessionSummary[]): PhonePastSession[] {
       agent: s.agent,
       profile: s.profile,
       ...(s.projectId ? { projectId: s.projectId } : {}),
+      ...(s.placed ? { placed: true as const } : {}),
       ...(s.pinned ? { favorite: true as const } : {}),
       updatedAt: s.updatedAt,
       workerCount: s.workerCount,

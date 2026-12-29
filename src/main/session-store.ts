@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { sanitizeSubagentRecord } from './subagent-record'
 import { parseModelSpec } from '@shared/models'
+import { parsePlace } from '@shared/projects'
 import { loadSessionRules } from '@shared/session-rules'
 import { isAcpAgent } from '@shared/acp-agents'
 import { parseChatTitle } from '@shared/chat-title'
@@ -99,6 +100,7 @@ function sanitize(raw: unknown): SessionRecord | null {
     updatedAt: num(r.updatedAt),
     status: status(r.status),
     pinned: r.pinned === true,
+    ...(parsePlace(r.place) ? { place: parsePlace(r.place) } : {}),
     cwd: str(r.cwd),
     lastMessage: str(r.lastMessage),
     lastMessageRole: r.lastMessageRole === 'user' ? 'user' : 'assistant',
@@ -234,13 +236,15 @@ export class SessionStore {
     return gone
   }
 
-  /** 제목·즐겨찾기(pinned) 같은 사용자 편집. 활동 시간은 바꾸지 않는다 */
-  patch(id: string, p: { title?: string; pinned?: boolean }): SessionRecord | null {
+  /** 제목·즐겨찾기(pinned)·정한 소속(place, null이면 지운다) 같은 사용자 편집. 활동 시간은 바꾸지 않는다 */
+  patch(id: string, p: { title?: string; pinned?: boolean; place?: string | null }): SessionRecord | null {
     const r = this.read(id)
     if (!r) return null
     const t = parseChatTitle(p.title)
     if (t.ok) (r.title = t.title), (r.titleAuto = false)
     if (typeof p.pinned === 'boolean') r.pinned = p.pinned
+    if (p.place === null) delete r.place
+    else if (p.place !== undefined) r.place = p.place
     this.write(r)
     this.onChange?.()
     return r

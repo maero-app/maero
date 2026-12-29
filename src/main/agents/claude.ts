@@ -17,6 +17,15 @@ const LOGIN_FAILED = /not logged in|please run \/login|invalid api key|authentic
 /** 이 대화를 이어갈 수 없을 때 CLI가 내는 글 */
 const RESUME_REFUSED = /allow-account-switch|no conversation found|error_during_execution/i
 
+/** priority 'now' + origin human이 도는 일을 백그라운드로 옮기는 첫 버전 (Agent SDK 문서) */
+const NOW_SINCE = [2, 1, 286]
+const atLeast = (v: unknown, min: number[]): boolean => {
+  const p = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v ?? ''))?.slice(1).map(Number)
+  if (!p) return false
+  const i = p.findIndex((n, k) => n !== min[k])
+  return i < 0 || p[i] > min[i]
+}
+
 /** 결과가 CLI 프로세스 안에만 남는 도구: 예약(깨우기·반복)과 작업 트리로 옮긴 자리 */
 const PROCESS_ONLY = new Set(['CronCreate', 'ScheduleWakeup', 'EnterWorktree'])
 
@@ -28,10 +37,17 @@ const PROCESS_ONLY = new Set(['CronCreate', 'ScheduleWakeup', 'EnterWorktree'])
  * 실행 중 끼워 넣기(steer): 턴이 도는 동안 stdin에 쓴 user 메시지를 CLI가 도구 호출 사이에 모델에 전달한다 (CLI 2.1.354 실측).
  * 모델이 받았는지는 우리가 붙인 uuid의 command_lifecycle(started)과 result.user_message_uuids로만 판단한다.
  * 턴이 먼저 끝났으면 CLI가 그 메시지로 다음 턴을 스스로 시작한다.
+ *
+ * 지금 보내기(sendNow): 같은 줄에 priority 'now'와 origin human을 붙이면 CLI가 도는 일(셸 명령·서브에이전트·MCP 도구)을 백그라운드로 옮기고
+ * 바로 읽는다. 답을 쓰는 중이면 그 답만 끊는다. 어느 쪽이든 프로세스와 이미 백그라운드에 있던 일은 그대로다.
  */
 export class ClaudeSession extends ChatSession {
   /** 턴이 끝났는데 써 둔 메시지가 시작됐다는 신호가 없을 때 기다리는 시간 (실측: 신호는 결과 직후 몇 ms 안에 온다). 테스트가 줄인다 */
   static confirmMs = 8000
+  /** "지금 보내기"를 CLI가 받을 때까지 기다리는 시간. 셸 명령은 시작하고 3초쯤 지나야 옮겨진다 (실측). 넘으면 턴을 끊는다 */
+  static nowMs = 6000
+  /** 턴을 끊은 뒤, 또는 써 둔 말을 거둬 달라고 한 뒤 기다리는 시간. 넘으면 부른 쪽이 프로세스를 끝내는 길로 간다 */
+  static cutMs = 2500
   private curMsg = ''
   /** 지금 떠 있는 프로세스를 띄울 때의 모델·effort. 바뀌었으면 다음 send()에서 --resume으로 다시 띄운다 */
   private procSpec: ModelSpec = {}
@@ -48,9 +64,19 @@ export class ClaudeSession extends ChatSession {
   /** 이 프로세스가 command_lifecycle을 보낸다 = 전달 확인을 할 수 있다 (아니면 끼워 넣지 않고 큐에 둔다) */
   private lifecycle = false
   /** stdin에 썼지만 모델이 받았다는 확인이 없는 메시지 (uuid → 끼워 넣은 것이면 그 메시지, 보통 전송이면 null) */
-  private unconfirmed = new Map<string, { steer: SteerMessage | null; dropped?: boolean }>()
+  private unconfirmed = new Map<string, { steer: SteerMessage | null; dropped?: boolean; now?: boolean }>()
+  /** unconfirmed에서 무엇이 빠질 때마다 부른다 (sendNow·recall이 기다린다) */
+  private confirmWaiters = new Set<() => void>()
+  /** 이 프로세스가 "지금 보내기"를 안다 (init의 버전) */
+  private nowOk = false
+  /** 지금 백그라운드에 있는 일의 task_id */
+  private bgIds = new Set<string>()
+  /** "지금 보내기"를 쓴 뒤 앞에서 백그라운드로 옮겨진 일. 처음부터 백그라운드로 띄운 것은 뺀다 */
+  private moved = new Set<string>()
   /** 답을 기다리는 도구 승인 수 (승인 대기 중에는 끼워 넣지 않는다) */
   private asking = 0
+  /** 카드로 물어 둔 도구 승인 (CLI의 request_id → 카드를 닫는 신호) */
+  private asks = new Map<string, AbortController>()
   /** 결과가 나온 뒤, 이어질 턴의 첫 출력 전 */
   private betweenTurns = false
   private confirmTimer: NodeJS.Timeout | null = null
@@ -170,6 +196,9 @@ export class ClaudeSession extends ChatSession {
     this.betweenTurns = false
     this.selfRunning = false
     this.bgTasks = 0
+    this.nowOk = false
+    this.bgIds.clear()
+    this.moved.clear()
     this.pinned = false
     this.trialErr = ''
     // 모든 도구 호출이 실행 전에 지나는 훅: 보호 파일만 거부한다. 권한 무시에서도 불린다 (실측)
@@ -218,7 +247,7 @@ export class ClaudeSession extends ChatSession {
   }
 
   /** user 메시지 한 줄을 stdin에 쓰고 붙인 uuid를 돌려준다 */
-  private write(text: string, attachments: AttachmentRef[]): string {
+  private write(text: string, attachments: AttachmentRef[], extra: Record<string, unknown> = {}): string {
     // 이미지는 stream-json 이미지 블록으로, 모든 첨부는 경로도 함께 알린다
     const content: unknown[] = []
     for (const a of attachments) {
@@ -231,16 +260,25 @@ export class ClaudeSession extends ChatSession {
     }
     content.push({ type: 'text', text: this.outgoing(text + attachmentNote(attachments)) })
     const uuid = randomUUID()
-    this.proc!.stdin!.write(JSON.stringify({ type: 'user', uuid, message: { role: 'user', content } }) + '\n')
+    this.proc!.stdin!.write(JSON.stringify({ type: 'user', uuid, message: { role: 'user', content }, ...extra }) + '\n')
     return uuid
   }
 
   // ── 실행 중 끼워 넣기 ──
   /** 지금 도는 턴에 끼워 넣을 수 있는가. 모델·세션 규칙이 바뀌었으면 다음 턴(새 프로세스)부터 적용돼야 하므로 넣지 않는다 */
   get canSteer(): boolean {
+    return this.reachable && this.asking === 0
+  }
+
+  /** "지금 보내기"를 이 프로세스에 바로 쓸 수 있는가. 아니면 부른 쪽이 프로세스를 끝내고 보낸다 */
+  get canSendNow(): boolean {
+    return this.reachable && this.nowOk
+  }
+
+  private get reachable(): boolean {
     return (
       this.info.status === 'running' && !!this.proc && this.proc.exitCode === null && !!this.proc.stdin?.writable && !this.stopping && !this.info.nextAccount && !this.info.nextAgent &&
-      this.lifecycle && this.asking === 0 && sameSpec(this.procSpec, this.spec) && this.procSystem === this.systemText
+      this.lifecycle && sameSpec(this.procSpec, this.spec) && this.procSystem === this.systemText
     )
   }
 
@@ -251,12 +289,69 @@ export class ClaudeSession extends ChatSession {
     return true
   }
 
+  /**
+   * 하던 일을 비키게 하고 메시지를 바로 읽힌다. 전달되거나 큐로 돌아가면 true (어느 쪽인지는 SteerSink.settled가 알린다).
+   * 제때 확인이 없으면 턴만 끊는다: 메시지는 CLI 대기열에 있어 다시 쓰지 않아도 이어서 읽는다. 그래도 확인이 없으면 false.
+   * cut: 처음부터 턴을 끊는다 (request_user_approval 카드가 떠 있을 때. 그 도구가 백그라운드로 옮겨져 카드와 새 글이 함께 살아 있지 않게)
+   */
+  async sendNow(m: SteerMessage, cut = false): Promise<boolean> {
+    if (!this.canSendNow) return false
+    const proc = this.proc
+    if (cut) {
+      this.interruptTurn()
+      this.opts.cancelPermissions?.()
+    }
+    this.moved.clear()
+    const uuid = this.write(m.text, m.attachments, { priority: 'now', origin: { kind: 'human' } })
+    this.unconfirmed.set(uuid, { steer: m, now: true })
+    if (await this.gone([uuid], ClaudeSession.nowMs)) return true
+    if (this.proc !== proc || this.stopping || !proc?.stdin?.writable) return false
+    this.interruptTurn()
+    return this.gone([uuid], ClaudeSession.cutMs)
+  }
+
+  /** 써 두었지만 아직 모델이 받지 않은 끼워 넣기를 모두 거둔다 (큐로 returned). 이미 받은 것은 delivered로 온다. 제때 정리되지 않으면 false */
+  recall(): Promise<boolean> {
+    const ids = [...this.unconfirmed].filter(([, u]) => u.steer).map(([uuid]) => uuid)
+    for (const uuid of ids) this.cancelMessage(uuid)
+    return this.gone(ids, ClaudeSession.cutMs)
+  }
+
+  private cancelMessage(uuid: string): void {
+    if (this.proc?.stdin?.writable && !this.stopping) this.proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: `cancel-${uuid}`, request: { subtype: 'cancel_async_message', message_uuid: uuid } }) + '\n')
+  }
+
+  /** 프로세스는 두고 도는 턴만 끊는다. 백그라운드 셸 명령은 살지만 백그라운드 서브에이전트는 CLI가 함께 끝낸다 (2.1.354 실측) */
+  private interruptTurn(): void {
+    this.proc?.stdin?.write(JSON.stringify({ type: 'control_request', request_id: `cut-${randomUUID()}`, request: { subtype: 'interrupt' } }) + '\n')
+  }
+
+  /** 이 메시지들의 결과(받음·거둠·돌아옴)가 모두 정해지면 true, ms 안에 안 되면 false */
+  private gone(ids: string[], ms: number): Promise<boolean> {
+    const ok = () => !ids.some((id) => this.unconfirmed.has(id))
+    if (ok()) return Promise.resolve(true)
+    return new Promise((res) => {
+      const end = (r: boolean) => {
+        clearTimeout(t)
+        this.confirmWaiters.delete(check)
+        res(r)
+      }
+      const check = () => void (ok() && end(true))
+      const t = setTimeout(() => end(false), ms)
+      this.confirmWaiters.add(check)
+    })
+  }
+
+  private wakeConfirm(): void {
+    for (const f of [...this.confirmWaiters]) f()
+  }
+
   /** 끼워 넣는 중인 메시지를 거둬 달라고 CLI에 요청한다. 결과는 SteerSink.settled로 온다 (이미 받았으면 delivered) */
   cancelSteer(id: string): void {
     for (const [uuid, u] of this.unconfirmed) {
       if (u.steer?.id !== id) continue
       u.dropped = true
-      if (this.proc?.stdin?.writable && !this.stopping) this.proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: `cancel-${uuid}`, request: { subtype: 'cancel_async_message', message_uuid: uuid } }) + '\n')
+      this.cancelMessage(uuid)
     }
   }
 
@@ -267,8 +362,10 @@ export class ClaudeSession extends ChatSession {
     this.unconfirmed.delete(uuid)
     this.clearConfirmTimer()
     const m = u.steer
+    this.wakeConfirm()
     if (!m) return this.opts.steer?.ready()
     this.opts.steer?.settled(m.id, 'delivered')
+    if (u.now && this.moved.size) this.emit({ type: 'notice', text: '하던 일을 백그라운드로 옮겨 계속 돌리고 메시지를 전달했습니다.' })
     this.emit({
       type: 'user', text: m.displayText, prepended: m.prepended, attachments: m.attachments.length ? m.attachments : undefined,
       ...(m.source ? { source: m.source } : {}), sendId: m.id, ...(this.betweenTurns ? {} : { steered: true as const })
@@ -281,6 +378,7 @@ export class ClaudeSession extends ChatSession {
     const list = [...this.unconfirmed.values()]
     this.unconfirmed.clear()
     for (const u of list) if (u.steer) this.opts.steer?.settled(u.steer.id, u.dropped ? 'cancelled' : 'returned')
+    this.wakeConfirm()
   }
 
   private clearConfirmTimer(): void {
@@ -305,6 +403,7 @@ export class ClaudeSession extends ChatSession {
   override dispose(): void {
     this.clearConfirmTimer()
     this.unconfirmed.clear()
+    this.wakeConfirm()
     super.dispose()
   }
 
@@ -340,16 +439,20 @@ export class ClaudeSession extends ChatSession {
     const req = m.request || {}
     const proc = this.proc
     this.asking++
+    const gone = new AbortController()
+    this.asks.set(String(m.request_id), gone)
     let out: { behavior: 'allow' | 'deny'; updatedInput?: unknown; message?: string }
     try {
-      const r = await this.opts.askPermission!(String(req.tool_name || ''), req.input)
+      const r = await this.opts.askPermission!(String(req.tool_name || ''), req.input, gone.signal)
       if (r.allow) this.track.allowed(String(req.tool_use_id ?? ''))
       out = r.allow ? { behavior: 'allow', updatedInput: req.input } : { behavior: 'deny', message: r.message || '사용자가 거부했습니다' }
     } catch (e) {
       out = { behavior: 'deny', message: `권한 확인 실패: ${(e as Error).message}` }
     }
+    this.asks.delete(String(m.request_id))
     if (proc && proc === this.proc && proc.stdin?.writable) {
-      proc.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: out } }) + '\n')
+      // CLI가 스스로 거둔 물음에는 답하지 않는다
+      if (!gone.signal.aborted) proc.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: out } }) + '\n')
       this.asking = Math.max(0, this.asking - 1)
       if (!this.asking) this.opts.steer?.ready()
     }
@@ -369,15 +472,29 @@ export class ClaudeSession extends ChatSession {
     if (this.proc?.stdin?.writable) this.proc.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response } }) + '\n')
   }
 
+  /** 백그라운드에 있는 일을 세고, "지금 보내기" 때문에 옮겨진 것을 알아본다 */
+  private noteTasks(m: any): void {
+    if (m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) {
+      const ids = new Set<string>(m.tasks.map((t: any) => String(t?.task_id)))
+      if ([...this.unconfirmed.values()].some((u) => u.now)) for (const id of ids) if (!this.bgIds.has(id)) this.moved.add(id)
+      this.bgIds = ids
+      this.bgTasks = m.tasks.length
+    }
+    if (m.subtype === 'task_started' && m.is_backgrounded === true) this.moved.delete(String(m.task_id))
+  }
+
   private handle(m: any): void {
     // 서브에이전트(Agent 도구) 추적: 같은 메시지를 아래 기존 처리도 그대로 거친다
     this.opts.subagents?.feed(m)
     this.track.muted = !!m.parent_tool_use_id
-    if (m.type === 'system' && m.subtype === 'background_tasks_changed' && Array.isArray(m.tasks)) this.bgTasks = m.tasks.length
+    if (m.type === 'system') this.noteTasks(m)
     switch (m.type) {
       case 'control_request':
         if (m.request?.subtype === 'hook_callback') this.answerHook(m)
         if (m.request?.subtype === 'can_use_tool' && this.opts.askPermission) void this.answerPermission(m)
+        break
+      case 'control_cancel_request':
+        this.asks.get(String(m.request_id))?.abort()
         break
       case 'control_response':
         if (m.response?.subtype === 'success' && String(m.response.request_id).startsWith('mode-')) this.procMode = String(m.response.request_id).slice(5)
@@ -390,6 +507,7 @@ export class ClaudeSession extends ChatSession {
         else if (m.state === 'cancelled' && u) {
           this.unconfirmed.delete(m.command_uuid)
           if (u.steer) this.opts.steer?.settled(u.steer.id, u.dropped ? 'cancelled' : 'returned')
+          this.wakeConfirm()
           // 턴 사이에 마지막 메시지가 취소됐으면 이어질 턴이 없다
           if (this.betweenTurns && !this.unconfirmed.size && this.info.status === 'running') {
             this.clearConfirmTimer()
@@ -401,6 +519,7 @@ export class ClaudeSession extends ChatSession {
       }
       case 'system':
         if (m.subtype === 'init' && m.session_id) this.setSessionId(m.session_id)
+        if (m.subtype === 'init') this.nowOk = atLeast(m.claude_code_version, NOW_SINCE)
         break
       case 'stream_event': {
         const ev = m.event || {}
@@ -453,8 +572,10 @@ export class ClaudeSession extends ChatSession {
         this.opts.usage?.claudeRateLimit(m.rate_limit_info, this.procProfile)
         break
       case 'result': {
+        // "지금 보내기"에 비켜 준 턴: 쓰다 만 글은 답이 아니고, 끊겼다는 결과(error_during_execution)도 오류가 아니다
+        const cut = /^aborted/.test(String(m.terminal_reason ?? '')) && [...this.unconfirmed.values()].some((u) => u.now)
         this.endSelfTurn()
-        if (this.trial && this.info.status === 'running' && m.origin?.kind !== 'task-notification') {
+        if (this.trial && !cut && this.info.status === 'running' && m.origin?.kind !== 'task-notification') {
           const said = [this.trialErr, m.result, ...(Array.isArray(m.errors) ? m.errors : []), m.subtype].join('\n')
           if (m.is_error && LOGIN_FAILED.test(said)) return this.accountFailed('login')
           if (m.is_error && RESUME_REFUSED.test(said)) return this.accountFailed('refused')
@@ -487,6 +608,8 @@ export class ClaudeSession extends ChatSession {
         if (this.info.status === 'stopped') {
           // 중지(SIGINT) 뒤에 오는 error_during_execution 결과는 오류가 아니다
           this.emit({ type: 'turn-done' })
+        } else if (cut && more) {
+          this.emit({ type: 'turn-done', cut: true })
         } else if (m.is_error) {
           const msg = String(m.result || m.subtype || '오류')
           // 같은 오류 문구가 어시스턴트 메시지로 이미 왔으면 한 번만 보여 준다

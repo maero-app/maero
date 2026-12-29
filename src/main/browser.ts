@@ -1,6 +1,7 @@
 import { BrowserWindow, WebContentsView, dialog, shell, type DownloadItem, type WebContents } from 'electron'
 import { renameSync, rmSync } from 'node:fs'
 import { basename } from 'node:path'
+import type { BrowserShortcut } from '@shared/shortcuts'
 import type { Bounds, BrowserCommand, BrowserState, BrowserTab, OutsideBrowser } from '@shared/types'
 import { mt } from './ui-lang'
 import { formatSize } from '@shared/attachments'
@@ -68,6 +69,9 @@ const IDLE_MS = 10 * 60_000
 const DEFAULT_BOUNDS: Bounds = { x: 0, y: 0, width: 1100, height: 800 }
 const HOME = 'https://www.google.com'
 
+/** 페이지에 초점이 있을 때 받는 단축키. 새로고침과 확대는 앱의 단축키를 같이 쓰고, 여기서는 페이지에 한다 */
+export type BrowserKey = BrowserShortcut | 'reload' | 'zoomIn' | 'zoomOut' | 'zoomReset'
+
 export interface BrowserHooks {
   /** 사용자 탭의 방문 기록·북마크 (browser-history.ts). 에이전트 탭의 방문은 보내지 않는다 */
   visit?(url: string, title: string): void
@@ -75,6 +79,8 @@ export interface BrowserHooks {
   isBookmarked?(url: string): boolean
   /** 구글 로그인이 막혔을 때 대신 열 브라우저 */
   outside?(): OutsideBrowser
+  /** 누른 키가 내장 브라우저에서 동작하는 단축키인지 (main/shortcuts.ts) */
+  shortcut?(i: Electron.Input): BrowserKey | null
 }
 
 /** 대화상자 글 비교용: 공백을 줄이고 500자까지 */
@@ -198,7 +204,8 @@ export class BuiltinBrowser {
       wc.on('found-in-page', (_e, r) => this.active === tab.id && this.send('browser:found', { active: r.activeMatchOrdinal, total: r.matches }))
     }
     wc.on('before-input-event', (e, i) => {
-      if (this.active === tab.id && i.type === 'keyDown' && i.meta && !i.control && !i.alt && this.shortcut(tab, i.key.toLowerCase())) e.preventDefault()
+      const key = this.active === tab.id ? this.hooks.shortcut?.(i) : null
+      if (key && this.shortcut(tab, key)) e.preventDefault()
     })
     wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
       if (isMain && code !== -3) this.errorPage(tab, '페이지를 열 수 없습니다', url, `${desc} (${code})`)
@@ -722,18 +729,17 @@ export class BuiltinBrowser {
     for (const t of this.userTabs()) if (!t.wc.isDestroyed()) t.wc.stopFindInPage('clearSelection')
   }
 
-  private shortcut(tab: Tab, key: string): boolean {
-    if (key === 'l') this.win.webContents.focus()
-    if (key === 'l' || (key === 'f' && !tab.owner)) {
-      if (key === 'f') this.win.webContents.focus()
-      this.send('browser:command', (key === 'f' ? 'find' : 'address') satisfies BrowserCommand)
-    } else if (key === 'r') this.reload()
-    else if (key === '[') this.back()
-    else if (key === ']') this.forward()
-    else if (key === 't') this.newTab()
-    else if (!tab.owner && (key === '=' || key === '+')) this.zoom(0.1)
-    else if (!tab.owner && key === '-') this.zoom(-0.1)
-    else if (!tab.owner && key === '0') this.zoom(0)
+  private shortcut(tab: Tab, key: BrowserKey): boolean {
+    if (key === 'browserAddress' || (key === 'browserFind' && !tab.owner)) {
+      this.win.webContents.focus()
+      this.send('browser:command', (key === 'browserFind' ? 'find' : 'address') satisfies BrowserCommand)
+    } else if (key === 'reload') this.reload()
+    else if (key === 'browserBack') this.back()
+    else if (key === 'browserForward') this.forward()
+    else if (key === 'browserNewTab') this.newTab()
+    else if (!tab.owner && key === 'zoomIn') this.zoom(0.1)
+    else if (!tab.owner && key === 'zoomOut') this.zoom(-0.1)
+    else if (!tab.owner && key === 'zoomReset') this.zoom(0)
     else return false
     return true
   }

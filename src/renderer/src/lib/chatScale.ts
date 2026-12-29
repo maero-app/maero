@@ -19,13 +19,3 @@ export function stepScale(cur: number, dir: 1 | -1): number {
 }
 
 export const formatScale = (v: number) => `${Math.round(snapScale(v) * 100)}%`
-
-/** 키 이벤트를 동작으로 바꾼다. 물리 키(code)로 본다: Option을 누르면 key가 바뀌고 한글 입력 상태에서도 code는 같다 */
-export type ScaleAction = 'up' | 'down' | 'reset'
-export function scaleActionFor(e: { code: string; metaKey: boolean; altKey: boolean; ctrlKey: boolean }): ScaleAction | null {
-  if (!e.metaKey || !e.altKey || e.ctrlKey) return null
-  if (e.code === 'Equal' || e.code === 'NumpadAdd') return 'up'
-  if (e.code === 'Minus' || e.code === 'NumpadSubtract') return 'down'
-  if (e.code === 'Digit0' || e.code === 'Numpad0') return 'reset'
-  return null
-}

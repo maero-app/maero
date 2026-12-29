@@ -282,6 +282,8 @@ func stopTTS() {
 
 // ── 시작 ────────────────────────────────────────────────────
 DispatchQueue.global().async {
+// 맥 미니처럼 내장 마이크가 없는 맥: 엔진을 켜기 전에 바로 알린다
+if micMode && AVCaptureDevice.default(for: .audio) == nil { fail("사용할 수 있는 마이크 입력이 없습니다") }
 // voice processing(에코 제거)은 노드를 잇기 전에 켜야 출력 경로까지 함께 바뀐다
 if micMode && useAEC {
   do { try engine.inputNode.setVoiceProcessingEnabled(true) } catch { emit(["t": "warn", "message": "voice processing 켜기 실패: \(error.localizedDescription)"]) }

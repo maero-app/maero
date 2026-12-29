@@ -17,6 +17,8 @@ import DefaultPromptNote from './components/DefaultPromptNote'
 import { resolveDefaultPrompt } from '@shared/default-prompt'
 import SettingsDialog from './components/settings/SettingsDialog'
 import PermissionPrompts from './components/PermissionPrompts'
+import PinPrompt from './components/PinPrompt'
+import ShowCard from './components/ShowCard'
 import { RecentSessions, SessionHistoryDialog } from './components/SessionHistory'
 import StatusBar from './components/StatusBar'
 import ConversationBar from './components/ConversationBar'
@@ -41,10 +43,11 @@ import { cn } from './lib/cn'
 import { ipcMessage } from './lib/ipcMessage'
 import { Dialog } from './ui/dialog'
 import { Field, Input, Select, Switch } from './ui/form'
-import { CmdKey, HotkeyKeys, Kbd, OptKey } from './ui/kbd'
-import { hotkeyLabel, matchesHotkey, parseHotkey } from '@shared/voice'
+import { Kbd, ShortcutKeys } from './ui/kbd'
+import { hotkeyLabel } from '@shared/voice'
+import { getShortcuts, setShortcuts as setAppShortcuts, useShortcutKeys } from './lib/shortcuts'
 import { ViewPrefsProvider } from './lib/viewPrefs'
-import { applyChatScale, useChatScaleKeys } from './lib/useChatScale'
+import { applyChatScale } from './lib/useChatScale'
 import { formatScale, stepScale } from './lib/chatScale'
 import { isProvider, type Provider } from '@shared/provider-switch'
 import { SETTING_IDS, SETTING_SECTION, type SettingId, type SettingsSection } from '@shared/settings-map'
@@ -124,14 +127,13 @@ export default function App() {
   // 언어를 먼저 맞추고 그린다. 바뀌면 useLang이 전체를 다시 그린다
   const setSettings = (s: AppSettings) => {
     setLanguage(s.language)
+    setAppShortcuts(s)
     putSettings(s)
   }
   // 마운트 때 건 이벤트 핸들러가 최신 엔진 설정을 보도록 ref에도 둔다
   const engineRef = useRef<AppSettings['browserEngine']>('builtin')
   engineRef.current = settings?.browserEngine ?? 'builtin'
   const [profiles, setProfiles] = useState<ProfilesState | null>(null)
-  // 채팅 글씨 배율 단축키: Cmd+Option+= / - / 0 (앱 전체 확대 Cmd +/-/0과 별개)
-  useChatScaleKeys(settings?.chatScale ?? 1, (v) => void updateSettings({ chatScale: v }))
   const [rules, setRules] = useState<RulesInfo | null>(null)
   // 칸에 보이는 것. 여기 없는 대화도 메인에서 계속 돌고 왼쪽 목록에 있다
   const panes = usePanes()
@@ -173,6 +175,8 @@ export default function App() {
   // 왼쪽 프로젝트 목록 (닫지 않았으면 보인다)
   const [showProjects, setShowProjects] = useState(() => localStorage.getItem('showProjects') !== '0')
   useEffect(() => localStorage.setItem('showProjects', showProjects ? '1' : '0'), [showProjects])
+  /** Cmd+K에서 고른 프로젝트: 왼쪽 목록에서 펼친다 */
+  const [reveal, setReveal] = useState<{ id: string; n: number } | null>(null)
   const { projects } = useProjects()
   const [palette, setPalette] = useState(false)
   // 열린 채팅의 이름은 왼쪽 목록과 같게 (열린 대화 정보의 title은 "Claude"처럼 AI 이름이라 여럿이면 구별되지 않는다)
@@ -251,8 +255,13 @@ export default function App() {
     const offHotkey = window.api.conversation.onHotkey(() => talkRef.current(true))
     const onHotkeyStatus = (st: ConvHotkeyStatus) => {
       hotkeyRef.current = st
-      if (!st.registered)
-        toast.warning(tr('couldntRegisterTheVoiceChat', { hotkeyLabel: hotkeyLabel(st.accelerator) }), { id: 'conv-hotkey', description: tr('thisKeyAndCmdOption', { v: tw(st.message ?? '') }), duration: 10000 })
+      // 빈 키는 음성 대화를 켜지 않아 잡지 않은 것이다
+      if (st.accelerator && !st.registered)
+        toast.warning(tr('couldntRegisterTheVoiceChat', { hotkeyLabel: hotkeyLabel(st.accelerator) }), {
+          id: 'conv-hotkey',
+          description: tr('thisKeyAndCmdOption', { v: tw(st.message ?? ''), key: hotkeyLabel(getShortcuts().voiceWindow) }),
+          duration: 10000
+        })
     }
     const offHotkeyStatus = window.api.conversation.onHotkeyStatus(onHotkeyStatus)
     void window.api.conversation.hotkeyStatus().then((st) => st.accelerator && onHotkeyStatus(st), () => {})
@@ -265,27 +274,6 @@ export default function App() {
         toast.loading(tr('downloadingTheDictationModel'), { id: 'dictation-model', description: tr('onlyNeededOnce', { message: tw(ev.message) }), duration: Infinity })
       if (ev.type === 'ready' || ev.type === 'stopped') toast.dismiss('dictation-model')
     })
-    // Cmd+K: 명령 팔레트, Cmd+Option+/: 받아쓰기 켜고 끄기
-    // (Option을 누르면 e.key가 '÷'로 바뀌고 한글 입력 상태도 있으니 물리 키 e.code로 본다)
-    const onKey = (e: KeyboardEvent) => {
-      if (inFirstRun.current) return
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        setPalette((v) => !v)
-      }
-      if (e.metaKey && e.altKey && !e.shiftKey && !e.ctrlKey && e.code === 'Slash') {
-        e.preventDefault()
-        void toggleDictation()
-      }
-      // 음성 대화: 전역 단축키는 main이 받는다. 창 안에서는 등록에 실패했을 때의 설정 키와 Cmd+Option+Shift+/ (항상)
-      const hk = hotkeyRef.current
-      const own = hk && !hk.registered ? parseHotkey(hk.accelerator) : null
-      if ((own && matchesHotkey(own, e)) || (e.metaKey && e.altKey && e.shiftKey && !e.ctrlKey && e.code === 'Slash')) {
-        e.preventDefault()
-        talkRef.current(true)
-      }
-    }
-    window.addEventListener('keydown', onKey)
     return () => {
       offInfo()
       offExit()
@@ -298,7 +286,6 @@ export default function App() {
       offSetup()
       offHotkey()
       offHotkeyStatus()
-      window.removeEventListener('keydown', onKey)
     }
   }, [])
 
@@ -320,6 +307,27 @@ export default function App() {
   async function updateSettings(patch: Partial<AppSettings>) {
     setSettings(await window.api.settings.set(patch))
   }
+
+  // 화면이 맡는 앱 안 단축키 (키는 shared/shortcuts.ts, 설정 › 단축키에서 바꾼다)
+  const scaleChat = (dir: 1 | -1 | 0) => {
+    const cur = settings?.chatScale ?? 1
+    applyChatScale(dir ? stepScale(cur, dir) : 1, (chatScale) => {
+      putSettings((s) => s && { ...s, chatScale }) // 꾹 눌렀을 때 저장을 기다리지 않고 이어서 바꾼다
+      void window.api.settings.set({ chatScale })
+    }, dir ? cur : undefined)
+  }
+  useShortcutKeys(
+    {
+      palette: () => !inFirstRun.current && setPalette((v) => !v),
+      // 음성 대화가 켜져 있으면 끄고, 아니면 받아쓰기
+      dictation: () => !inFirstRun.current && (getConv().state.phase !== 'off' && getConv().state.source !== 'phone' ? window.api.conversation.stop() : void toggleDictation()),
+      voiceWindow: () => !inFirstRun.current && talkRef.current(true),
+      chatUp: () => scaleChat(1),
+      chatDown: () => scaleChat(-1),
+      chatReset: () => scaleChat(0)
+    },
+    () => !!hotkeyRef.current?.accelerator && !hotkeyRef.current.registered
+  )
 
   // 설정을 여는 길은 모두 여기로 온다: 톱니, 앱 메뉴(Cmd+,), Cmd+K, 상태 막대, 다른 창의 편집 단추
   onOpenSettings((at, back, agent) => {
@@ -379,6 +387,12 @@ export default function App() {
     settingsBack.current = null
     back?.()
     if (draftSections().size) toast(tr('setDraftsKept'), { id: 'settings-drafts', description: tr('setDraftsKeptWhy'), action: { label: tr('setOpen'), onClick: () => openSettings() } })
+  }
+
+  /** Cmd+K로 연 것이 창에 가리지 않게 한다. */
+  function uncover() {
+    if (modal === 'settings') closeSettings()
+    else setModal(null)
   }
 
   async function openTerminal(agent: AgentKind, profile: string, cwd: string, injectRules: boolean, loginFlow = false, resumeId?: string) {
@@ -637,16 +651,16 @@ export default function App() {
     void toggleConversation(focusedChatId)
   }
   talkRef.current = talk
-  // 칸에 없는, 열려 있는 대화와 터미널: 목록을 접어 두었어도 Cmd+K로 간다
+  // 칸에 없는, 열려 있는 대화와 터미널: 목록을 접어 두었어도 Cmd+K로 간다 (대화를 여는 줄은 Cmd+K의 대화 묶음에 있다)
   const placed = [...panes.rects.keys()]
   const hidden = [
-    ...allChats.filter((c) => !c.parentId && !placed.includes(c.id)).map((c) => ({ key: c.id, title: logTitles[c.id] ?? c.title, icon: AGENT_LOGO[c.agent], iconClass: AGENT_TEXT[c.agent] })),
-    ...terms.filter((t) => !placed.includes(t.session.id)).map((t) => ({ key: t.session.id, title: terminalTitle(t.session), icon: SquareTerminal, iconClass: undefined }))
+    ...allChats.filter((c) => !c.parentId && !placed.includes(c.id)).map((c) => ({ key: c.id, title: logTitles[c.id] ?? c.title, terminal: false })),
+    ...terms.filter((t) => !placed.includes(t.session.id)).map((t) => ({ key: t.session.id, title: terminalTitle(t.session), terminal: true }))
   ]
   const convTarget = conv.state.targetChatId ? chats[conv.state.targetChatId] : undefined
   const paletteItems: PaletteItem[] = [
     ...hidden.flatMap((h): PaletteItem[] => [
-      { id: `open-${h.key}`, group: tr('openNow'), label: h.title, icon: h.icon, iconClass: h.iconClass, keywords: ['open', 'switch', tr('chat')], run: () => showPane(h.key) },
+      ...(h.terminal ? [{ id: `open-${h.key}`, group: tr('openNow'), label: h.title, icon: SquareTerminal, keywords: ['open', 'switch', 'terminal'], run: () => showPane(h.key) }] : []),
       ...(layout ? [{ id: `beside-${h.key}`, group: tr('openNow'), label: `${h.title} › ${tr('openBeside')}`, icon: Columns2, keywords: ['split', 'beside'], run: () => openBeside(h.key) }] : [])
     ]),
     { id: 'n-claude', group: tr('newWord'), label: tr('newClaudeChat'), icon: AGENT_LOGO.claude, iconClass: 'text-claude', keywords: ['claude', 'chat'], run: () => openNewDialog('chat', 'claude') },
@@ -655,18 +669,8 @@ export default function App() {
     ...enabledAcp(settings?.acpAgents).map((a) => ({ id: `n-${a}`, group: tr('newWord'), label: tr('newAgentChat', { name: AGENT_NAME[a] }), icon: AGENT_LOGO[a], iconClass: AGENT_TEXT[a], keywords: [a, 'chat'], run: () => openNewDialog('chat', a) })),
     { id: 'n-orch', group: tr('newWord'), label: tr('orchestrator'), icon: Network, keywords: ['orchestrator', 'worker', tr('worker')], run: () => openNewDialog('orchestrator', 'claude') },
     { id: 'n-term', group: tr('newWord'), label: tr('newTerminal'), icon: SquareTerminal, keywords: ['terminal', 'shell'], run: () => openNewDialog('terminal', 'shell') },
-    ...history.slice(0, 8).map(
-      (h): PaletteItem => ({
-        id: `h-${h.id}`,
-        group: tr('pastOrchestrations'),
-        label: h.title,
-        icon: History,
-        keywords: ['history', tr('history'), tr('past'), tr('session'), h.lastMessage],
-        run: () => showSession(h.id)
-      })
-    ),
     { id: 'history', group: tr('pastOrchestrations'), label: tr('viewAllPastOrchestrations'), icon: History, keywords: ['history', tr('history'), tr('session'), tr('continueWord')], run: () => void openHistory() },
-    { id: 'settings', group: tr('settings'), label: tr('setOpen'), icon: Settings, keywords: ['settings', 'preferences', tr('settings')], shortcut: <><CmdKey />,</>, run: () => openSettings() },
+    { id: 'settings', group: tr('settings'), label: tr('setOpen'), icon: Settings, keywords: ['settings', 'preferences', tr('settings')], shortcut: <ShortcutKeys id="settings" />, run: () => openSettings() },
     ...SETTING_IDS.map(
       (id): PaletteItem => {
         const at = SECTION_LABEL[SETTING_SECTION[id]]
@@ -681,17 +685,17 @@ export default function App() {
       : []),
     ...(folded.length ? [{ id: 'unfold-panes', group: tr('command'), label: tr('unfoldAllPanes'), icon: UnfoldHorizontal, keywords: ['expand', 'unfold', 'pane'], run: () => panes.unfoldAll() }] : []),
     { id: 'close-finished', group: tr('command'), label: tr('closeAllFinishedWork'), icon: CircleCheck, keywords: ['close', 'worker', tr('worker'), tr('cleanUp'), tr('close')], run: async () => { const n = await window.api.chat.closeFinished(); toast(n ? tr('closedFinished2', { n }) : tr('noFinishedWorkToClose')) } },
-    { id: 'zoom-in', group: tr('view'), label: tr('zoomInCmd'), icon: Search, keywords: ['zoom', tr('enlarge'), tr('textSize')], run: async () => updateSettings({ zoomFactor: (await window.api.settings.get()).zoomFactor + 0.1 }) },
-    { id: 'zoom-out', group: tr('view'), label: tr('zoomOutCmd'), icon: Search, keywords: ['zoom', tr('shrink'), tr('textSize')], run: async () => updateSettings({ zoomFactor: (await window.api.settings.get()).zoomFactor - 0.1 }) },
-    { id: 'zoom-reset', group: tr('view'), label: tr('resetZoomTo100Cmd'), icon: Search, keywords: ['zoom', tr('defaultWord'), tr('textSize')], run: () => updateSettings({ zoomFactor: 1 }) },
+    { id: 'zoom-in', group: tr('view'), label: tr('zoomInCmd'), icon: Search, shortcut: <ShortcutKeys id="zoomIn" />, keywords: ['zoom', tr('enlarge'), tr('textSize')], run: async () => updateSettings({ zoomFactor: (await window.api.settings.get()).zoomFactor + 0.1 }) },
+    { id: 'zoom-out', group: tr('view'), label: tr('zoomOutCmd'), icon: Search, shortcut: <ShortcutKeys id="zoomOut" />, keywords: ['zoom', tr('shrink'), tr('textSize')], run: async () => updateSettings({ zoomFactor: (await window.api.settings.get()).zoomFactor - 0.1 }) },
+    { id: 'zoom-reset', group: tr('view'), label: tr('resetZoomTo100Cmd'), icon: Search, shortcut: <ShortcutKeys id="zoomReset" />, keywords: ['zoom', tr('defaultWord'), tr('textSize')], run: () => updateSettings({ zoomFactor: 1 }) },
     ...(
       [
-        { id: 'chat-up', label: tr('largerChatText'), hint: 'Cmd Option =', run: () => applyChatScale(stepScale(settings.chatScale, 1), (v) => void updateSettings({ chatScale: v }), settings.chatScale) },
-        { id: 'chat-down', label: tr('smallerChatText'), hint: 'Cmd Option -', run: () => applyChatScale(stepScale(settings.chatScale, -1), (v) => void updateSettings({ chatScale: v }), settings.chatScale) },
-        { id: 'chat-reset', label: tr('resetChatTextSizeNow', { formatScale: formatScale(settings.chatScale) }), hint: 'Cmd Option 0', run: () => applyChatScale(1, (v) => void updateSettings({ chatScale: v })) }
+        { id: 'chat-up', key: 'chatUp', label: tr('largerChatText'), dir: 1 },
+        { id: 'chat-down', key: 'chatDown', label: tr('smallerChatText'), dir: -1 },
+        { id: 'chat-reset', key: 'chatReset', label: tr('resetChatTextSizeNow', { formatScale: formatScale(settings.chatScale) }), dir: 0 }
       ] as const
     ).map(
-      (c): PaletteItem => ({ id: c.id, group: tr('view'), label: c.label, icon: Search, keywords: ['chat', 'font', 'size', tr('chat'), tr('text'), tr('letters'), tr('size'), tr('font'), c.hint], run: c.run })
+      (c): PaletteItem => ({ id: c.id, group: tr('view'), label: c.label, icon: Search, shortcut: <ShortcutKeys id={c.key} />, keywords: ['chat', 'font', 'size', tr('chat'), tr('text'), tr('letters'), tr('size'), tr('font')], run: () => scaleChat(c.dir) })
     ),
     { id: 'gemini-login', group: tr('command'), label: tr('geminiSignIn'), icon: LogIn, iconClass: 'text-gemini', keywords: ['gemini', tr('geminiAi'), 'login', tr('signIn'), 'google'], run: () => void geminiLogin() },
     {
@@ -700,12 +704,7 @@ export default function App() {
       label: dictation.phase === 'idle' ? tr('startDictation') : tr('stopDictation'),
       icon: dictation.phase === 'idle' ? Mic : MicOff,
       keywords: ['dictation', 'voice', 'mic', tr('voice'), tr('microphone')],
-      shortcut: (
-        <>
-          <CmdKey />
-          <OptKey />/
-        </>
-      ),
+      shortcut: <ShortcutKeys id="dictation" />,
       run: () => void toggleDictation()
     },
     {
@@ -714,7 +713,7 @@ export default function App() {
       label: convOn ? tr('turnOffVoiceChat') : noVoice ? `${tr('voiceChat')} · ${noVoice}` : tr('turnOnVoiceChatSpeak'),
       icon: AudioLines,
       keywords: ['conversation', 'voice', 'talk', tr('conversation'), tr('voice')],
-      shortcut: settings.voiceChat && !noVoice ? <HotkeyKeys accelerator={settings.voiceHotkey} /> : undefined,
+      shortcut: settings.voiceChat && !noVoice ? <ShortcutKeys id="voice" /> : undefined,
       run: () => talk()
     },
     { id: 'dictation-words', group: tr('input'), label: tr('editDictationVocabularyWhisper'), icon: FileText, keywords: ['dictation', 'words', 'prompt', tr('vocabulary')], run: () => window.api.voice.openWords() },
@@ -777,12 +776,12 @@ export default function App() {
           <span className="flex-1" />
           <button
             onClick={() => setPalette(true)}
-            className="flex h-7 w-72 items-center gap-2 rounded-md border border-line-subtle bg-app px-2.5 text-sm text-fg-faint transition-colors hover:border-line hover:text-fg-muted"
+            className="flex h-7 w-80 items-center gap-2 rounded-md border border-line-subtle bg-app px-2.5 text-sm text-fg-faint transition-colors hover:border-line hover:text-fg-muted"
           >
             <Search size={14} strokeWidth={1.5} />
-            <span className="flex-1 text-left">{tr('searchCommands')}</span>
+            <span className="min-w-0 flex-1 truncate text-left">{tr('searchCommands')}</span>
             <Kbd>
-              <CmdKey />K
+              <ShortcutKeys id="palette" />
             </Kbd>
           </button>
           <span className="flex-1" />
@@ -791,7 +790,7 @@ export default function App() {
           <IconButton
             icon={AudioLines}
             label={convOn ? tr('turnOffVoiceChat') : noVoice ? `${tr('voiceChat')} · ${noVoice}` : tr('turnOnVoiceChatSpeak')}
-            shortcut={settings.voiceChat && !noVoice ? <HotkeyKeys accelerator={settings.voiceHotkey} /> : undefined}
+            shortcut={settings.voiceChat && !noVoice ? <ShortcutKeys id="voice" /> : undefined}
             tipSide="left"
             aria-pressed={convOn}
             aria-disabled={!convOn && !!noVoice}
@@ -801,19 +800,14 @@ export default function App() {
           <IconButton
             icon={Mic}
             label={dictation.phase === 'idle' ? tr('startDictationKorean', { v: settings.dictationEngine === 'apple' ? tr('appleOnDevice') : tr('localWhisper') }) : tr('stopDictation')}
-            shortcut={
-              <>
-                <CmdKey />
-                <OptKey />/
-              </>
-            }
+            shortcut={<ShortcutKeys id="dictation" />}
             tipSide="left"
             aria-pressed={dictation.phase !== 'idle'}
             disabled={dictation.phase === 'stopping' || (convOn && conv.state.source !== 'phone')}
             className={cn(dictation.phase !== 'idle' && 'bg-danger/15 text-danger hover:bg-danger/25 hover:text-danger aria-pressed:bg-danger/15 aria-pressed:text-danger', dictation.phase === 'listening' && '[&_svg]:animate-blink')}
             onClick={() => void toggleDictation()}
           />
-          <IconButton icon={Settings} label={tr('settings')} shortcut={<><CmdKey />,</>} tipSide="left" aria-pressed={modal === 'settings'} onClick={() => openSettings()} />
+          <IconButton icon={Settings} label={tr('settings')} shortcut={<ShortcutKeys id="settings" />} tipSide="left" aria-pressed={modal === 'settings'} onClick={() => openSettings()} />
         </header>
 
         <main className="flex min-h-0 flex-1">
@@ -831,6 +825,8 @@ export default function App() {
               onDelete={(r) => void deleteRow(r)}
               onNew={(projectId) => void openNewDialog(undefined, undefined, projectId)}
               onClose={() => setShowProjects(false)}
+              reveal={reveal}
+              onPalette={() => setPalette(true)}
             />
           )}
           <Workspace panes={panes} onDrop={(item, target, zone) => void dropItem(item, target, zone)}>
@@ -859,7 +855,7 @@ export default function App() {
                 <p className="mt-6 flex items-center gap-1.5 text-sm text-fg-faint">
                   {tr('findEveryCommandWith')}
                   <Kbd>
-                    <CmdKey />K
+                    <ShortcutKeys id="palette" />
                   </Kbd>
                   {tr('text2')}
                 </p>
@@ -927,6 +923,7 @@ export default function App() {
           onComputer={(v) => updateSettings({ agentComputer: v })}
           onProfiles={() => openSettings('accounts')}
           onGeminiLogin={() => void geminiLogin()}
+          onOpenChat={(id) => void revealChat(id).catch(fail)}
         />
 
         <Dialog
@@ -1021,6 +1018,8 @@ export default function App() {
         </Dialog>
         <SessionHistoryDialog open={modal === 'history'} items={history} onClose={() => setModal(null)} onRestore={showSession} onChanged={() => void refreshHistory()} />
         <PermissionPrompts chats={chats} />
+        <PinPrompt />
+        <ShowCard />
         {voice && (
           <VoiceSetupDialog
             open={modal === 'voice'}
@@ -1065,7 +1064,23 @@ export default function App() {
         )}
         {modal === 'guide' && <GuideDialog onClose={closeGuide} />}
         {ending && <CloseConfirm work={ending.work} action={ending.action} onCancel={() => setEnding(null)} onConfirm={() => (setEnding(null), ending.run())} />}
-        <CommandPalette open={palette} onOpenChange={setPalette} items={paletteItems} />
+        <CommandPalette
+          open={palette}
+          onOpenChange={setPalette}
+          items={paletteItems}
+          chats={chats}
+          history={history}
+          currentId={focusKey}
+          onChat={(r) => {
+            uncover()
+            void openRow(r).then((key) => key && showPane(key))
+          }}
+          onProject={(p) => {
+            uncover()
+            setShowProjects(true)
+            setReveal((v) => ({ id: p.id, n: (v?.n ?? 0) + 1 }))
+          }}
+        />
         <Toaster
           theme="dark"
           position="top-right"

@@ -5,8 +5,9 @@ import { isAcpAgent, type AcpAgentId } from './acp-agents'
 type ChatAgent = LogoAgent | AcpAgentId // types.ts가 이 파일을 쓰므로 같은 뜻의 말단 타입을 쓴다
 
 /**
- * 프로젝트: 폴더 하나 = 프로젝트 하나. 대화가 어느 프로젝트에 속하는지는 대화 기록에 따로 적지 않고 그 대화의 작업 폴더로 계산한다.
+ * 프로젝트: 폴더 하나 = 프로젝트 하나. 대화가 어느 프로젝트에 속하는지는 그 대화의 작업 폴더로 계산한다.
  * 그래서 프로젝트를 추가·빼도 대화 기록은 바뀌지 않고, 이 기능이 없는 옛 버전으로 돌아가도 대화가 그대로 남는다.
+ * 사용자가 "프로젝트로 옮기기"로 정한 소속(place)만 기록에 남는다. 목록에 보이는 자리일 뿐이고, 신뢰 폴더·지시문·기본 모델은 늘 작업 폴더로 정한다.
  */
 export const PROJECT_NAME_MAX = 60
 export const PROJECT_INSTRUCTIONS_MAX = 4000
@@ -104,6 +105,27 @@ export function projectOf<T extends Pick<ProjectRecord, 'id' | 'path'>>(cwd: str
   if (c) for (const p of projects) if (within(c, clean(p.path)) && (!best || clean(p.path).length > clean(best.path).length)) best = p
   return best
 }
+
+/** 정한 소속이 "일반"일 때의 값. 그 밖에는 프로젝트 id다 */
+export const GENERAL_PLACE = 'general'
+
+/** 저장되거나 화면에서 온 소속 값 검사. 틀리면 undefined */
+export const parsePlace = (v: unknown): string | undefined => (v === GENERAL_PLACE || isProjectId(v) ? v : undefined)
+
+/**
+ * 목록에서 이 대화가 보이는 프로젝트: 사용자가 정한 소속, 없거나 그 프로젝트가 목록에서 빠졌으면 작업 폴더로 계산한다 (undefined = "일반").
+ * 보이는 자리에만 쓴다. 권한·지시문·모델처럼 작업에 영향을 주는 것은 projectOf(cwd)를 쓴다.
+ */
+export function shownProject<T extends Pick<ProjectRecord, 'id' | 'path'>>(c: { cwd: string; place?: string }, projects: readonly T[]): T | undefined {
+  if (c.place === GENERAL_PLACE) return undefined
+  return (c.place && projects.find((p) => p.id === c.place)) || projectOf(c.cwd, projects)
+}
+
+/** 정한 소속이 지금 쓰이고 있는가 (projectId는 shownProject의 결과). 빠진 프로젝트를 가리키면 아니다 */
+export const isPlaced = (place: string | undefined, projectId: string | undefined): boolean => place === GENERAL_PLACE || (!!place && place === projectId)
+
+/** 옮기기 결과: 지금 보이는 프로젝트 (없으면 "일반")와, 직접 정한 소속인지 */
+export type MoveResult = { ok: true; projectId?: string; placed?: true } | { ok: false; reason: string }
 
 /** 고정 먼저, 그 안에서는 최근에 쓴 순 */
 export function sortProjects<T extends { name: string; pinned?: boolean; lastUsedAt: number }>(list: readonly T[]): T[] {

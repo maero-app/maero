@@ -2,6 +2,7 @@
 import { TMP_HOME } from './helpers/tmp-home'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkAuthClick, fillAuth, isUsePasswordButton, type AuthDeps } from '../../src/main/computer-auth'
@@ -29,6 +30,8 @@ function rig(over: Partial<AuthDeps> = {}) {
     stillOpen: async () => false,
     localAuth: { selfPid: '1', frontmostPid: async () => '2' } as AuthDeps['localAuth'],
     takeSeen: () => null,
+    keychain: {} as AuthDeps['keychain'],
+    takeKeychain: () => null,
     user: () => USER,
     log: (r) => logs.push(r),
     attention: (m) => attention.push(m),
@@ -128,5 +131,43 @@ test('ComputerAgent: 인증창은 읽기와 "암호 사용…" 클릭, computer_
   noSecret(r, log)
   assert.match(log, /"action":"fill-password"/)
   for (const a of ['Keychain Access', 'Passwords', 'Claude', 'Maero']) assert.equal((await run('computer_click', { app: a, element_index: '1' })).isError, true, a)
+  agent.dispose()
+})
+
+test('차례: "암호 사용…"을 확인하고 누르는 사이와 값을 넣는 동안, 다른 세션의 엔진 호출은 끝날 때까지 기다린다', async () => {
+  const agent = new ComputerAgent()
+  agent.resolveApp = async (a) => [a]
+  agent.secrets = { allowed: () => true, read: async () => SECRET }
+  agent.authOverrides = { hasSecret: async () => true, frontmostBundle: async () => 'com.apple.SecurityAgent', user: () => USER, stillOpen: async () => false }
+  const st = { tree: TOUCH_TREE }
+  const engine: string[] = []
+  const later: Promise<unknown>[] = []
+  // 다른 세션의 호출은 지금 흐름 밖에서 온다
+  const outside = AsyncLocalStorage.snapshot()
+  let cut = false
+  const inner = agent as any
+  inner.ensure = async () => {}
+  inner.request = async (_m: string, p: { name: string; arguments: any }) => {
+    engine.push(p.arguments.app === 'Finder' ? 'other' : p.name)
+    // 창을 읽은 직후 끼어든다
+    if (p.name === 'get_app_state' && !cut && p.arguments.app !== 'Finder') {
+      cut = true
+      outside(() => later.push(agent.callEngine('get_app_state', { app: 'Finder' })))
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    return { content: [{ type: 'text', text: p.name === 'get_app_state' ? st.tree : 'ok' }] }
+  }
+  const run = async (t: string, a: object) => (await agent.call(caller, t, a)) as any
+  assert.ok(!(await run('computer_click', { app: 'SecurityAgent', element_index: '3' })).isError)
+  await Promise.all(later)
+  assert.equal(later.length, 1)
+  assert.ok(engine.indexOf('click') < engine.indexOf('other'), engine.join())
+  st.tree = PASS_TREE
+  engine.length = 0
+  cut = false
+  assert.ok(!(await run('computer_fill_auth', {})).isError)
+  await Promise.all(later)
+  assert.equal(later.length, 2)
+  assert.ok(engine.includes('set_value') && engine.lastIndexOf('set_value') < engine.indexOf('other'), engine.join())
   agent.dispose()
 })

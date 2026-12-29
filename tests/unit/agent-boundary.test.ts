@@ -1,8 +1,8 @@
 import { TMP_HOME } from './helpers/tmp-home'
+import { denied } from './helpers/seatbelt'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { denied } from './helpers/seatbelt'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import net, { connect } from 'node:net'
 import { createInterface } from 'node:readline'
@@ -192,6 +192,9 @@ test('Gemini 바깥 샌드박스: 커널이 자식 프로세스까지 막는다'
     assert.equal(run(false, `cat '${f}'`), 'FAKE-SECRET', `대조군 ${f}`)
   }
   for (const f of open) assert.equal(run(true, `cat '${f}'`), 'OPEN', f)
+  // 하드 링크나 복제로 다른 이름을 붙여도 읽히지 않는다
+  for (const f of [secrets[0], join(DATA, 'approval-mode.json'), join(DATA, 'chats/x.json')]) for (const how of ['ln', 'cp -c', 'cp']) assert.equal(run(true, `${how} '${f}' got.txt 2>/dev/null; cat got.txt 2>/dev/null; rm -f got.txt`), '', `${how} ${f}`)
+  assert.equal(run(true, `cp -c ok.txt got.txt; cat got.txt; rm -f got.txt; ln ok.txt got.txt; cat got.txt; rm -f got.txt`), 'OPENOPEN', '대조군: 다른 파일은 된다')
   assert.equal(run(true, `mv '${HOME}/.config' '${HOME}/moved' 2>/dev/null; ls -a '${HOME}' | grep -c moved`), '0\n')
 })
 

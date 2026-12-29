@@ -19,7 +19,7 @@ function sessNote(s) {
   var ns = s && Array.isArray(s.notes) ? s.notes : []
   if (!ns.length) return null
   var one = function (n) { return '[' + (SESS_WORD[n.state] || '') + '] ' + String(n.title || '').slice(0, 40) + (n.summary ? ' · ' + String(n.summary).slice(0, 80) : '') }
-  if (ns.length === 1) { var n0 = ns[0]; return { title: String(n0.title || T('chatWord')).slice(0, 40) + ' · ' + (SESS_WORD[n0.state] || ''), body: n0.summary ? String(n0.summary).slice(0, 80) : n0.state === 'start' ? T('inProgressTapToOpen') : T('tapToOpenTheChat'), chat: String(n0.chatId) } }
+  if (ns.length === 1) { var n0 = ns[0]; return { title: String(n0.title || T('chatWord')).slice(0, 40) + ' · ' + (SESS_WORD[n0.state] || ''), body: n0.summary ? String(n0.summary).slice(0, 80) : n0.state === 'start' ? T('inProgressTapToOpen') : T('tapToOpenTheChat'), chat: String(n0.chatId), thread: n0.thread ? String(n0.thread) : null } }
   var err = ns.filter(function (n) { return n.state === 'error' }).length
   var done = ns.filter(function (n) { return n.state === 'done' }).length
   var ask = ns.filter(function (n) { return n.state === 'ask' }).length
@@ -43,8 +43,10 @@ self.addEventListener('push', function (e) {
     var p = await readPending()
     // 세션 상태 알림: 암호화 본문의 종류 코드가 sess일 때만. 문구는 인증된 pending에서 읽는다 (못 읽으면 고정 문구)
     if (d && d.k === 'sess') {
-      var sn = sessNote(p && p.session) || { title: '__APP_NAME__', body: T('aChatChangedTapTo'), chat: null }
-      await self.registration.showNotification(sn.title, { body: sn.body, tag: 'maero-sess', renotify: true, icon: NOTE_ICON, badge: NOTE_ICON, data: { chat: sn.chat, sess: 1 } })
+      var sn = sessNote(p && p.session) || { title: '__APP_NAME__', body: T('aChatChangedTapTo'), chat: null, late: 1 }
+      var now = Date.now()
+      await self.registration.showNotification(sn.title, { body: sn.body, tag: 'maero-sess', renotify: true, icon: NOTE_ICON, badge: NOTE_ICON, data: { chat: sn.chat, thread: sn.thread || null, late: sn.late || 0, sess: 1, shown: now } })
+      await keep('/__shown', { id: sn.chat || '', thread: sn.thread || null, late: sn.late || 0, at: now })
       return
     }
     // 비밀값 입력 요청 : 문구는 인증된 pending의 "변수명 · 설명"만. 탭하면 앱이 입력 시트를 연다
@@ -62,12 +64,16 @@ self.addEventListener('push', function (e) {
     }
     // iOS는 푸시마다 알림을 보여야 한다 (조용한 푸시를 반복하면 구독이 취소된다). 못 읽으면(맥에 닿지 않음) 그 사실을 알린다
     var body = T('theresANewNotificationBut')
+    // 승인을 부른 대화 (id만). 맥에 닿지 못했으면 앱이 열린 뒤 다시 묻는다
+    var from = p && !p.attention && !p.test && p.from ? p.from : null
+    var data = { perm: 1, chat: from ? String(from.chatId) : null, thread: from && from.thread ? String(from.thread) : null, late: p ? 0 : 1, shown: Date.now() }
     if (p) {
       if (p.attention) body = T('touchIdOrAPassword')
       else if (p.approval) body = T('tapToApproveOrDeny', { v: String(p.approval).slice(0, 140) + (p.count > 1 ? T('andMore4', { v: p.count - 1 }) : '') })
       else if (p.test) body = T('thisIsATestNotifications')
       else if (p.count > 0) body = T('approvalTapToOpen', { count: p.count })
-      else if (p.worker) body = T('aWorkerFailedOrFinished')
+      // 작업자 알림은 승인이 아니다: 안 읽은 대화가 있는 목록으로
+      else if (p.worker) { body = T('aWorkerFailedOrFinished'); data = { sess: 1, chat: null, shown: Date.now() } }
       else if (p.life && lifeText(p.life.k)) {
         await self.registration.showNotification('__APP_NAME__', { body: lifeText(p.life.k), tag: 'maero-life', renotify: true, icon: NOTE_ICON, badge: NOTE_ICON, data: { life: p.life.k } })
         return
@@ -75,40 +81,45 @@ self.addEventListener('push', function (e) {
       // 키 없이 등록된 예전 구독은 종류 코드를 못 받는다: 방금 묶어 보낸 세션 알림이 있으면 그것으로 본다
       else if (p.session && Date.now() - p.session.at < 60000 && sessNote(p.session)) {
         var sx = sessNote(p.session)
-        await self.registration.showNotification(sx.title, { body: sx.body, tag: 'maero-sess', renotify: true, icon: NOTE_ICON, badge: NOTE_ICON, data: { chat: sx.chat, sess: 1 } })
+        await self.registration.showNotification(sx.title, { body: sx.body, tag: 'maero-sess', renotify: true, icon: NOTE_ICON, badge: NOTE_ICON, data: { chat: sx.chat, thread: sx.thread || null, sess: 1, shown: Date.now() } })
         return
       }
       else body = T('thisApprovalRequestWasAlready')
     }
     await self.registration.showNotification('__APP_NAME__', {
       body: body, tag: 'maero-approval', renotify: true, requireInteraction: true,
-      icon: NOTE_ICON, badge: NOTE_ICON
+      icon: NOTE_ICON, badge: NOTE_ICON, data: data
     })
   })())
 })
 
-// 탭하면 앱을 열어 승인 카드를 바로 보여 준다 (앱은 열릴 때 대기 중인 승인을 읽어 시트로 띄운다)
-// 세션 알림은 그 대화 화면으로 (여러 개를 묶은 알림은 목록으로).
-// iOS는 이미 떠 있던 앱에 신호(postMessage)나 주소가 닿지 않을 때가 있어, 열 대화 id를 캐시에도 적어 둔다. 앱이 보이게 될 때 읽고 지운다
-async function keepOpen(chat) {
-  try { var c = await self.caches.open('maero-open'); await c.put('/__open', new Response(JSON.stringify({ id: chat || '', at: Date.now() }))) } catch (_) {}
+// 세션 알림은 그 대화 화면으로 (여러 개를 묶은 알림은 목록으로), 승인 알림은 그 승인을 부른 대화로.
+// iOS는 이미 떠 있던 앱에 신호(postMessage)나 주소가 닿지 않을 때가 있어, 열 곳을 캐시(/__open)에도 적어 둔다. 앱이 보이게 되면 잠깐 동안 되풀이해 읽고 지운다.
+// 앱이 뒤에 있으면 iOS가 notificationclick을 아예 부르지 않는다는 신고도 있다(WebKit 282935, 268797): 띄운 알림을 /__shown에 적어 두고 앱이 사라졌는지 본다.
+// late: 알림을 띄울 때 맥에 닿지 못해 어느 대화인지 모른다. 앱이 열린 뒤 다시 물어 찾는다
+async function keep(key, o) {
+  try { var c = await self.caches.open('maero-open'); if (o) await c.put(key, new Response(JSON.stringify(o))); else await c.delete(key) } catch (_) {}
 }
 self.addEventListener('notificationclick', function (e) {
   e.notification.close()
   var data = e.notification.data || {}
   var life = data.life
-  var chat = data.sess && typeof data.chat === 'string' && /^[\w-]{1,80}$/.test(data.chat) ? data.chat : null
+  var chat = (data.sess || data.perm) && typeof data.chat === 'string' && /^[\w-]{1,80}$/.test(data.chat) ? data.chat : null
+  var thread = chat && typeof data.thread === 'string' && /^[0-9a-f-]{36}$/i.test(data.thread) ? data.thread : null
+  var late = (data.sess || data.perm) && data.late ? 1 : 0
+  var msg = { t: data.sess ? 'open-chat' : 'open-perm', id: chat, thread: thread, late: late, at: Date.now(), shown: data.shown || 0 }
   e.waitUntil((async function () {
-    if (data.sess) await keepOpen(chat)
+    var kept = Promise.all([life ? null : keep('/__open', msg), data.sess ? keep('/__shown', null) : null])
     var list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     if (list.length) {
-      var c = list[0]
-      try { await c.focus() } catch (_) {}
-      if (data.sess) c.postMessage({ t: 'open-chat', id: chat })
-      else if (!life) c.postMessage({ t: 'open-perm' })
+      // 신호를 먼저 보낸다: 뒤에 있던 앱에서는 focus()가 거절되거나 끝나지 않을 수 있다
+      if (!life) list[0].postMessage(msg)
+      await Promise.all([kept, Promise.resolve().then(function () { return list[0].focus() }).catch(function () {})])
       return
     }
-    await self.clients.openWindow(data.sess ? (chat ? '/?chat=' + encodeURIComponent(chat) : '/?from=sess') : life ? '/?from=life' : '/?from=push')
+    var of = chat ? encodeURIComponent(chat) + (thread ? '&thread=' + thread : '') : ''
+    await self.clients.openWindow(data.sess ? (chat ? '/?chat=' + of : late ? '/?from=sess&late=1' : '/?from=sess') : life ? '/?from=life' : '/?from=push' + (chat ? '&of=' + of : late ? '&late=1' : ''))
+    await kept
   })())
 })
 `)
@@ -213,25 +224,68 @@ export const PUSH_JS = phoneText(String.raw`(function () {
   }
   function current() { return register().then(function (reg) { return reg.pushManager.getSubscription() }) }
 
-  function openChat(id) { document.dispatchEvent(new CustomEvent('maero:open-chat', { detail: id })) }
+  // 앱에는 id만, 또는 기록 id나 "다시 물어볼 것" 표시가 있으면 묶어서 넘긴다. via: 신호로 왔는지 캐시로 왔는지
+  var lastTap = 0
+  function openTap(j, via) {
+    // 같은 누름이 신호와 캐시로 두 번 온다
+    if (j.at && j.at === lastTap) return
+    lastTap = j.at || 0
+    clearTimeout(missTimer)
+    var id = typeof j.id === 'string' && /^[\w-]{1,80}$/.test(j.id) ? j.id : null
+    var th = id && typeof j.thread === 'string' && /^[0-9a-f-]{36}$/i.test(j.thread) ? j.thread : ''
+    var n = th || (!id && j.late) ? { id: id || '', thread: th, late: !id && !!j.late } : id
+    var ev = new CustomEvent(j.t === 'open-perm' ? 'maero:open-perm' : 'maero:open-chat', { detail: n })
+    ev.via = via; ev.at = j.at || 0; ev.shown = j.shown || 0
+    document.dispatchEvent(ev)
+  }
   function dropOpen() { if (window.caches) caches.open('maero-open').then(function (c) { return c.delete('/__open') }).catch(function () {}) }
-  // 알림을 눌렀을 때: 서비스 워커의 신호를 앱에 알려 대기 승인을 다시 읽고 시트를 연다 (없으면 안내 토스트)
+  var missTimer = 0
+  // 알림을 눌렀을 때: 서비스 워커의 신호를 앱에 알린다
   if (supported) {
     navigator.serviceWorker.addEventListener('message', function (e) {
-      if (e.data && e.data.t === 'open-perm') document.dispatchEvent(new Event('maero:open-perm'))
-      if (e.data && e.data.t === 'open-chat') { dropOpen(); openChat(typeof e.data.id === 'string' ? e.data.id : null) }
+      if (e.data && (e.data.t === 'open-perm' || e.data.t === 'open-chat')) { dropOpen(); openTap(e.data, 'signal') }
     })
-    // 신호를 놓쳤을 때(앱이 얼어 있었음 등)의 대비: 서비스 워커가 1분 안에 적어 둔 대화가 있으면 연다
+    // 신호를 놓쳤을 때(앱이 얼어 있었음 등)의 대비: 서비스 워커가 1분 안에 적어 둔 곳이 있으면 연다
     var takeOpen = function () {
       if (document.hidden || !window.caches) return
       caches.open('maero-open').then(function (c) {
-        return c.match('/__open').then(function (r) { return r && r.json().then(function (j) { return c.delete('/__open').then(function (mine) { if (mine && j && Date.now() - j.at < 60000) openChat(typeof j.id === 'string' && /^[\w-]{1,80}$/.test(j.id) ? j.id : null) }) }) })
+        return c.match('/__open').then(function (r) { return r && r.json().then(function (j) { return c.delete('/__open').then(function (mine) { if (mine && j && Date.now() - j.at < 60000) openTap(j, 'cache') }) }) })
       }).catch(function () {})
     }
-    window.addEventListener('load', takeOpen)
-    window.addEventListener('pageshow', takeOpen)
+    // iOS는 앱을 먼저 앞으로 가져오고 서비스 워커를 늦게 깨울 수 있다: 돌아온 뒤 12초 동안 몇 번 더 읽는다
+    var LOOK = [300, 800, 1500, 3000, 5000, 8000, 12000], looks = [], MISS_MS = 2000
+    var stopLook = function () { looks.forEach(clearTimeout); looks = []; clearTimeout(missTimer) }
+    var came = function () {
+      if (document.hidden) return stopLook()
+      stopLook()
+      takeOpen()
+      looks = LOOK.map(function (ms) { return setTimeout(takeOpen, ms) })
+      var at = Date.now()
+      missTimer = setTimeout(function () { missed(at) }, MISS_MS)
+    }
+    // 신호 없이 돌아왔다: 나가 있는 동안 뜬 세션 알림이 알림 센터에서 사라졌으면 누른 것이거나 치운 것이다. 둘을 가릴 수 없으므로
+    // 옮기지 않고 앱에 알리기만 한다 (앱은 "열기" 단추를 띄운다). 아직 남아 있으면 앱 아이콘으로 연 것이다
+    var seenShown = 0
+    var missed = function (at) {
+      if (document.hidden || !window.caches) return
+      caches.open('maero-open').then(function (c) {
+        return c.match('/__shown').then(function (r) { return r && r.json() }).then(function (j) {
+          if (!j || !(j.at < at) || Date.now() - j.at > 1800000) return
+          return navigator.serviceWorker.ready.then(function (reg) { return reg.getNotifications({ tag: 'maero-sess' }) }).then(function (l) {
+            var there = l.length > 0
+            if (there && seenShown === j.at) return
+            seenShown = j.at
+            return (there ? Promise.resolve() : c.delete('/__shown')).then(function () {
+              document.dispatchEvent(new CustomEvent('maero:missed', { detail: { id: String(j.id || ''), thread: String(j.thread || ''), late: !!j.late, there: there, at: at } }))
+            })
+          })
+        })
+      }).catch(function () {})
+    }
+    window.addEventListener('load', came)
+    window.addEventListener('pageshow', came)
     window.addEventListener('focus', takeOpen)
-    document.addEventListener('visibilitychange', takeOpen)
+    document.addEventListener('visibilitychange', came)
     renew()
   }
   // 알림을 켠 폰인지와 마지막 구독 주소. iOS는 구독을 말없이 취소하기도 한다: 허용은 그대로인데 구독만 없으면 앱을 열 때 다시 등록한다

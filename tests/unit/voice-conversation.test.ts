@@ -9,7 +9,7 @@ import { VoiceHistory } from '../../src/main/voice/conversation/history'
 import { ConversationService, type SessionPort } from '../../src/main/voice/conversation/service'
 import { pickSession } from '../../src/main/voice/conversation/ide-ports'
 import { isVoiceModelName, voiceMacOk, DEFAULT_VOICE_FRONT_MODEL, DEFAULT_VOICE_HOTKEY, hotkeyLabel, isHotkeyAccelerator, matchesHotkey, parseHotkey } from '../../src/shared/voice'
-import { VoiceHotkey, type ShortcutRegistry } from '../../src/main/voice/hotkey'
+import { GlobalHotkey, type ShortcutRegistry } from '../../src/main/voice/hotkey'
 import type { ConvEvent, ConvState } from '../../src/shared/types'
 import { endedView } from '../../src/renderer/src/lib/conversation'
 
@@ -80,7 +80,7 @@ test('대화 모드 전역 단축키: accelerator 검사·표시·등록 실패�
   }
   let pressed = 0
   const statuses: boolean[] = []
-  const hk = new VoiceHotkey(gs, () => pressed++, (st) => statuses.push(st.registered))
+  const hk = new GlobalHotkey(gs, () => pressed++, (st) => statuses.push(st.registered))
   assert.equal(hk.apply('Alt+Space').registered, true)
   reg.get('Alt+Space')!()
   assert.equal(pressed, 1)

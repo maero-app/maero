@@ -70,6 +70,9 @@ export function compilePhone(src: string, lang: Lang): string {
     let out = ''
     let at = 0
     const re = /\bT\('((?:ui\.)?\w+)'/g
+    // 폰에는 T가 없다: 열쇠를 바로 적지 않은 T(식)은 그대로 나가 누를 때 오류가 난다
+    const loose = /(?<![\w$.])T\((?!')/.exec(s)
+    if (loose) throw new Error('T(): 열쇠를 바로 적어야 합니다: ' + s.slice(loose.index, loose.index + 60))
     for (let m; (m = re.exec(s)); ) {
       out += s.slice(at, m.index)
       const params: Record<string, string> = {}

@@ -85,6 +85,9 @@ export const approvalItem = (r: PermissionRequest, chat: string): MacNotifyItem 
 /** 비밀값 입력 요청 (secret-input.ts). 데스크톱 카드가 없고 맥 입력 창과 폰에서 넣는다. 변수명·설명은 싣지 않는다 */
 export const secretItem = (id: string): MacNotifyItem => ({ id: `secret:${id}`, title: '비밀값 입력 요청', body: '맥에 뜬 입력 창이나 폰에서 넣어 주세요', chat: '' })
 
+/** 숫자 비밀번호 직접 누르기 (pin-input.ts). 사이트와 용도는 싣지 않는다 */
+export const pinItem = (id: string): MacNotifyItem => ({ id: `pin:${id}`, title: '숫자 비밀번호 입력 요청', body: '마에로 창이나 폰에서 직접 눌러 주세요', chat: '' })
+
 /**
  * 알림에 적을 대화 이름. 사용자가 정한 이름과 작업자 이름만 쓴다:
  * 자동 제목은 첫 메시지를 잘라 만든 것일 수 있어 역할 이름으로 대신한다.

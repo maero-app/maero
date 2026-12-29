@@ -4,7 +4,7 @@ import type { BrowserAction, BrowserEngine, BrowserState, BrowserTab } from '@sh
 import { cn } from '../lib/cn'
 import { Button, IconButton } from '../ui/button'
 import { Input } from '../ui/form'
-import { CmdKey } from '../ui/kbd'
+import { ShortcutKeys } from '../ui/kbd'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../ui/menu'
 import BrowserAddressBar from './BrowserAddressBar'
 import BrowserLibraryPanel, { type LibraryView } from './BrowserLibraryPanel'
@@ -30,7 +30,8 @@ const ACTION_LABEL: Record<string, string> = {
   get batch() { return tr('batch2') },
   get tabs() { return tr('tab') },
   get upload() { return tr('uploadFile') },
-  get fill_secret() { return tr('fillSecret') }
+  get fill_secret() { return tr('fillSecret') },
+  get request_pin() { return tr('fillPin') }
 }
 
 interface Props {
@@ -136,7 +137,7 @@ export default function BrowserPanel({ hidden, agentEnabled, onToggleAgent, engi
             <IconButton icon={MoreHorizontal} label={tr('more')} tipSide="left" />
           </MenuTrigger>
           <MenuContent align="end">
-            <MenuItem icon={Plus} shortcut={<><CmdKey />T</>} onSelect={() => window.api.browser.newTab()}>
+            <MenuItem icon={Plus} shortcut={<ShortcutKeys id="browserNewTab" />} onSelect={() => window.api.browser.newTab()}>
               {tr('newTab')}
             </MenuItem>
             <MenuItem icon={Star} onSelect={() => setLibrary('bookmarks')}>
@@ -151,16 +152,16 @@ export default function BrowserPanel({ hidden, agentEnabled, onToggleAgent, engi
             {!state.owner && (
               <>
                 <MenuSeparator />
-                <MenuItem icon={Search} shortcut={<><CmdKey />F</>} onSelect={() => setFinding(true)}>
+                <MenuItem icon={Search} shortcut={<ShortcutKeys id="browserFind" />} onSelect={() => setFinding(true)}>
                   {tr('findInPage')}
                 </MenuItem>
-                <MenuItem icon={ZoomIn} shortcut={<><CmdKey />+</>} onSelect={() => window.api.browser.zoom(0.1)}>
+                <MenuItem icon={ZoomIn} shortcut={<ShortcutKeys id="zoomIn" />} onSelect={() => window.api.browser.zoom(0.1)}>
                   {tr('zoomIn')}
                 </MenuItem>
-                <MenuItem icon={ZoomOut} shortcut={<><CmdKey />-</>} onSelect={() => window.api.browser.zoom(-0.1)}>
+                <MenuItem icon={ZoomOut} shortcut={<ShortcutKeys id="zoomOut" />} onSelect={() => window.api.browser.zoom(-0.1)}>
                   {tr('zoomOut')}
                 </MenuItem>
-                <MenuItem icon={Maximize} hint={tr('now', { n: Math.round(state.zoom * 100) })} shortcut={<><CmdKey />0</>} onSelect={() => window.api.browser.zoom(0)}>
+                <MenuItem icon={Maximize} hint={tr('now', { n: Math.round(state.zoom * 100) })} shortcut={<ShortcutKeys id="zoomReset" />} onSelect={() => window.api.browser.zoom(0)}>
                   {tr('actualSize')}
                 </MenuItem>
               </>
@@ -212,7 +213,7 @@ export default function BrowserPanel({ hidden, agentEnabled, onToggleAgent, engi
               </button>
             </div>
           ))}
-          <IconButton icon={Plus} size="sm" label={tr('newTab')} shortcut={<><CmdKey />T</>} className="my-auto ml-0.5" onClick={() => window.api.browser.newTab()} />
+          <IconButton icon={Plus} size="sm" label={tr('newTab')} shortcut={<ShortcutKeys id="browserNewTab" />} className="my-auto ml-0.5" onClick={() => window.api.browser.newTab()} />
         </div>
       )}
       {state.owner && (

@@ -51,6 +51,8 @@ module.exports = {
   // .node, .dylib, spawn-helper는 asar 안에서 실행할 수 없다
   asarUnpack: ['node_modules/node-pty/**', 'node_modules/sherpa-onnx-darwin-*/**'],
   extraResources: [
+    // 에이전트의 셸이 부르는 실행 파일 (사용자 화면에만 보이는 카드)
+    { from: 'bin', to: 'bin' },
     { from: 'dist/staging/${arch}/helpers', to: 'helpers' },
     { from: 'dist/staging/${arch}/lproj', to: '.' },
     // 음성 모델 조건(내려받기 전에 보여 준다)과 함께 배포하는 구성 요소의 라이선스

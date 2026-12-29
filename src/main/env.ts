@@ -30,6 +30,8 @@ export function baseEnv(): Record<string, string> {
   const front = [...extra.filter((p) => !path.includes(p)), ...path]
   // npm으로 설치한 CLI는 node로 돈다: nvm 등에만 node가 있는 맥에서도 찾게 맨 뒤에 붙인다
   env.PATH = [...front, ...toolDirs(env.HOME || undefined).filter((p) => !front.includes(p))].join(':')
+  // 시험용 데이터 폴더로 띄운 앱의 에이전트가 bin/maero-show로 이 앱에 닿게 한다
+  if (process.env.MAERO_HOME) env.MAERO_SHOW_HOME = process.env.MAERO_HOME
   env.TERM = 'xterm-256color'
   env.COLORTERM = 'truecolor'
   env.LANG = env.LANG || 'en_US.UTF-8'

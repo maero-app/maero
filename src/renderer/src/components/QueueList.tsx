@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronUp, CornerDownRight, Paperclip, SendHorizontal, Trash2 } from 'lucide-react'
-import type { QueueItem } from '@shared/types'
+import type { ChatAgent, QueueItem } from '@shared/types'
 import { userDisplayText } from '@shared/message-source'
 import { IconButton } from '../ui/button'
 import { useViewPrefs } from '../lib/viewPrefs'
@@ -23,7 +23,7 @@ export function useQueue(chatId: string): QueueItem[] {
 }
 
 /** 입력창 위의 대기 큐: 항목마다 미리보기·지금 보내기·순서 변경·삭제 */
-export default function QueueList({ chatId, items, running }: { chatId: string; items: QueueItem[]; running: boolean }) {
+export default function QueueList({ chatId, items, running, agent }: { chatId: string; items: QueueItem[]; running: boolean; agent: ChatAgent }) {
   const prefs = useViewPrefs()
   if (!items.length) return null
   return (
@@ -63,7 +63,7 @@ export default function QueueList({ chatId, items, running }: { chatId: string; 
             <IconButton
               size="sm"
               icon={SendHorizontal}
-              label={running ? tr('sendNowStopsTheCurrent') : tr('sendNow')}
+              label={!running ? tr('sendNow') : agent === 'claude' ? tr('sendNowMovesTheWork') : tr('sendNowStopsTheCurrent')}
               onClick={() => void window.api.chat.queueSendNow(chatId, it.id)}
             />
             <IconButton size="sm" icon={Trash2} label={tr('deleteWord3')} onClick={() => window.api.chat.queueRemove(chatId, it.id)} />

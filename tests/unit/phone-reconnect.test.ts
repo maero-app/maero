@@ -434,7 +434,8 @@ test('대기 칩은 진행 줄과 상관없이 보인다', () => {
   const p = strip({ running: true, cards: [['prog', 300, 28]], queue: 2 })
   assert.equal(p.folded(), false)
   assert.equal(p.s.querySelector('.qbtn')!.hidden, false)
-  // 대기 메시지가 보이거나 키보드가 올라오면 칩을 숨기던 동작은 그대로
-  assert.equal(strip({ cards: [['mwrap user queued', 300, 80]], queue: 1 }).s.querySelector('.qbtn')!.hidden, true)
-  assert.equal(strip({ queue: 1, kb: true }).s.querySelector('.qbtn')!.hidden, true)
+  // 시트를 여는 다른 버튼(점선 말풍선의 상태 글)이 보일 때만 숨긴다. 연결을 기다리는 말풍선은 시트를 열지 않는다
+  assert.equal(strip({ cards: [['q-open', 300, 44]], queue: 1 }).s.querySelector('.qbtn')!.hidden, true)
+  assert.equal(strip({ cards: [['mwrap user queued', 300, 80]], queue: 1 }).s.querySelector('.qbtn')!.hidden, false)
+  assert.equal(strip({ queue: 1, kb: true }).s.querySelector('.qbtn')!.hidden, false, '키보드가 올라와 있어도 한 번에 연다')
 })

@@ -64,7 +64,7 @@ export function selfPeer(req: IncomingMessage): Promise<Peer> {
 
 /** 이 맥에서 연 폰 화면이 부를 수 있는 것: 보기와 거부뿐. 새 RPC는 저절로 막힌다 */
 const SELF_OK = new Set([
-  'chat.list', 'chat.history', 'chat.page', 'chat.queue', 'history.list', 'chats.list', 'usage.get', 'perm.pending', 'perm.modes', 'models.list', 'agents.list',
+  'chat.list', 'chat.history', 'chat.page', 'chat.queue', 'history.list', 'chats.list', 'usage.get', 'resource.get', 'perm.pending', 'perm.modes', 'models.list', 'agents.list',
   'ui.prefs', 'ui.metrics', 'ui.visible', 'session.unread', 'snippets.list', 'secret.pending',
   'lock.state', 'lock.use', 'lock.leave', 'lock.lock'
 ])
@@ -72,7 +72,7 @@ export const SELF_MESSAGE = '이 맥에서 연 폰 화면으로는 승인하거�
 export const UNSURE_MESSAGE = '어디서 온 연결인지 확인하지 못해 승인하지 않았어요. 앱을 다시 열거나 마에로 창에서 해 주세요'
 
 /** 승인이거나 승인 방식·절대 규칙을 바꾸거나 지난 대화를 다른 계정이나 AI로 보내는 요청인가 (거부·취소는 아니다) */
-export const isApproval = (method: string, args: unknown[]): boolean => (method === 'perm.respond' && args[1] !== 'deny') || method === 'secret.submit' || method === 'perm.setMode' || method === 'perm.setAsk' || method === 'rules.save' || method === 'rules.setEvery' || method === 'account.switch' || method === 'chat.switchAgent'
+export const isApproval = (method: string, args: unknown[]): boolean => (method === 'perm.respond' && args[1] !== 'deny') || method === 'secret.submit' || (method.startsWith('pin.') && method !== 'pin.pending' && method !== 'pin.cancel') || method === 'show.open' || method === 'show.reveal' || method === 'perm.setMode' || method === 'perm.setAsk' || method === 'rules.save' || method === 'rules.setEvery' || method === 'account.switch' || method === 'chat.switchAgent'
 
 /** 막을 이유. null이면 통과 */
 export async function peerBlock(peer: Promise<Peer>, method: string, args: unknown[]): Promise<string | null> {

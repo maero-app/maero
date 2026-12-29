@@ -14,6 +14,7 @@ import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { DATA_DIR, ensureDir } from '../paths'
+import { tagProc } from '../proc-tags'
 
 export const MODEL_NAME = 'ggml-large-v3-turbo.bin'
 /** 모델을 바꿀 때는 커밋과 해시를 함께 고친다 */
@@ -171,6 +172,7 @@ export class WhisperEngine {
     if (prompt) args.push('--prompt', prompt)
     const p = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] })
     this.server = p
+    tagProc(p, 'voice')
     let log = ''
     const keep = (c: Buffer) => (log = (log + c.toString()).slice(-4000))
     p.stdout?.on('data', keep)

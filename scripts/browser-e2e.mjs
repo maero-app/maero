@@ -29,7 +29,7 @@ try {
   writeFileSync(stub, 'export const BrowserWindow = class {}; export const WebContentsView = class {}; export const app = {}; export const shell = {}; export const dialog = {}; export default {}\n')
   const b = await rolldown({ input: join(root, `tests/e2e/browser-${engine}.ts`), platform: 'node', external: [/^node:/, ...(engine === 'ego' ? [] : ['electron'])], resolve: { alias: { '@shared': join(root, 'src/shared'), ...(engine === 'ego' ? { electron: stub } : {}) } }, logLevel: 'warn' })
   await b.write({ file, format: 'esm', codeSplitting: false })
-  const [bin, args] = engine === 'ego' ? [process.execPath, [file]] : [join(root, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), [file, `--user-data-dir=${join(tmp, 'prof')}`]]
+  const [bin, args] = engine === 'ego' ? [process.execPath, [file]] : [join(root, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), [file, `--user-data-dir=${join(tmp, 'prof')}`, '--use-mock-keychain']]
   const p = spawn(bin, args, {
     stdio: ['ignore', 'inherit', process.env.DEBUG ? 'inherit' : 'ignore'],
     env: { ...process.env, E2E_PORT: String(site.address().port), E2E_TLS_PORT: String(tlsPort), E2E_ONLY: process.argv[3] ?? '', E2E_TMP: tmp, MAERO_HOME: join(tmp, 'home') }

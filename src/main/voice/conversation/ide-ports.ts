@@ -80,7 +80,7 @@ export function chatSessionPort(chats: ChatManager, o: { /** 이 대화의 승�
           me.seen = ++order
           cb.delivered?.()
         }
-        else if (me.seen && ev.type === 'turn-done') settle(id, (w) => w.cb.done(s.lastText()))
+        else if (me.seen && ev.type === 'turn-done') settle(id, (w) => (ev.cut && w.cb.stopped ? w.cb.stopped() : w.cb.done(s.lastText())))
       })
       const offInfo = s.onInfo((i) => {
         if (!me.seen || i.status === 'running') return

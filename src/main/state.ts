@@ -5,6 +5,7 @@ import { DATA_DIR, DEFAULT_CWD, STATE_FILE, ensureDir } from './paths'
 import { DEFAULT_REMOTE_CONFIG, normalizeRemoteConfig } from '@shared/remote-config'
 import { DEFAULT_MAC_NOTIFY_KINDS, DEFAULT_RESTORE, DEFAULT_SETTINGS_APPROVAL, DEFAULT_WORKER_DONE, normalizeMacNotifyKinds, normalizeRestore, normalizeSettingsApproval, normalizeWorkerDone } from './auth-settings'
 import { DEFAULT_DEFAULT_PROMPT, loadDefaultPrompt } from '@shared/default-prompt'
+import { normalizeShortcuts } from '@shared/shortcuts'
 import type { AppSettings, ChatAgent } from '@shared/types'
 import { acpMap, normalizeAcpAgents } from '@shared/acp-agents'
 import { parsePick, type AccountPick } from '@shared/account'
@@ -44,7 +45,7 @@ function parseConsent(v: unknown): ModelConsent | undefined {
 }
 
 const defaults: StateFile = {
-  settings: { language: 'system', phoneLanguage: 'system', prependRules: false, defaultCwd: DEFAULT_CWD, agentBrowser: true, agentComputer: false, browserEngine: 'builtin', dictationEngine: 'whisper', voiceChat: false, voiceFrontModel: DEFAULT_VOICE_FRONT_MODEL, voiceProgress: true, voicePhoneBarge: true, voiceHotkey: DEFAULT_VOICE_HOTKEY, autoSendQueue: true, macNotify: true, macNotifyKinds: DEFAULT_MAC_NOTIFY_KINDS, autoUpdateCheck: true, zoomFactor: 1, remoteEnabled: false, remote: DEFAULT_REMOTE_CONFIG, autoCloseWorkers: true, autoCloseGraceSec: 120, sessionRetentionDays: 30, graphSplit: 0.42, chatScale: 1, toolDisplay: 'group', autoDeliveryDisplay: 'hidden', settingsApproval: DEFAULT_SETTINGS_APPROVAL, restore: DEFAULT_RESTORE, workerDone: DEFAULT_WORKER_DONE, defaultPrompt: DEFAULT_DEFAULT_PROMPT, acpAgents: acpMap(() => false) },
+  settings: { language: 'system', phoneLanguage: 'system', prependRules: false, defaultCwd: DEFAULT_CWD, agentBrowser: true, agentComputer: false, browserEngine: 'builtin', dictationEngine: 'whisper', voiceChat: false, voiceFrontModel: DEFAULT_VOICE_FRONT_MODEL, voiceProgress: true, voicePhoneBarge: true, voiceHotkey: DEFAULT_VOICE_HOTKEY, shortcuts: {}, summonOn: true, autoSendQueue: true, macNotify: true, macNotifyKinds: DEFAULT_MAC_NOTIFY_KINDS, autoUpdateCheck: true, zoomFactor: 1, remoteEnabled: false, remote: DEFAULT_REMOTE_CONFIG, autoCloseWorkers: true, autoCloseGraceSec: 120, sessionRetentionDays: 30, graphSplit: 0.42, chatScale: 1, toolDisplay: 'group', autoDeliveryDisplay: 'hidden', settingsApproval: DEFAULT_SETTINGS_APPROVAL, restore: DEFAULT_RESTORE, workerDone: DEFAULT_WORKER_DONE, defaultPrompt: DEFAULT_DEFAULT_PROMPT, acpAgents: acpMap(() => false) },
   active: { claude: 'default', codex: 'default', gemini: 'default', ...acpMap(() => 'default') }
 }
 
@@ -75,6 +76,8 @@ export function loadState(): StateFile {
       for (const k of ['voiceChat', 'voiceProgress', 'voicePhoneBarge'] as const) if (typeof settings[k] !== 'boolean') settings[k] = defaults.settings[k]
       if (!isVoiceModelName(settings.voiceFrontModel)) settings.voiceFrontModel = DEFAULT_VOICE_FRONT_MODEL
       if (!isHotkeyAccelerator(settings.voiceHotkey)) settings.voiceHotkey = DEFAULT_VOICE_HOTKEY
+      settings.shortcuts = normalizeShortcuts(raw.settings?.shortcuts, settings.voiceHotkey)
+      if (typeof settings.summonOn !== 'boolean') settings.summonOn = true
       const voicePin = parseVoicePin(raw.voicePin)
       const voiceConsent = parseConsent(raw.voiceConsent)
       const firstRun = parseFirstRun(raw.firstRun)

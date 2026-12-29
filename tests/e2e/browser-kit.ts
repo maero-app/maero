@@ -26,6 +26,8 @@ export function kit(provider: () => TabProvider) {
   return { ag, call }
 }
 
+export type Kit = ReturnType<typeof kit>
+
 const tests: [string, () => Promise<void>][] = []
 export const test = (name: string, fn: () => Promise<void>) => void tests.push([name, fn])
 export async function runAll(): Promise<number> {

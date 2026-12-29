@@ -26,7 +26,7 @@ import { LOCKED_MESSAGE, LockError, SHARED_KEY } from './lock'
 import type { LockGate, LockSite, PhoneLock } from './lock'
 import { parseLockReport } from './lock-report'
 import type { LockAddr, LockReportLog } from './lock-report'
-import { parseLinkReports } from './link-log'
+import { parseLinkReports, parseTapReports } from './link-log'
 import type { LinkLog } from './link-log'
 import { SendUnsure } from './send-once'
 import { handleImage } from './genimage'
@@ -46,7 +46,8 @@ export interface RemoteServerOptions {
   /** 지금 유효한 접속 토큰 (없으면 모든 요청 거부) */
   token(): string | null
   /** 폰이 부르는 메서드. 허용 목록 검사는 여기서 한다 */
-  call(method: string, args: unknown[]): Promise<unknown>
+  /** open: 이 연결의 잠금이 지금 풀려 있는가 */
+  call(method: string, args: unknown[], open?: () => boolean): Promise<unknown>
   listAddrs?: () => LocalAddress[]
   /** Tailscale Serve(HTTPS)로 들어올 때 쓰는 이 기기의 MagicDNS 이름 */
   listNames?: () => Promise<string[]> | string[]
@@ -488,6 +489,11 @@ export class RemoteServer {
         c.send(same.get(lang)!)
       }
     }
+  }
+
+  /** 붙어 있고 잠기지 않은 폰 연결 수 */
+  openClients(): number {
+    return [...this.clients].filter((c) => c.readyState === WebSocket.OPEN && !c._missed && !this.locked(c._dev, c._k)).length
   }
 
   /** 이 기기의 연결이 지금 잠겨 있는가 */
@@ -1135,6 +1141,10 @@ export class RemoteServer {
           for (const r of parseLinkReports(args[0])) this.o.linkLog?.write({ ev: 'phone', c: ws._n!, ...r })
           return send({ r: null })
         }
+        if (m === 'ui.tap') {
+          for (const r of parseTapReports(args[0])) this.o.linkLog?.write({ ev: 'tap', c: ws._n!, ...r })
+          return send({ r: null })
+        }
         if (m.startsWith('lock.') && lk) return send({ r: this.lockCall(ws, m, args, site) })
         if (m === 'ui.visible' && this.o.views && shut()) {
           this.o.views.drop(viewer)
@@ -1145,7 +1155,7 @@ export class RemoteServer {
         if (m === 'ui.visible' && this.o.views) return send({ r: this.o.views.handle(viewer, args) })
         const key = device ?? SHARED_KEY
         if (lk?.store.enabled(key)) args = lk.gate.guard(m, args, shut(), (ref, proof) => lk.store.spend(key, ref, proof))
-        const r = await this.o.call(m, args)
+        const r = await this.o.call(m, args, () => !shut())
         // 기다리는 사이 잠겼을 수 있으니 보내기 직전에 다시 본다
         if (shut()) lk!.gate.check(m)
         const masked = !!lk?.store.enabled(key) && shut()

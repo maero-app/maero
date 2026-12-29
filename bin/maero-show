@@ -1,0 +1,8 @@
+#!/bin/sh
+# 본체는 maero-show.cjs. 설치한 앱에서는 앱의 실행 파일을 Node로 쓰고(Node가 없는 맥에서도 된다), 소스에서는 node를 쓴다.
+here=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+exe="$here/../../MacOS/Maero"
+if [ -x "$exe" ]; then
+  ELECTRON_RUN_AS_NODE=1 exec "$exe" "$here/maero-show.cjs" "$@"
+fi
+exec node "$here/maero-show.cjs" "$@"

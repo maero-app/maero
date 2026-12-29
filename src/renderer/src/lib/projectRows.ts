@@ -1,5 +1,5 @@
 import { shownStatus, type ShownStatus } from '@shared/background'
-import { projectOf, sortProjects, type ProjectInfo } from '@shared/projects'
+import { isPlaced, shownProject, sortProjects, type ProjectInfo } from '@shared/projects'
 import type { ChatInfo, ChatLogSummary, SessionSummary } from '@shared/types'
 import { tr } from './i18n'
 
@@ -10,6 +10,8 @@ export interface ConvRow {
   id: string
   updatedAt: number
   projectId?: string
+  /** 사용자가 직접 옮긴 소속이다 */
+  placed?: boolean
   title: string
   text: string
   agent: ChatInfo['agent']
@@ -49,6 +51,7 @@ export function convRows(chats: ChatLogSummary[], orch: SessionSummary[], live: 
       id: c.id,
       updatedAt: c.updatedAt,
       projectId: c.projectId,
+      placed: c.placed,
       title: c.count || c.named ? c.title : tr('newChat'),
       text: c.lastText,
       agent: c.agent,
@@ -61,12 +64,14 @@ export function convRows(chats: ChatLogSummary[], orch: SessionSummary[], live: 
   })
   for (const s of orch) {
     const l = s.openChatId ? live[s.openChatId] : undefined
-    rows.push({ key: `o:${s.id}`, kind: 'orchestrator', id: s.id, updatedAt: s.updatedAt, projectId: s.projectId, title: l?.title ?? s.title, text: s.lastMessage, agent: s.agent, profile: s.profile, openChatId: s.openChatId, status: l && shownStatus(l, all), favorite: s.pinned })
+    rows.push({ key: `o:${s.id}`, kind: 'orchestrator', id: s.id, updatedAt: s.updatedAt, projectId: s.projectId, placed: s.placed, title: l?.title ?? s.title, text: s.lastMessage, agent: s.agent, profile: s.profile, openChatId: s.openChatId, status: l && shownStatus(l, all), favorite: s.pinned })
   }
   const shown = new Set(rows.map((r) => r.openChatId))
   for (const l of all)
-    if (l.role === 'orchestrator' && !l.parentId && !shown.has(l.id))
-      rows.push({ key: `o:${l.id}`, kind: 'orchestrator', id: l.id, updatedAt: Date.now(), projectId: projectOf(l.cwd, projects)?.id, title: l.title, text: '', agent: l.agent, profile: l.profile, openChatId: l.id, status: shownStatus(l, all) })
+    if (l.role === 'orchestrator' && !l.parentId && !shown.has(l.id)) {
+      const projectId = shownProject(l, projects)?.id
+      rows.push({ key: `o:${l.id}`, kind: 'orchestrator', id: l.id, updatedAt: Date.now(), projectId, placed: isPlaced(l.place, projectId), title: l.title, text: '', agent: l.agent, profile: l.profile, openChatId: l.id, status: shownStatus(l, all) })
+    }
   return rows.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 

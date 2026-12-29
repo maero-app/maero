@@ -16,7 +16,7 @@ type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
 const flush = (): Promise<void> => new Promise((r) => setImmediate(r))
 const nop = (): void => {}
 
-function app(o: { chats?: Any[]; logs?: Any[]; saved?: Record<string, string>; session?: Record<string, string>; ready?: number; locked?: boolean } = {}) {
+function app(o: { chats?: Any[]; logs?: Any[]; saved?: Record<string, string>; session?: Record<string, string>; ready?: number; locked?: boolean; pending?: Any; rooms?: Record<string, string> } = {}) {
   const nodes: Record<string, Any> = {}
   const $ = (q: string): Any => (nodes[q] ??= { hidden: q.endsWith('sheet'), value: '', textContent: '', edited: false, blur: nop, querySelector() { return this.edited ? {} : null } })
   const on: Record<string, ((e: Any) => void)[]> = {}
@@ -31,14 +31,16 @@ function app(o: { chats?: Any[]; logs?: Any[]; saved?: Record<string, string>; s
   const env: Record<string, unknown> = {
     st, $, el: () => ({ appendChild: nop }), att: null, LK: { locked: () => locked },
     document: { activeElement: null, addEventListener: (t: string, f: (e: Any) => void) => (on[t] ??= []).push(f) }, window: {},
+    fetch: async () => { calls.push(['pending']); return { ok: true, json: async () => o.pending ?? null } },
+    peerRoom: async (t: string) => { calls.push(['peerRoom', t]); if (!o.rooms?.[t]) throw new Error('없음'); st.chats.push({ id: o.rooms[t], role: 'chat', thread: t }); return o.rooms[t] },
     history: { pushState: (s: Any) => pushed.push(s) }, sessionStorage: box(o.session ?? {}), localStorage: box(store), setBig: nop, setTimeout: nop, clearTimeout: nop,
     rpc: (m: string, a: Any[]) => { calls.push([m, ...(a ?? [])]); return Promise.resolve([]) },
     showTab: (t: string) => { st.tab = t; tabs.push(t) }, toast: (t: string) => toasts.push(t), refreshAll: () => calls.push(['refreshAll']), connect: () => calls.push(['connect']),
-    goBack: () => { st.sel = null }, chatInfo: () => st.chats.find((c: Any) => c.id === st.sel), WIN: 60, updateHead: nop, renderMsgs: nop, renderStrip: nop, renderList: nop, renderChats: nop, growInput: nop, updateSend: nop, applyEvent: nop, closeMore: nop, closeModelSheet: nop, closeQueueSheet: nop
+    noteTap: nop, goBack: () => { st.sel = null }, chatInfo: () => st.chats.find((c: Any) => c.id === st.sel), WIN: 60, updateHead: nop, renderMsgs: nop, renderStrip: nop, renderList: nop, renderChats: nop, growInput: nop, updateSend: nop, applyEvent: nop, closeMore: nop, closeModelSheet: nop, closeQueueSheet: nop
   }
-  const body = cut("  // 쓰던 글은 채팅마다 따로", '  function goBack() {') + cut('  // ── 세션 상태 알림: 푸시로만', '  ;(function () {\n    var m = /[?&]chat=')
-  const api: Any = new Function(...Object.keys(env), body + '\n;return { openChat, saveDrafts, moveDrafts, keepDraft, setUnread, unread, addDraft }')(...Object.values(env))
-  return { unlock: () => { locked = false }, st, $, api, calls, toasts, pushed, tabs, store, tap: (id: string | null) => on['maero:open-chat'].forEach((f) => f({ detail: id })) }
+  const body = cut("  // 쓰던 글은 채팅마다 따로", '  function goBack() {') + cut('  function onTap(name, fn) {', "  onTap('open-perm'") + cut('  // ── 세션 상태 알림: 푸시로만', '  ;(function () {\n    var m = /[?&]chat=')
+  const api: Any = new Function(...Object.keys(env), body + '\n;return { openChat, openFromNotice, saveDrafts, moveDrafts, keepDraft, setUnread, unread, addDraft }')(...Object.values(env))
+  return { unlock: () => { locked = false }, st, $, api, calls, toasts, pushed, tabs, store, tap: (id: Any) => on['maero:open-chat'].forEach((f) => f({ detail: id })) }
 }
 
 test('앱 안 완료 토스트가 없다', () => {
@@ -122,6 +124,58 @@ test('잠긴 채 알림을 누르면 열지 않고 적어 두었다가 풀린 �
   assert.deepEqual(p.calls, [])
 })
 
+const TH = 'aaaaaaaa-1111-4111-8111-111111111111'
+const settleAll = async (): Promise<void> => { for (let i = 0; i < 10; i++) await flush() }
+
+test('맥이 다시 켜져 id가 바뀐 대화는 기록 id로 찾아 바로 연다', () => {
+  const p = app({ chats: [{ id: 'new', role: 'chat', thread: TH }] })
+  p.tap({ id: 'old', thread: TH })
+  assert.equal(p.st.sel, 'new')
+  assert.deepEqual(p.toasts, [])
+})
+
+test('닫힌 대화는 기록으로 다시 연다. 두 번 불려도 한 번만', async () => {
+  const p = app({ chats: [], rooms: { [TH]: 'again' } })
+  p.api.openFromNotice({ id: 'old', thread: TH })
+  p.api.openFromNotice({ id: 'old', thread: TH })
+  await settleAll()
+  assert.equal(p.st.sel, 'again')
+  assert.equal(p.calls.filter((c) => c[0] === 'peerRoom').length, 1)
+  assert.deepEqual(p.toasts, [])
+})
+
+test('id만 아는 닫힌 대화(아이폰 앱)는 맥에 기록 id를 물어 연다. 모르면 목록에서 알린다', async () => {
+  const note = { chatId: 'old', thread: TH, state: 'done' }
+  const p = app({ chats: [], rooms: { [TH]: 'again' }, pending: { session: { notes: [note, { ...note, chatId: 'other' }] } } })
+  p.api.openFromNotice('old')
+  await settleAll()
+  assert.equal(p.st.sel, 'again')
+  const q = app({ chats: [], pending: { session: { notes: [] } } })
+  q.api.openFromNotice('old')
+  await settleAll()
+  assert.equal(q.st.sel, null)
+  assert.equal(q.toasts.length, 1)
+})
+
+test('맥에 닿지 못해 고정 문구로 뜬 알림: 앱이 열린 뒤 물어서 그 대화를 연다. 여러 대화면 목록', async () => {
+  const pending = { session: { notes: [{ chatId: 'b', state: 'done' }] } }
+  const p = app({ pending })
+  p.api.openFromNotice({ id: '', thread: '', late: true })
+  await settleAll()
+  assert.equal(p.st.sel, 'b')
+  const q = app({ pending: { session: { notes: [{ chatId: 'a' }, { chatId: 'b' }] } } })
+  q.api.openFromNotice({ id: '', thread: '', late: true })
+  await settleAll()
+  assert.equal(q.st.sel, null)
+  assert.deepEqual([q.tabs, q.toasts], [['chats'], []])
+  // 묻는 사이 사용자가 다른 대화를 열었으면 끌고 가지 않는다
+  const r = app({ pending })
+  r.api.openFromNotice({ id: '', thread: '', late: true })
+  r.api.openChat('a')
+  await settleAll()
+  assert.equal(r.st.sel, 'a')
+})
+
 test('덮고 있던 시트는 치우되 글을 고치던 시트는 그대로 둔다', () => {
   const p = app()
   p.$('#setsheet').hidden = false
@@ -172,6 +226,14 @@ test('신호를 놓쳐도 앱이 보이게 되면 적어 둔 대화를 한 번�
   await m.message({ t: 'open-chat', id: 'c1' })
   await m.fire('focus')
   assert.equal(m.opened.length, 1)
+})
+
+test('기록 id와 "다시 물어볼 것" 표시도 캐시와 신호로 전해진다. 이상한 값은 버린다', async () => {
+  const p = await pushPage({ id: 'c1', thread: TH, at: Date.now() })
+  await p.fire('focus')
+  await p.message({ t: 'open-chat', id: null, late: 1 })
+  await p.message({ t: 'open-chat', id: '<x>', thread: TH })
+  assert.deepEqual(JSON.parse(JSON.stringify(p.opened.map((o: Any) => o[1]))), [{ id: 'c1', thread: TH, late: false }, { id: '', thread: '', late: true }, null])
 })
 
 test('녹음을 변환하는 사이 대화를 옮기면 글자는 원래 대화로 간다 (다른 대화로 자동 전송하지 않음)', () => {

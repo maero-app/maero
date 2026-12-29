@@ -132,16 +132,26 @@ export class FilledSecrets {
     const at = this.now()
     const n = needlesOf(value)
     if (n) this.values.set(value, { ...n, at })
-    if (field) {
-      const same = (f: FieldDesc) => (['o', 'p', 'n', 'i', 'l', 'h', 'x'] as const).every((k) => f[k] === field[k])
-      const old = this.fields.find(same)
-      if (old) (old.at = at), (old.wide ||= !n)
-      else this.fields.push({ ...field, wide: !n, at })
-    }
-    if (!this.timer) {
-      this.timer = setInterval(() => this.sweep(), 10 * 60_000)
-      this.timer.unref?.()
-    }
+    if (field) this.put(field, !n, at)
+    this.tick()
+  }
+
+  private put(field: FieldDesc, wide: boolean, at: number): void {
+    const old = this.fields.find((f) => (['o', 'p', 'n', 'i', 'l', 'h', 'x'] as const).every((k) => f[k] === field[k]))
+    if (old) (old.at = at), (old.wide ||= wide)
+    else this.fields.push({ ...field, wide, at })
+  }
+
+  private tick(): void {
+    if (this.timer) return
+    this.timer = setInterval(() => this.sweep(), 10 * 60_000)
+    this.timer.unref?.()
+  }
+
+  /** 값은 모르고 칸만 가린다 (browser_request_pin: 사용자가 직접 누른 숫자) */
+  addField(field: FieldDesc): void {
+    this.put(field, true, this.now())
+    this.tick()
   }
 
   private sweep(): void {

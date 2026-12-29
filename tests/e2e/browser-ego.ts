@@ -6,10 +6,13 @@ import { DOWNLOAD_DIR } from '../../src/main/browser-files'
 import { EgoBrowser } from '../../src/main/ego-browser'
 import { egoBin } from '../../src/main/ego-bin'
 import { filledTests } from './filled-scenario'
+import { pinTests } from './pin-scenario'
+import { pinSpeed } from './pin-speed'
 import { BASE, TMP, kit, ok, runAll, sleep, test } from './browser-kit'
 
 const ego = new EgoBrowser()
-const { call } = kit(() => ego)
+const k = kit(() => ego)
+const { call } = k
 const run = promisify(execFile)
 /** 시험용 공간만 다른 스크립트에서 넘겨주고 되돌린다 (사용자가 ego lite 창에서 하는 일) */
 const space = (id: string, code: string) => run(egoBin()!, ['nodejs', '-e', `const name = ${JSON.stringify(`e2e ${id} · Maero e2e-`)}; ${code}`], { timeout: 20000 })
@@ -78,6 +81,9 @@ test('11 넘겨받은 동안 기다리고, 돌려주면 이어 간다', async ()
 })
 
 filledTests(call, () => {})
+const inPage = async (id: string, expr: string) => (await (await ego.tab({ id: 'e2e-' + id, title: 'e2e ' + id })).cdp<{ result: { value: unknown } }>('Runtime.evaluate', { expression: expr, returnByValue: true })).result.value
+pinTests(k, inPage, () => {})
+pinSpeed(() => ego, inPage, () => {})
 
 const bad = await runAll()
 await ego.dispose()

@@ -88,5 +88,6 @@ export function toolGroup(method: string): string {
   if (method === 'request_user_approval' || method === 'request_login_approval') return 'approval'
   if (method === 'trash_files') return 'trash'
   if (method === 'request_add_project') return 'project'
+  if (method === 'show_phone_pairing' || method === 'show_secret') return 'show'
   return 'orchestrator'
 }

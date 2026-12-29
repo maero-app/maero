@@ -5,6 +5,8 @@ import { resolve } from 'node:path'
 
 const filled = readFileSync(resolve(import.meta.dirname, '../agent-site/filled-secret.html'), 'utf8')
 
+const pin = readFileSync(resolve(import.meta.dirname, '../agent-site/pin-pad.html'), 'utf8')
+
 const pages = (q, port) => ({
   '/page': `<title>쪽 ${q.get('i') ?? ''}</title><h1>WHO-${q.get('i')}</h1><button id=btn onclick="this.nextElementSibling.textContent='HIT-${q.get('i')}'">누르기</button><span></span><input id=t aria-label=이름칸><div style="height:3000px"></div>`,
   '/popup': `<title>부모</title><h1>PARENT</h1><p id=m></p><script>addEventListener('message',e=>m.textContent='MSG-'+e.data)</script>
@@ -22,6 +24,10 @@ const pages = (q, port) => ({
   '/upframe': `<title>프레임</title><iframe src="http://localhost:${port}/files" width=500 height=200></iframe>`,
   '/env': `<title>환경</title><p id=o></p><script>(async()=>{const s=[];for(const n of ['geolocation','notifications','camera','microphone','clipboard-read']){try{s.push(n+'='+(await navigator.permissions.query({name:n})).state)}catch(e){s.push(n+'=x')}}o.textContent='UA['+navigator.userAgent+'] '+s.join(' ')+' webdriver='+navigator.webdriver})()</script>`,
   '/filled': filled,
+  '/pin': pin,
+  '/pinframe': `<title>결제창</title><h1>바깥</h1><div style="height:700px"></div><iframe id=pf src="http://localhost:${port}/pin?${q}" width=420 height=560></iframe><div style="height:900px"></div>`,
+  '/pinbox': `<title>칸</title><input id=one maxlength=6 inputmode=numeric aria-label=비번><span id=n></span><div id=four><input maxlength=1><input maxlength=1><input maxlength=1><input maxlength=1></div><script>
+    one.oninput=()=>{n.textContent='LEN-'+one.value.length};const f=[...four.children];f.forEach((e,i)=>e.oninput=()=>f[i+1]&&f[i+1].focus())</script>`,
   '/text': `<title>찾기</title><p>사과 바나나 사과</p><p>사과</p>`
 })
 

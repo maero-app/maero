@@ -38,8 +38,8 @@ export interface SessionOptions {
   /** 원격 접속 포트: 샌드박스로 감싼 CLI가 붙지 못하게 한다 */
   remotePort?: number
   mcp?: McpLaunch
-  /** CLI가 스스로 물은 도구 권한을 사용자에게 카드로 전한다. Claude와 ACP만 쓴다 */
-  askPermission?: (tool: string, input: unknown) => Promise<{ allow: boolean; message?: string }>
+  /** CLI가 스스로 물은 도구 권한을 사용자에게 카드로 전한다. gone이 울리면 CLI가 물음을 거둔 것이라 카드를 닫는다. Claude와 ACP만 쓴다 */
+  askPermission?: (tool: string, input: unknown, gone?: AbortSignal) => Promise<{ allow: boolean; message?: string }>
   /** 도구 실행 전 훅: 보호 파일만 묻지 않고 거부한다. Claude와 ACP만 쓴다 */
   guardTool?: (tool: string, input: unknown) => { kind: 'pass' } | { kind: 'deny'; message: string }
   /** 사용자가 신뢰해 작업 폴더처럼 쓰는 폴더 (permissions.ts). 부를 때마다 지금 목록이다 */
@@ -107,6 +107,12 @@ export abstract class ChatSession {
   private listeners: Listener[] = []
   private infoListeners: ((i: ChatInfo) => void)[] = []
   private turnWaiters: (() => void)[] = []
+
+  /** 살아 있는 CLI 프로세스 번호 (맥 자원 보기) */
+  get pid(): number | undefined {
+    const p = this.proc
+    return p && p.exitCode === null && p.signalCode === null ? p.pid : undefined
+  }
 
   /** 지금 하는 일이 바뀐 뒤 (chat.ts가 설정) */
   onActivity: (() => void) | null = null
@@ -423,7 +429,7 @@ export abstract class ChatSession {
     this.setStatus('stopped')
   }
 
-  /** 실행 중인 턴을 중단하고 프로세스가 끝날 때까지 기다린다 (대기 큐의 "지금 보내기"용). 큐는 건드리지 않는다 */
+  /** 실행 중인 턴을 중단하고 프로세스가 끝날 때까지 기다린다 (대기 큐의 "지금 보내기"에서 프로세스를 살려 둘 수 없을 때). 큐는 건드리지 않는다 */
   async interrupt(): Promise<void> {
     const p = this.proc
     this.stop()

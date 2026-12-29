@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { toReading, type Pronunciations } from './reading'
 import type { FromWorker, ToWorker } from './supertonic-worker'
 import type { SynthFork, SynthProc } from './synth-host'
+import { tagProc, untagProc } from '../../proc-tags'
 
 export interface SupertonicOptions {
   /** 묶은 supertonic-worker.js 경로 */
@@ -77,6 +78,9 @@ export class SupertonicTts extends EventEmitter {
         if (m?.t === 'ready') {
           if (this.p !== p) return // 준비되는 사이 멈췄다
           clearTimeout(t)
+          const pid = p.pid
+          tagProc({ pid }, 'voice')
+          p.onExit(() => pid && untagProc(pid))
           this.info = { voice: String(m.voice), rate: Number(m.rate), readyMs: Date.now() - t0 }
           resolve(this.info)
         } else if (m?.t === 'fatal') {

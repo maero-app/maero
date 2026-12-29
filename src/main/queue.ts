@@ -40,6 +40,12 @@ export class MessageQueue {
     this.q.set(chatId, [rest, ...(this.q.get(chatId) ?? [])])
   }
 
+  /** 맨 앞으로 옮긴다. 끼워 넣는 중 표시는 그대로 둔다 */
+  front(chatId: string, itemId: string): void {
+    const it = this.take(chatId, itemId)
+    if (it) this.q.get(chatId)!.unshift(it)
+  }
+
   /** 끼워 넣는 중 표시를 켜고 끈다. 항목이 없으면 false */
   setSending(chatId: string, itemId: string, on: boolean): boolean {
     const it = this.q.get(chatId)?.find((x) => x.id === itemId)

@@ -1,20 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Columns2, Ellipsis, Folder, FolderOpen, FolderPlus, FolderX, ListX, MessagesSquare, Network, Pencil, Pin, PinOff, Plus, Search, Settings2, ShieldAlert, Square, SquareX, Star, StarOff, Trash2, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Columns2, Ellipsis, Folder, FolderInput, FolderOpen, FolderPlus, FolderX, ListX, MessagesSquare, Network, Pencil, Pin, PinOff, Plus, Search, Settings2, ShieldAlert, Square, SquareX, Star, StarOff, Trash2, X } from 'lucide-react'
 import { toast } from '../lib/toast'
-import { GENERAL_NAME, profileLabel, type ProjectInfo, type ProjectPatch, type ProjectResult } from '@shared/projects'
-import type { ChatInfo, ChatLogSummary, FavoriteResult, SessionSummary, SpawnResult } from '@shared/types'
+import { GENERAL_NAME, GENERAL_PLACE, profileLabel, type MoveResult, type ProjectInfo, type ProjectPatch, type ProjectResult } from '@shared/projects'
+import type { ChatInfo, FavoriteResult, SessionSummary, SpawnResult } from '@shared/types'
 import { cn, tildify } from '../lib/cn'
 import { ipcMessage } from '../lib/ipcMessage'
 import { dragProps } from '../lib/paneDrag'
 import { approvalsOf, usePendingPerms } from '../lib/pendingPerms'
 import { convRows, groupRows, type ConvRow } from '../lib/projectRows'
 import { useUnread } from '../lib/unread'
+import { useChatLogs } from '../lib/useChatLogs'
 import { useProjects } from '../lib/useProjects'
 import { Button, IconButton } from '../ui/button'
 import { Input } from '../ui/form'
+import { Kbd, ShortcutKeys } from '../ui/kbd'
 import { ActionItems, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, RightClickMenu, type MenuAction } from '../ui/menu'
 import { AGENT_NAME, AgentMark, StatusBadge, terminalTitle } from '../ui/status'
-import { NewProjectDialog, ProjectSettingsDialog } from './ProjectDialogs'
+import { MoveDialog, NewProjectDialog, ProjectSettingsDialog } from './ProjectDialogs'
 import { RenameDialog } from './RenameDialog'
 import { tr, tw, locale } from '../lib/i18n'
 
@@ -38,6 +40,9 @@ interface Props {
   /** projectId: null이면 "일반", 안 주면 마지막에 고른 프로젝트 */
   onNew(projectId?: string | null): void
   onClose(): void
+  /** Cmd+K에서 고른 프로젝트: 펼치고 그 줄로 간다. n은 같은 프로젝트를 다시 골라도 알아보는 번호 */
+  reveal: { id: string; n: number } | null
+  onPalette(): void
 }
 
 const PAGE = 60
@@ -90,30 +95,16 @@ const RowMenu = ({ groups }: { groups: MenuAction[][] }) => (
 )
 
 /** 왼쪽 프로젝트 목록: 찾기, 즐겨찾기, 고정·최근·일반, 프로젝트마다 채팅과 오케스트레이션 */
-export default function ChatListPanel({ chats, history, baseDir, terminals, currentId, shownIds, onOpen, onShow, onEnd, onDelete, onNew, onClose }: Props) {
+export default function ChatListPanel({ chats, history, baseDir, terminals, currentId, shownIds, onOpen, onShow, onEnd, onDelete, onNew, onClose, reveal, onPalette }: Props) {
   const { projects, problem } = useProjects()
-  const [list, setList] = useState<ChatLogSummary[] | null>(null)
+  const list = useChatLogs(projects)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(loadOpen)
   const [more, setMore] = useState<Record<string, number>>({})
   const [renaming, setRenaming] = useState<ConvRow | null>(null)
+  const [moving, setMoving] = useState<ConvRow | null>(null)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<ProjectInfo | null>(null)
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const load = () => void window.api.chatLogs.list().then(setList, () => {})
-  useEffect(() => {
-    // 답이 이어지는 동안 자주 바뀌므로 잠깐 모아서 한 번 읽는다
-    const off = window.api.chatLogs.onChanged(() => {
-      clearTimeout(timer.current)
-      timer.current = setTimeout(load, 250)
-    })
-    return () => {
-      off()
-      clearTimeout(timer.current)
-    }
-  }, [])
-  // 프로젝트를 추가하거나 빼면 대화가 속한 곳도 다시 받는다
-  useEffect(load, [projects])
   useEffect(() => localStorage.setItem(OPEN_KEY, JSON.stringify(open)), [open])
 
   const rows = useMemo(() => convRows(list ?? [], history, chats, projects), [list, history, chats, projects])
@@ -127,6 +118,20 @@ export default function ChatListPanel({ chats, history, baseDir, terminals, curr
 
   const expand = (id: string) => setOpen((o) => (o.includes(id) ? o : [...o, id]))
   const toggle = (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]))
+
+  const body = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!reveal) return
+    setQuery('')
+    expand(reveal.id)
+    // 명령 창이 닫히며 초점을 돌려놓은 뒤에 옮긴다
+    const t = setTimeout(() => {
+      const head = body.current?.querySelector<HTMLElement>(`[aria-controls="proj-${CSS.escape(reveal.id)}"]`)
+      head?.scrollIntoView({ block: 'start' })
+      head?.focus({ preventScroll: true })
+    }, 60)
+    return () => clearTimeout(t)
+  }, [reveal])
 
   async function pick() {
     const r = await window.api.projects.pick().catch((e: Error): ProjectResult => ({ ok: false, reason: e.message }))
@@ -151,6 +156,16 @@ export default function ChatListPanel({ chats, history, baseDir, terminals, curr
     return { ok: true as const, title }
   }
 
+  /** place: 프로젝트 id나 'general', null이면 작업 폴더에 맞게 */
+  async function move(r: ConvRow, place: string | null): Promise<MoveResult> {
+    const res = await (r.kind === 'chat' ? window.api.chatLogs.move(r.id, place) : r.openChatId ? window.api.chat.move(r.openChatId, place) : window.api.history.move(r.id, place)).catch((e): MoveResult => ({ ok: false, reason: ipcMessage(e) }))
+    if (res.ok) {
+      expand(res.projectId ?? GENERAL)
+      toast(tr('movedToProject', { name: projects.find((p) => p.id === res.projectId)?.name ?? tw(GENERAL_NAME) }))
+    }
+    return res
+  }
+
   async function favorite(r: ConvRow) {
     const on = !r.favorite
     const res = await (r.kind === 'chat' ? window.api.chatLogs.favorite(r.id, on) : window.api.history.patch(r.id, { pinned: on }).then((): FavoriteResult => ({ ok: true }))).catch((e): FavoriteResult => ({ ok: false, reason: ipcMessage(e) }))
@@ -168,7 +183,7 @@ export default function ChatListPanel({ chats, history, baseDir, terminals, curr
     const star = r.favorite === undefined ? null : { icon: r.favorite ? StarOff : Star, label: r.favorite ? tr('removeFromFavorites') : tr('addToFavorites'), onSelect: () => void favorite(r) }
     const menu: MenuAction[][] = [
       [{ icon: Columns2, label: tr('openBeside'), onSelect: () => show(r, true) }],
-      [...(star ? [star] : []), { icon: Pencil, label: tr('rename'), onSelect: () => setRenaming(r) }],
+      [...(star ? [star] : []), { icon: Pencil, label: tr('rename'), onSelect: () => setRenaming(r) }, ...(projects.length ? [{ icon: FolderInput, label: tr('moveToProject'), onSelect: () => setMoving(r) }] : [])],
       [
         ...(live?.status === 'running' ? [{ icon: Square, label: tr('stopReply'), onSelect: () => window.api.chat.stop(live.id) }] : []),
         ...(live ? [{ icon: SquareX, label: tr('endChat'), danger: true, onSelect: () => onEnd(live.id) }] : []),
@@ -333,14 +348,21 @@ export default function ChatListPanel({ chats, history, baseDir, terminals, curr
       </div>
       <div className="relative shrink-0 px-3 py-2">
         <Search size={14} strokeWidth={1.5} className="pointer-events-none absolute top-1/2 left-5.5 -translate-y-1/2 text-fg-faint" />
-        <Input className="pl-8" aria-label={tr('findProjectsAndChats')} placeholder={tr('findProjectsAndChats')} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQuery('')} />
+        <Input className={cn('pl-8', !query && 'pr-14')} aria-label={tr('findProjectsAndChats')} placeholder={tr('findProjectsAndChats')} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setQuery('')} />
+        {!query && (
+          <button type="button" aria-label={tr('searchCommands')} title={tr('searchCommands')} onClick={onPalette} className="absolute top-1/2 right-5 flex -translate-y-1/2">
+            <Kbd className="hover:text-fg">
+              <ShortcutKeys id="palette" />
+            </Kbd>
+          </button>
+        )}
       </div>
       {problem && (
         <p role="alert" className="mx-3 mb-2 rounded-md border border-line px-2.5 py-2 text-sm text-warning">
           {problem}
         </p>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+      <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {terminals.length > 0 && !searching && (
           <section aria-label={tr('terminals')} className="pb-2">
             <h3 className="px-2 pt-1 pb-0.5 text-xs font-medium text-fg-faint">{tr('terminals')}</h3>
@@ -367,6 +389,7 @@ export default function ChatListPanel({ chats, history, baseDir, terminals, curr
         {nothing && <p className="px-2 py-6 text-center text-sm text-fg-faint">{tr('noMatchingProjectsOrChats')}</p>}
       </div>
       {renaming && <RenameDialog name={renaming.title} onSave={(t) => rename(renaming, t)} onClose={() => setRenaming(null)} />}
+      {moving && <MoveDialog title={moving.title} projects={projects} current={projects.some((p) => p.id === moving.projectId) ? moving.projectId! : GENERAL_PLACE} placed={!!moving.placed} onMove={(place) => move(moving, place)} onClose={() => setMoving(null)} />}
       {creating && <NewProjectDialog baseDir={baseDir} onCreated={expand} onClose={() => setCreating(false)} />}
       {editing && <ProjectSettingsDialog project={editing} onClose={() => setEditing(null)} />}
     </aside>

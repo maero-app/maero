@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, rmdirSync, statSync } f
 import { homedir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { parseModelSpec } from '@shared/models'
-import { MAX_PROJECTS, MAX_TRUSTED, parseFolderName, parseInstructions, parseProjectName, projectOf, sortProjects, type PhoneProjects, type ProjectInfo, type ProjectLast, type ProjectModel, type ProjectPatch, type ProjectRecord, type ProjectResult, type ProjectsState } from '@shared/projects'
+import { MAX_PROJECTS, MAX_TRUSTED, parseFolderName, parseInstructions, parseProjectName, projectOf, shownProject, sortProjects, type PhoneProjects, type ProjectInfo, type ProjectLast, type ProjectModel, type ProjectPatch, type ProjectRecord, type ProjectResult, type ProjectsState } from '@shared/projects'
 import type { ChatAgent, ChatInfo } from '@shared/types'
 import { isGuardFile, realPath } from './guard-files'
 import { DATA_DIR, ensureDir } from './paths'
@@ -132,8 +132,14 @@ export class Projects {
     return this.list().find((p) => p.id === id)
   }
 
+  /** 이 폴더의 프로젝트. 권한과 새 대화처럼 작업에 영향을 주는 곳이 쓴다 */
   idOf(cwd: string): string | undefined {
     return projectOf(cwd, this.list())?.id
+  }
+
+  /** 목록에서 이 대화가 보이는 프로젝트 (사용자가 옮긴 소속 먼저) */
+  shownId(c: { cwd: string; place?: string }): string | undefined {
+    return shownProject(c, this.list())?.id
   }
 
   /** activity: 프로젝트마다 가장 최근 대화 시각 */

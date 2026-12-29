@@ -13,6 +13,7 @@ import { TOOLGROUP_CSS, TOOLGROUP_JS } from './toolgroup-client'
 import { COPY_CSS, COPY_JS } from './copy-client'
 import { MSGSOURCE_CSS, MSGSOURCE_JS } from './msgsource-client'
 import { MODE_CSS, MODE_JS } from './mode-client'
+import { RESOURCE_CSS, RESOURCE_JS } from './resource-client'
 import { RULES_CSS, RULES_JS } from './rules-client'
 import { ENTER_JS } from './enter-client'
 import { CHAT_TITLE_MAX } from '@shared/chat-title'
@@ -27,6 +28,8 @@ import { MARKDOWN_CSS, MARKDOWN_JS } from './markdown-client'
 import { ARTIFACT_CSS, ARTIFACT_JS } from './artifact-client'
 import { PERMSUM_JS } from './permsum-client'
 import { SECRET_CSS, SECRET_JS } from './secret-client'
+import { PIN_CSS, PIN_JS } from './pin-client'
+import { SHOW_CSS, SHOW_JS } from './show-client'
 import { LINEAR_CSS } from './linear-css'
 import { FAVICON_64, ICON_192, ICON_512, ICON_MASKABLE_512, ICON_VERSION, TOUCH_ICON_180 } from './push-icons'
 
@@ -145,12 +148,15 @@ ${spriteSvg()}
 <script src="/snippets.js"></script>
 <script src="/push.js"></script>
 <script src="/mode.js"></script>
+<script src="/resource.js"></script>
 <script src="/rules.js"></script>
 <script src="/viewer.js"></script>
 <script src="/markdown.js"></script>
 <script src="/artifact.js"></script>
 <script src="/permsum.js"></script>
 <script src="/secret.js"></script>
+<script src="/pin.js"></script>
+<script src="/show.js"></script>
 <script src="/conversation.js"></script>
 <script src="/app.js"></script>
 </body>
@@ -619,6 +625,7 @@ progress.hit::-webkit-progress-value{background:var(--bad)}progress.hit::-moz-pr
 #moremenu .mi:active,#moremenu .mi:focus-visible{background:var(--acc-soft)}
 #moremenu .mi .t{flex:1}
 #moremenu .mi .meta{font-size:var(--fs-foot);font-weight:600;color:var(--ink-2)}
+#moremenu .mi.mvmi .meta{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #moremenu .mi.rules .meta{color:var(--acc-text)}
 #moremenu .mi.end{color:var(--bad)}
 #moremenu .sep{height:1px;background:var(--line);margin:4px 6px}
@@ -636,18 +643,30 @@ progress.hit::-webkit-progress-value{background:var(--bad)}progress.hit::-moz-pr
 .rn-in{width:100%;min-height:48px;border:1px solid var(--line-strong);border-radius:var(--r-m);background:var(--bg);color:var(--ink);font:inherit;font-size:var(--fs-input);padding:0 var(--s3)}
 .rn-m{display:flex;gap:var(--s2);justify-content:space-between;min-height:18px;margin-top:calc(-1 * var(--s2));font-size:var(--fs-foot);color:var(--ink-3)}
 .rn-m .bad{color:var(--bad);font-weight:600}
+.rn-mv .n{max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cf-acts .btn:disabled{opacity:.5}
 .cf-acts{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:var(--s1)}
 /* 대기열 시트·대기 중 메시지 */
 #qsheet,#setsheet,#msheet{position:fixed;inset:0;z-index:19;display:flex;flex-direction:column;justify-content:flex-end;background:var(--scrim)}
 .sheet .note{font-size:var(--fs-sub);color:var(--ink-2)}
 .q-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s2);counter-reset:q}
-.q-item{display:flex;align-items:flex-start;gap:var(--s3);padding:var(--s3) var(--s2) var(--s3) var(--s3);border:1px solid var(--line);border-radius:var(--r-m);background:var(--bg);counter-increment:q}
+.q-item{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--s3);padding:var(--s3);border:1px solid var(--line);border-radius:var(--r-m);background:var(--bg);counter-increment:q}
 .q-item::before{content:counter(q);flex:none;width:24px;height:24px;border-radius:50%;background:var(--warn-soft);color:var(--warn);display:grid;place-items:center;font-size:var(--fs-foot);font-weight:800;margin-top:2px}
 .q-t{flex:1;min-width:0;font-size:var(--fs-callout);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.q-acts{flex:1 0 100%;display:flex;justify-content:space-between;gap:var(--s6)}
+.q-now{flex:none;min-height:var(--tap);display:inline-flex;align-items:center;gap:6px;padding:0 var(--s4);border:0;border-radius:var(--r-m);background:var(--acc-soft);color:var(--acc-text);font-size:var(--fs-sub);font-weight:700}
+.q-now:active{filter:brightness(.92)}
+.q-now:disabled{background:var(--raise);color:var(--ink-2)}
+.q-now .ic{width:18px;height:18px}
+.q-del:disabled,.qx:disabled{opacity:.45}
+.q-err{flex:1 0 100%;display:flex;gap:6px;font-size:var(--fs-foot);line-height:1.45;color:var(--bad)}
+.q-err>span:last-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.q-err .ic{width:16px;height:16px}
 .q-del,.qx{flex:none;min-height:var(--tap);display:inline-flex;align-items:center;gap:4px;padding:0 var(--s3);border:0;border-radius:var(--r-s);background:transparent;color:var(--bad);font-size:var(--fs-foot);font-weight:700}
 .q-del:active,.qx:active{background:var(--bad-soft)}
 .mwrap.queued .mt{color:var(--warn)}
+.mwrap .mact .q-open{min-width:0;justify-content:flex-start;padding:0 8px;color:var(--warn);font-size:var(--fs-foot);text-align:left}
+.mwrap .mact .q-open .ic{width:14px;height:14px}
 .mwrap .mact .mt+.qx{margin-left:auto}
 /* 새 채팅 안내, 접힌 자세히 */
 details.more>summary{display:list-item;padding:11px 0;font-size:var(--fs-sub);font-weight:600;color:var(--ink-2);cursor:pointer}
@@ -692,12 +711,12 @@ details.raw pre{margin:0;font:var(--fs-code)/1.5 var(--mono);white-space:pre-wra
 .sheet .note.left{color:var(--warn)}
 .hend{text-align:center;font-size:var(--fs-foot);color:var(--ink-2);padding:var(--s1) 0 var(--s2)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-`+VOICE_CSS+CONVERSATION_CSS+ATTACH_CSS+TOOLGROUP_CSS+COPY_CSS+MSGSOURCE_CSS+SNIPPETS_CSS+LOCK_CSS+PUSH_CSS+MODE_CSS+RULES_CSS+VIEWER_CSS+MARKDOWN_CSS+ARTIFACT_CSS+SECRET_CSS+LINEAR_CSS
+`+VOICE_CSS+CONVERSATION_CSS+ATTACH_CSS+TOOLGROUP_CSS+COPY_CSS+MSGSOURCE_CSS+SNIPPETS_CSS+LOCK_CSS+PUSH_CSS+MODE_CSS+RESOURCE_CSS+RULES_CSS+VIEWER_CSS+MARKDOWN_CSS+ARTIFACT_CSS+SECRET_CSS+PIN_CSS+SHOW_CSS+LINEAR_CSS
 
 const JS = phoneText(String.raw`(function () {
   'use strict'
   var $ = function (s) { return document.querySelector(s) }
-  var st = { chats: [], sel: null, items: [], perms: [], queue: [], usage: null, ws: null, seq: 0, pend: {}, retry: 0, timer: null, conn: 'connecting', wasOff: false, tab: 'chats', mode: '', gone: [], histErr: false, histLoaded: false, ph: [], phLoaded: false, phErr: false, wins: [], modes: null, expanded: {}, hl: null, permNote: '', permSig: '', vanished: [], agents: null, models: null, newOpener: null, logs: [], projects: null, projLast: null, projErr: false, proj: '', profiles: null, pick: null, logsLoaded: false, logsErr: false, delivery: 'hidden', imgFb: null, lastRx: 0, lastSync: 0, probe: 0 }
+  var st = { chats: [], sel: null, items: [], perms: [], queue: [], now: {}, usage: null, ws: null, seq: 0, pend: {}, retry: 0, timer: null, conn: 'connecting', wasOff: false, tab: 'chats', mode: '', gone: [], histErr: false, histLoaded: false, ph: [], phLoaded: false, phErr: false, wins: [], modes: null, expanded: {}, hl: null, permNote: '', permSig: '', vanished: [], agents: null, models: null, newOpener: null, logs: [], projects: null, projLast: null, projErr: false, proj: '', profiles: null, pick: null, logsLoaded: false, logsErr: false, delivery: 'hidden', imgFb: null, lastRx: 0, lastSync: 0, probe: 0 }
   var STATUS = {
     idle: { t: T('ready'), i: 'circle-dot' }, running: { t: T('running'), i: 'spinner' }, background: { t: T('inBackground'), i: 'background' }, done: { t: T('done'), i: 'check-circle' },
     failed: { t: T('failed'), i: 'x-circle' }, stopped: { t: T('stopped'), i: 'pause-circle' }
@@ -802,6 +821,13 @@ const JS = phoneText(String.raw`(function () {
     var m = el('div', 'rn-m'), note = el('span'), cnt = el('span')
     m.id = 'rnM'; note.setAttribute('role', 'status')
     m.appendChild(note); m.appendChild(cnt); sh.appendChild(m)
+    // 목록의 줄에서 열었을 때: 밀기 버튼을 늘리지 않고 여기서 프로젝트로 옮기기로 간다
+    if (o.move && canMove()) {
+      var mv = el('button', 'prow rn-mv'); mv.type = 'button'
+      mv.appendChild(ic('folder')); mv.appendChild(el('span', 't', T('moveToProject'))); mv.appendChild(el('span', 'n', projName(o.move.projectId))); mv.appendChild(ic('chevron-right', 'go'))
+      mv.onclick = function () { if (busy) return; close(); askMove(o.move) }
+      sh.appendChild(mv)
+    }
     var row = el('div', 'cf-acts')
     var no = el('button', 'btn lg cancel', T('cancel')); no.type = 'button'
     var yes = el('button', 'btn lg primary', T('save')); yes.type = 'button'
@@ -1165,6 +1191,7 @@ const JS = phoneText(String.raw`(function () {
     // 잠금 상태를 먼저 묻고 그 답에 맞춰 읽는다: 잠겨 있으면 승인 요청만
     LK.refresh().then(refreshAll, refreshAll)
     linkBack()
+    sendTaps()
     setTimeout(sendMetrics, 1500)
     if (window.RideArtifacts) RideArtifacts.revive()
   }
@@ -1309,6 +1336,24 @@ const JS = phoneText(String.raw`(function () {
       try { localStorage.removeItem(LINK_KEY) } catch (_) {}
     }, function () {})
   }
+  // 알림을 누른 뒤 무슨 일이 있었는지도 맥에 남긴다 (link-log.ts). 종류와 결과를 나타내는 정해 둔 낱말과 숫자뿐이다
+  var TAP_KEY = 'maero-taps'
+  function noteTap(kind, via, result, from) {
+    var l = taps(), now = Date.now()
+    l.push({ kind: kind, via: via, result: result, ms: Math.max(0, now - from), at: now })
+    try { localStorage.setItem(TAP_KEY, JSON.stringify(l.slice(-20))) } catch (_) {}
+    sendTaps()
+  }
+  function taps() { try { var l = JSON.parse(localStorage.getItem(TAP_KEY)); return Array.isArray(l) ? l : [] } catch (_) { return [] } }
+  function sendTaps() {
+    var l = taps(), now = Date.now()
+    if (!l.length || !st.ws || st.ws.readyState !== 1) return
+    rpc('ui.tap', [l.map(function (x) { return { kind: x.kind, via: x.via, result: x.result, ms: x.ms, ago: Math.max(0, now - x.at) } })]).then(function () {
+      // 보내는 사이 새로 적힌 것은 남긴다
+      var rest = taps().filter(function (x) { return !l.some(function (y) { return y.at === x.at && y.via === x.via }) })
+      try { if (rest.length) localStorage.setItem(TAP_KEY, JSON.stringify(rest)); else localStorage.removeItem(TAP_KEY) } catch (_) {}
+    }, function () {})
+  }
   // 대기 목록 다시 읽기: 앱 열기·포그라운드 복귀·30초마다. 응답이 없으면 연결이 죽은 것이라 새로 붙는다
   var BUILD = '__BUILD__'
   function checkBuild() {
@@ -1366,6 +1411,8 @@ const JS = phoneText(String.raw`(function () {
     }, quick ? HEDGE_MS : 2000)
     rpc('perm.pending').then(function (l) { if (st.ws === ws) proven(id); setPerms(l); if (!LK.locked() && (st.tab === 'perms' || st.vanished.length)) loadHistory() }).catch(function () { endProbe(id) })
     rpc('secret.pending').then(function (l) { if (window.RideSecret) RideSecret.set(l) }).catch(function () {})
+    rpc('pin.pending').then(function (l) { RidePin.set(l) }).catch(function () {})
+    rpc('show.pending').then(function (l) { RideShow.set(l) }).catch(function () {})
   }
   // id를 주면 그 확인일 때만 끝낸다 (앞선 확인의 늦은 답이 새 확인을 끄지 않게)
   // 옛 연결이 답했다: 살아 있으므로 그대로 쓴다
@@ -1427,13 +1474,16 @@ const JS = phoneText(String.raw`(function () {
     return [
       rpc('perm.pending').then(function (l) { setPerms(l) }),
       // 맥이 연 비밀값 입력 요청 (토큰은 요청마다 1회용)
-      rpc('secret.pending').then(function (l) { if (window.RideSecret) RideSecret.set(l) })
+      rpc('secret.pending').then(function (l) { if (window.RideSecret) RideSecret.set(l) }),
+      rpc('pin.pending').then(function (l) { RidePin.set(l) }),
+      rpc('show.pending').then(function (l) { RideShow.set(l) })
     ].map(function (j) { return j.catch(function () {}) })
   }
   function refreshAll() {
     // 잠겨 있으면 승인 요청과 비밀값 입력 요청만 받는다 (나머지는 맥이 거부한다). 풀리면 onChange가 다시 부른다
     if (LK.locked()) return Promise.all(pendingNow()).then(function () {
-      if (st.pushOpen && st.perms.length && LK.locked()) { st.pushOpen = false; showPermSheet() }
+      // 승인을 부른 대화는 풀린 뒤에 연다
+      if (st.pushOpen && st.perms.length && LK.locked()) { st.pushOpen = false; if (st.permFrom && st.permFrom.id) st.chatReq = st.permFrom; st.permFrom = null; showPermSheet() }
     })
     if (!st.usage) { st.usageErr = false; renderUsage() }
     flushOut()
@@ -1456,10 +1506,14 @@ const JS = phoneText(String.raw`(function () {
       rpc('ui.prefs').then(function (p) { var d = p && p.autoDeliveryDisplay === 'collapsed' ? 'collapsed' : 'hidden'; if (d !== st.delivery) { st.delivery = d; if (st.sel) renderMsgs() } })
     ]
     if (!document.hidden) sendVisible(true)
-    return Promise.all(jobs.map(function (j) { return j.catch(function () {}) }).concat(pendingNow())).then(function () {
+    jobs = jobs.map(function (j) { return j.catch(function () {}) })
+    // 알림이 가리킨 대화는 목록만 있으면 연다: 한도 조회처럼 느린 것을 기다리지 않는다
+    Promise.all(jobs.slice(0, 2)).then(takeNotice)
+    return Promise.all(jobs.concat(pendingNow())).then(function () {
       if (LK.locked()) return
       if (st.pushOpen) { st.pushOpen = false; pushOpenNow() }
-      if (st.chatReq !== undefined) { var cr = st.chatReq; st.chatReq = undefined; openFromNotice(cr) }
+      takeNotice()
+      if (st.missed) offerMissed(st.missed)
       if (st.openReq) { var oq = st.openReq; st.openReq = null; openPeer(oq) }
     })
   }
@@ -1472,7 +1526,7 @@ const JS = phoneText(String.raw`(function () {
       if (i >= 0) st.chats[i] = info; else st.chats.push(info)
       if (renamed) applyName(info.id, info.title)
       renderAccounts()
-      renderList(); if (st.sel === info.id) { updateHead(); syncProg(); noteView() }
+      renderList(); if (st.sel === info.id) { updateHead(); syncProg(); noteView(); drawQueueNote() }
       else if (st.sel && info.parentId === st.sel) updateHead()
       if (info.role === 'chat') { mergeLogStatus(info); renderList() }
     } else if (ch === 'chat:activity') {
@@ -1506,7 +1560,7 @@ const JS = phoneText(String.raw`(function () {
     } else if (ch === 'history:changed') {
       pastSoon()
     } else if (ch === 'chat:queue') {
-      if (a[0] === st.sel) { st.queue = a[1]; renderStrip(); renderMsgs(); renderQueueSheet() }
+      takeQueue(a[0], a[1])
     } else if (ch === 'ui:see') {
       // 맥이 알림을 보내기 직전에 묻는다: 지금 화면에 보이는 대화만 답한다. 답하지 못하면 알림이 온다
       if (!document.hidden && st.sel && Array.isArray(a[1]) && a[1].indexOf(st.sel) >= 0) rpc('ui.visible', [true, st.sel, a[0]]).catch(function () {})
@@ -1529,6 +1583,10 @@ const JS = phoneText(String.raw`(function () {
       if (window.RideSecret) RideSecret.add(a[0])
     } else if (ch === 'secret:resolved') {
       if (window.RideSecret) RideSecret.resolved(a[0], a[1])
+    } else if (ch.indexOf('pin:') === 0) {
+      RidePin.event(ch, a)
+    } else if (ch.indexOf('show:') === 0) {
+      RideShow.event(ch, a)
     } else if (ch === 'perm:modes') {
       setModes(a[0])
       if (st.tab === 'perms' && !st.sel) loadHistory()
@@ -1747,10 +1805,12 @@ const JS = phoneText(String.raw`(function () {
     b.onclick = function (e) { if (e.target === b) closeNew() }
     return sh
   }
-  // 프로젝트 고르기: 새로 만들기와 목록 거르기가 같이 쓴다. o = { title, cur, all, back, onPick(id) } (id: 프로젝트 | 'general' | '' 모두)
+  // 프로젝트 고르기: 새로 만들기·목록 거르기·옮기기가 같이 쓴다. o = { title, cur, all, move, back, onPick(id) } (id: 프로젝트 | 'general' | '' 모두)
+  // move: 옮기기 { placed }. 안내를 보이고, 직접 옮긴 대화면 되돌리기(onPick(null))를 더한다. 새 프로젝트 만들기는 없다
   function openProjects(o) {
     var sh = newSheet(o.title, o.back)
     var q = el('input', 'pq'); q.type = 'search'; q.placeholder = T('findAProject'); q.setAttribute('aria-label', T('findAProject')); q.autocomplete = 'off'
+    if (o.move) sh.appendChild(el('p', 'note', T('moveKeepsFolder')))
     if ((st.projects || []).length > 5) sh.appendChild(q)
     var box = el('div', 'plist')
     sh.appendChild(box)
@@ -1775,7 +1835,7 @@ const JS = phoneText(String.raw`(function () {
         l.forEach(function (p) {
           var b = row(p.id, p.name, p.missing ? 'folder-x' : 'folder', p.missing ? T('folderMissing') : '')
           // 폴더가 없어진 프로젝트에서는 새로 만들 수 없다. 지난 대화는 볼 수 있다
-          if (p.missing && !o.all) b.disabled = true
+          if (p.missing && !o.all && !o.move) b.disabled = true
           box.appendChild(b)
         })
       })
@@ -1785,6 +1845,16 @@ const JS = phoneText(String.raw`(function () {
     }
     q.oninput = draw
     draw()
+    var c = sh.querySelector('.close')
+    if (o.move) {
+      if (o.move.placed) {
+        var un = el('button', 'btn lg mv-back', T('moveBackToFolder')); un.type = 'button'
+        un.onclick = function () { o.onPick(null) }
+        sh.appendChild(un)
+      }
+      if (c) c.focus()
+      return
+    }
     var f = el('form', 'pnew'), nm = el('input'), go = el('button', 'btn', T('create')), er = el('p', 'note bad')
     nm.type = 'text'; nm.maxLength = 60; nm.placeholder = T('newProjectName'); nm.setAttribute('aria-label', T('newProjectName')); nm.autocomplete = 'off'
     go.type = 'submit'; go.disabled = true
@@ -1800,7 +1870,7 @@ const JS = phoneText(String.raw`(function () {
     sh.appendChild(el('h3', 'psec', T('newProject')))
     sh.appendChild(f); sh.appendChild(er)
     sh.appendChild(el('p', 'note', T('createsAFolderWithThis')))
-    var c = sh.querySelector('.close'); if (c) c.focus()
+    if (c) c.focus()
   }
   // 처음 고른 값: 보고 있던 프로젝트 > 마지막에 쓴 프로젝트 > 일반. 직접 고른 뒤에는 덮어쓰지 않는다
   function fillPick() {
@@ -1994,6 +2064,8 @@ const JS = phoneText(String.raw`(function () {
 
   // 비밀값 입력 시트 (맥이 연 요청에만 답한다, 코드는 secret-client.ts의 /secret.js)
   if (window.RideSecret) RideSecret.init({ rpc: rpc, toast: toast })
+  RidePin.init({ rpc: rpc, toast: toast })
+  RideShow.init({ rpc: rpc, toast: toast })
 
   // ── 앱 잠금 (코드는 lock-client.ts의 /lock.js, 막는 일은 맥 서버). 잠기면 화면과 메모리에 남은 내용을 지우고, 풀리면 다시 읽는다 ──
   function showPermSheet() { st.permHidden = false; renderPerms() }
@@ -2012,6 +2084,7 @@ const JS = phoneText(String.raw`(function () {
       if (!locked) { showTab(st.tab); refreshAll(); return }
       saveDrafts()
       if (RideRules.isOpen()) closeRules()
+      RideShow.lock()
       $('#toast').textContent = ''
       setBig(false)
       $('#input').value = ''
@@ -2033,6 +2106,7 @@ const JS = phoneText(String.raw`(function () {
       renderChats()
     }
   })
+  RideResource.init({ rpc: rpc })
   MODE.init({ rpc: rpc, toast: toast, confirm: confirmSheet, prove: LK.prove, changed: setModes })
   RideRules.init({ rpc: rpc, toast: toast, prove: LK.prove, lockOn: LK.on, drafted: function () { renderSettings() }, prompt: function (d) { st.dp = d } })
   // ── 저장소: 프롬프트는 눌러서 복사·입력창에 넣기, 규칙은 채팅 규칙 시트에서 가져오기 (코드는 snippets-client.ts의 /snippets.js) ──
@@ -2084,6 +2158,7 @@ const JS = phoneText(String.raw`(function () {
     g.appendChild(setRow('set-account', 'user', T('ui.accounts'), '', function () { openSettings('account') }))
     g.appendChild(setRow('set-lock', 'lock', T('appLock'), LK.status(), function () { openSettings('lock') }))
     if (window.RideVoice && RideVoice.card) g.appendChild(setRow('set-voice', 'mic', T('voiceInput'), RideVoice.autoSend() ? T('sendRightAway') : T('sendManually'), function () { openSettings('voice') }))
+    g.appendChild(setRow('set-resource', 'gauge', T('ui.resTitle'), '', function () { openSettings('resource') }))
     g.appendChild(setRow('set-lang', 'globe', T('language'), st.lang ? langName(st.lang) : '', function () { openSettings('lang') }))
     box.appendChild(g)
     // 아이폰 앱 안에서만: 위젯과 맥 연결은 앱의 설정에 있다
@@ -2268,7 +2343,7 @@ const JS = phoneText(String.raw`(function () {
     b.setAttribute('aria-label', T('ui.accountOpenSettings', { agent: agentInfo(c.agent).n, name: name + (wait ? ', ' + wait : '') }))
   }
   function openSettings(what, agent) {
-    var CARD = { push: [T('notifications'), function () { return window.RidePush && RidePush.card() }], lock: [T('appLock'), LK.card], mode: [T('approvals'), MODE.settingsCard], chatMode: [T('approvalModeOfChat'), function () { var c = chatInfo(); return c && MODE.chatCard(c.id, !!c.parentId, closeSettings) }], voice: [T('voiceInput'), function () { return RideVoice.card() }], lang: [T('language'), langCard], account: [T('ui.accounts'), function () { return acctCard(agent) }] }[what]
+    var CARD = { push: [T('notifications'), function () { return window.RidePush && RidePush.card() }], lock: [T('appLock'), LK.card], mode: [T('approvals'), MODE.settingsCard], resource: [T('ui.resTitle'), RideResource.card], chatMode: [T('approvalModeOfChat'), function () { var c = chatInfo(); return c && MODE.chatCard(c.id, !!c.parentId, closeSettings) }], voice: [T('voiceInput'), function () { return RideVoice.card() }], lang: [T('language'), langCard], account: [T('ui.accounts'), function () { return acctCard(agent) }] }[what]
     var c = CARD && CARD[1]()
     if (!c) return
     var b = $('#setsheet')
@@ -2668,7 +2743,7 @@ const JS = phoneText(String.raw`(function () {
     b.appendChild(ic(busy ? 'spinner' : p.restorable ? 'chevron-right' : 'info', 'go'))
     b.onclick = function () { if (swipeOpen) { closeSwipe(); return } openPast(p) }
     return swipeWrap('p:' + p.id, b, function () {
-      renameSheet({ name: p.title || '', save: function (t) { return rpc('history.rename', [p.id, t]).then(function (r) { p.title = r.title; past.list.forEach(function (x) { if (x.id === p.id) x.title = r.title }); renderList() }) } })
+      renameSheet({ name: p.title || '', move: pastMove(p), save: function (t) { return rpc('history.rename', [p.id, t]).then(function (r) { p.title = r.title; past.list.forEach(function (x) { if (x.id === p.id) x.title = r.title }); renderList() }) } })
     }, p.title || T('untitled'), { m: 'history.favorite', id: p.id, on: !!p.favorite }, function () { askDeleteOrch(p.id, p.title) })
   }
   function pastSection() {
@@ -2934,11 +3009,33 @@ const JS = phoneText(String.raw`(function () {
     if (st.sel === chatId) updateHead()
     if (st.perms.length) { st.permSig = ''; renderPerms() }
   }
+  // ── 프로젝트로 옮기기: 더보기 메뉴와 이름 시트. 목록에서 보이는 자리만 바뀐다. c = { m, id, projectId, placed } ──
+  function canMove() { return !!(st.projects && st.projects.length) }
+  function logMove(c) { return { m: 'chats.move', id: c.id, projectId: c.projectId, placed: c.placed } }
+  function pastMove(p) { return { m: 'history.move', id: p.id, projectId: p.projectId, placed: p.placed } }
+  // 작업자는 오케스트레이터를 따라가므로 따로 옮기지 않는다
+  function chatMove(c) { return c.role === 'worker' || c.parentId ? null : { m: 'chat.move', id: c.id, projectId: c.projectId, placed: c.placed } }
+  function applyMove(g, r) {
+    function put(x) { x.projectId = r.projectId; x.placed = r.placed }
+    if (g.m === 'chats.move') st.logs.forEach(function (x) { if (x.id === g.id) put(x) })
+    else if (g.m === 'history.move') past.list.forEach(function (x) { if (x.id === g.id) put(x) })
+    else st.chats.forEach(function (x) { if (x.id === g.id) put(x) })
+    renderList()
+  }
+  function askMove(g) {
+    var cur = projById(g.projectId) ? g.projectId : 'general', busy = false
+    openProjects({ title: T('moveToProject'), cur: cur, move: { placed: g.placed }, onPick: function (id) {
+      if (busy) return
+      if (id === cur) { closeNew(); return }
+      busy = true
+      rpc(g.m, [g.id, id]).then(function (r) { closeNew(); applyMove(g, r || {}); toast(T('movedToProject', { name: projName((r || {}).projectId) })) }, function (err) { busy = false; toast(T('couldntMove', { message: err.message }), true) })
+    } })
+  }
   function askRename(c) {
-    renameSheet({ name: c.title || '', save: function (t) { return rpc('chat.rename', [c.id, t]).then(function (r) { applyName(c.id, r.title) }) } })
+    renameSheet({ name: c.title || '', move: chatMove(c), save: function (t) { return rpc('chat.rename', [c.id, t]).then(function (r) { applyName(c.id, r.title) }) } })
   }
   function askRenameLog(c) {
-    renameSheet({ name: logName(c), save: function (t) {
+    renameSheet({ name: logName(c), move: logMove(c), save: function (t) {
       return rpc('chats.rename', [c.id, t]).then(function (r) {
         st.logs.forEach(function (g) { if (g.id === c.id) { g.title = r.title; g.named = true } })
         if (c.openChatId) applyName(c.openChatId, r.title); else renderList()
@@ -3371,7 +3468,13 @@ const JS = phoneText(String.raw`(function () {
     RideConversation.start()
   }
   $('#talkTip').onclick = function () { closeTip(); $('#talk').focus() }
-  $('#send').addEventListener('click', function (e) { if (Date.now() - swapAt < SEND_GUARD) e.preventDefault() })
+  // 보내기를 눌러도 화면 키보드를 내리지 않는다. 열려 있을 때만 그대로 두고, 닫혀 있었으면 새로 올리지 않는다
+  $('#send').addEventListener('mousedown', function (e) { e.preventDefault() })
+  $('#send').addEventListener('click', function (e) {
+    if (Date.now() - swapAt < SEND_GUARD) { e.preventDefault(); return }
+    var inp = $('#input')
+    if (document.activeElement === inp) { inp.blur(); inp.focus({ preventScroll: true }) } // 조합 중인 한글을 먼저 끝낸다
+  })
   function updateSend() {
     var n = att ? att.count() : 0
     var has = !!$('#input').value.trim() || n > 0
@@ -3477,7 +3580,7 @@ const JS = phoneText(String.raw`(function () {
     // keep(다시 연결됨 등): 읽던 위치를 그대로 둔다
     loadMsgs(id, keep ? 'keep' : true)
     renderStrip()
-    rpc('chat.queue', [id]).then(function (q) { if (st.sel === id && JSON.stringify(q) !== JSON.stringify(st.queue)) { st.queue = q; renderStrip(); renderMsgs() } }).catch(function () {})
+    rpc('chat.queue', [id]).then(function (q) { takeQueue(id, q, true) }).catch(function () {})
   }
   // ── 대화 내용: 최근 쪽부터 받고, 위로 올리면 앞쪽을 더 받는다 ──
   function foldPage(p) { var l = []; p.events.forEach(function (e) { applyEvent(l, e) }); return l }
@@ -3553,9 +3656,11 @@ const JS = phoneText(String.raw`(function () {
       var same = l.some(function (c) { return (v.ids || []).indexOf(c.id) >= 0 })
       var how = same || !v.thread ? '' : v.role === 'chat' ? 'chats.open' : v.role === 'orchestrator' ? 'history.open' : ''
       if (!how) { dropView(); if (st.sel) { leaveChat(); toast(T('theChatYouWereViewing')) } return }
+      var was = st.sel
       return rpc(how, [v.thread]).then(function (r) {
         var id = r.chatId || r.info.id
-        return rpc('chat.list').then(function (l2) { st.chats = l2; renderList(); moveTo(id) })
+        // 다시 여는 사이 알림이나 사용자가 다른 대화로 옮겼으면 그대로 둔다
+        return rpc('chat.list').then(function (l2) { st.chats = l2; renderList(); if (st.sel === was && st.chatReq === undefined) moveTo(id) })
       })
     }).catch(function (e) {
       if (e && e.code === 'net') return // 다시 붙으면 처음부터 다시 한다
@@ -3715,16 +3820,20 @@ const JS = phoneText(String.raw`(function () {
     return w
   }
   function queueText(q) { var MS = window.RideMsgSource; return (MS ? MS.display(q) : q.text) || '' }
-  // 실행 중에 보낸 메시지(대기열): 점선 말풍선 + "대기 중 · 취소"
+  // 실행 중에 보낸 메시지(대기열): 점선 말풍선 + "대기 중 · 취소". 상태 글을 누르면 대기열 시트가 열린다
   function queuedMsg(q) {
     var w = el('div', 'mwrap user queued')
     w.appendChild(el('div', 'msg user', queueText(q) || T('attachment')))
     var f = el('div', 'mact')
-    var t = el('span', 'mt'); t.appendChild(ic('clock-circle')); t.appendChild(el('span', '', q.state === 'sending' ? T('sendingWontInterruptTheWork') : T('waitingSentAfterThisReply')))
+    var on = sendingNow(q), t = el('button', 'mt q-open'); t.type = 'button'
+    t.appendChild(ic(on ? 'spinner' : 'clock-circle')); t.appendChild(el('span', '', on ? T('sendingNow') : q.state === 'sending' ? T('sendingWontInterruptTheWork') : T('waitingSentAfterThisReply')))
+    t.appendChild(ic('chevron-right'))
+    t.setAttribute('aria-haspopup', 'dialog'); t.onclick = openQueueSheet
     f.appendChild(t)
     var x = el('button', 'qx'); x.type = 'button'; x.appendChild(ic('x')); x.appendChild(el('span', '', T('cancel')))
     x.setAttribute('aria-label', T('cancelWaitingMessage', { v: String(q.text || '').slice(0, 40) }))
     x.onclick = function () { cancelQueued(q, x) }
+    x.disabled = on
     f.appendChild(x)
     w.appendChild(f)
     return w
@@ -3737,6 +3846,51 @@ const JS = phoneText(String.raw`(function () {
     t.appendChild(ic('clock-circle')); t.appendChild(el('span', '', T('sendsWhenBack')))
     f.appendChild(t); w.appendChild(f)
     return w
+  }
+  // ── 대기 중인 메시지를 지금 보내기 ──
+  // 맥이 하던 일을 비키게 하느라 답이 10초 넘게 걸릴 수 있다(rpc에는 시간 제한이 없다). 그동안 목록을 여러 번 다시 그리므로 항목 id로 적어 둔다.
+  // st.now[항목 id] = { chat, lost: 답을 받기 전에 끊김, err: 보내지 못한 까닭 }
+  function sendingNow(q) { var n = st.now[q.id]; return !!n && !n.err }
+  // 맥이 알려 준 대기열로 바꾼다. asked: 물어서 받은 목록이다. 끊긴 사이의 결과는 이것으로 안다
+  function takeQueue(id, list, asked) {
+    var same = JSON.stringify(list) === JSON.stringify(st.queue), lost = false
+    Object.keys(st.now).forEach(function (k) {
+      var n = st.now[k], here = list.some(function (q) { return q.id === k })
+      if (!here) { if (n.chat === id) delete st.now[k] }
+      else if (n.lost && asked) { st.now[k] = { chat: id, err: T('sendNowUnsure') }; lost = true }
+    })
+    if (st.sel !== id) return
+    if (asked && same && !lost) return
+    st.queue = list
+    drawQueue()
+    if (lost) sayInSheet(T('sendNowUnsure'))
+  }
+  function drawQueue() { renderStrip(); renderMsgs(); renderQueueSheet() }
+  // 시트가 열려 있으면 그 항목 밑에 적혀 있다 (토스트는 시트에 가린다)
+  function sayInSheet(msg) { if ($('#qsheet').hidden) toast(msg, true, 7000) }
+  function sendQueuedNow(q) {
+    if (sendingNow(q)) return
+    var id = st.sel, up = !!st.ws && st.ws.readyState === 1
+    st.now[q.id] = { chat: id }
+    drawQueue()
+    rpc('chat.queueSendNow', [id, q.id]).then(function (r) { settleNow(id, q, r && r.left ? T('sendNowLeft') : '') }, function (e) {
+      // 답을 받기 전에 끊겼다. 맥은 받았을 수 있으므로 다시 보내지 않고, 다시 붙어 받은 목록으로 정한다
+      if (e.code === 'net' && up) { if (st.now[q.id]) st.now[q.id].lost = true; return }
+      settleNow(id, q, e.message)
+    })
+  }
+  // 결과가 왔다: 목록을 새로 받아 맞춘다. 보내지 못했다고 해도 목록에 없으면 이미 간 것이다
+  function settleNow(id, q, why) {
+    function end(list) {
+      var here = !list || list.some(function (x) { return x.id === q.id }), msg = why && here ? T('couldntSendNow', { message: why }) : ''
+      if (msg) st.now[q.id] = { chat: id, err: msg }; else delete st.now[q.id]
+      if (st.sel === id) { if (list) st.queue = list; drawQueue() }
+      if (msg) sayInSheet(msg)
+    }
+    rpc('chat.queue', [id]).then(end, function (e) {
+      if (!why && e.code === 'net' && st.now[q.id]) { st.now[q.id].lost = true; return }
+      end(null)
+    })
   }
   function cancelQueued(q, btn) {
     if (btn) btn.disabled = true
@@ -4000,25 +4154,29 @@ const JS = phoneText(String.raw`(function () {
   }
   setInterval(function () { if (st.sel && !document.hidden) drawProg() }, 1000)
   // 진행 줄은 한 번에 하나만: 대화 안의 줄이 보이면 그것만, 위로 올려 읽는 중이면 입력란 위의 줄만 보인다.
-  // 대기 칩은 대기 메시지(점선 말풍선)가 대화 화면에 보이거나 키보드가 올라와 있으면 숨긴다. 보이는 것이 없으면 줄도 접는다
+  // 대기 칩은 대기열 시트를 여는 다른 버튼(점선 말풍선의 상태 글)이 화면에 보일 때만 숨긴다: 쌓인 말이 있으면 늘 한 번에 열 수 있다. 보이는 것이 없으면 줄도 접는다
   function syncStrip() {
     var s = $('#strip'), qb = s.querySelector('.qbtn')
     $('#progbar').hidden = !progOf() || inView('.prog')
-    if (qb) qb.hidden = inView('.mwrap.queued') || document.documentElement.classList.contains('kb')
+    if (qb) qb.hidden = inView('.q-open')
     s.classList.toggle('none', ![].some.call(s.children, function (c) { return !c.hidden }))
   }
   $('#msgs').addEventListener('scroll', syncStrip, { passive: true })
   $('#msgs').addEventListener('scroll', noteScroll, { passive: true })
   if (window.ResizeObserver) new ResizeObserver(lateImage).observe($('#msgs')) // 입력란·키보드가 커져 대화 칸이 줄 때도 같다
   $('#msgs').addEventListener('load', lateImage, true) // load는 위로 퍼지지 않아 잡는 단계에서 받는다
-  // 대기열 시트: 항목을 펼쳐 보고 하나씩 취소한다
-  function closeQueueSheet() { var b = $('#qsheet'); b.hidden = true; b.textContent = '' }
+  // 대기열 시트: 항목을 펼쳐 보고 하나씩 지금 보내거나 취소한다
+  function closeQueueSheet() {
+    var b = $('#qsheet'); b.hidden = true; b.textContent = ''
+    Object.keys(st.now).forEach(function (k) { if (st.now[k].err) delete st.now[k] }) // 읽은 실패 글은 다시 열 때 남기지 않는다
+  }
   function renderQueueSheet() {
     var b = $('#qsheet')
     if (b.hidden) return
     if (!st.queue.length) { closeQueueSheet(); return }
-    b.textContent = ''
-    var sh = el('div', 'sheet')
+    // 열려 있으면 속만 바꾼다: 시트를 새로 만들면 떠오르는 움직임이 되풀이되고 보던 자리를 잃는다
+    var sh = b.querySelector('.sheet') || el('div', 'sheet'), at = sh.scrollTop
+    sh.textContent = ''
     sh.setAttribute('role', 'dialog'); sh.setAttribute('aria-modal', 'true'); sh.setAttribute('aria-label', T('waitingMessages'))
     sh.appendChild(el('div', 'grab'))
     var hd = el('div', 'hd'); hd.appendChild(el('h2', '', T('waitingMessages')))
@@ -4026,18 +4184,36 @@ const JS = phoneText(String.raw`(function () {
     var x = el('button', 'icon-btn close'); x.type = 'button'; x.setAttribute('aria-label', T('close')); x.appendChild(ic('x')); x.onclick = closeQueueSheet
     hd.appendChild(x); sh.appendChild(hd)
     sh.appendChild(el('p', 'note', T('sentInOrderFromThe')))
+    var nn = el('p', 'note'); nn.id = 'qNow'; sh.appendChild(nn)
     var ul = el('ol', 'q-list')
     st.queue.forEach(function (q) {
       var li = el('li', 'q-item')
       li.appendChild(el('span', 'q-t', queueText(q) || T('attachment')))
-      var d = el('button', 'q-del'); d.type = 'button'; d.appendChild(ic('x')); d.appendChild(el('span', '', T('cancel')))
+      var now = st.now[q.id], on = sendingNow(q), what = String(q.text || '').slice(0, 40)
+      if (now && now.err) { var er = el('p', 'q-err'); er.setAttribute('role', 'alert'); er.appendChild(ic('alert')); er.appendChild(el('span', '', now.err)); li.appendChild(er) }
+      // 잘못 누르지 않게 지금 보내기는 왼쪽 끝, 취소는 오른쪽 끝에 둔다
+      var ac = el('div', 'q-acts')
+      var s = el('button', 'q-now'); s.type = 'button'; s.appendChild(ic(on ? 'spinner' : 'send')); s.appendChild(el('span', '', on ? T('sendingNow') : T('sendNow')))
+      s.setAttribute('aria-label', on ? T('sendingNow') : T('sendNowItem', { v: what })); s.setAttribute('aria-describedby', 'qNow')
+      if (on) s.setAttribute('aria-busy', 'true')
+      s.disabled = on
+      s.onclick = function () { sendQueuedNow(q) }
+      ac.appendChild(s)
+      var d = el('button', 'q-del'); d.type = 'button'; d.disabled = on; d.appendChild(ic('x')); d.appendChild(el('span', '', T('cancel')))
       d.setAttribute('aria-label', T('cancel2', { v: String(q.text || '').slice(0, 40) }))
       d.onclick = function () { cancelQueued(q, d) }
-      li.appendChild(d)
+      ac.appendChild(d); li.appendChild(ac)
       ul.appendChild(li)
     })
     sh.appendChild(ul)
-    b.appendChild(sh)
+    if (!sh.parentNode) b.appendChild(sh)
+    sh.scrollTop = at
+    drawQueueNote()
+  }
+  // "지금 보내기"가 무엇을 하는지: 맥의 버튼 설명과 같은 뜻. 턴이 시작되거나 끝나면 바뀐다
+  function drawQueueNote() {
+    var p = $('#qNow'), c = chatInfo()
+    if (p) put(p, !c || c.status !== 'running' ? T('sendNowWhileIdle') : c.agent === 'claude' ? T('sendNowMovesTheWork') : T('sendNowStopsTheCurrent'))
   }
   function openQueueSheet() {
     var b = $('#qsheet')
@@ -4140,7 +4316,7 @@ const JS = phoneText(String.raw`(function () {
       }).catch(function (err) { delete selfClosed[id]; toast(T('couldntCloseIt', { message: err.message }), true) })
     } })
   }
-  // ── 더보기 메뉴: 이미지 모아 보기, 즐겨찾기, 이름 바꾸기, 채팅 규칙, 저장소, (구분선) 채팅 닫기·삭제 ──
+  // ── 더보기 메뉴: 이미지 모아 보기, 즐겨찾기, 이름 바꾸기, 프로젝트로 옮기기, 채팅 규칙, 저장소, (구분선) 채팅 닫기·삭제 ──
   function closeMore(focus) { var m = $('#moremenu'); if (m.hidden) return; m.hidden = true; m.textContent = ''; $('#moreBtn').setAttribute('aria-expanded', 'false'); if (focus) $('#moreBtn').focus() }
   function menuItem(cls, icon, label, meta, fn) {
     var b = el('button', 'mi ' + cls); b.type = 'button'; b.setAttribute('role', 'menuitem')
@@ -4162,6 +4338,8 @@ const JS = phoneText(String.raw`(function () {
     var fv = lg ? logFav(lg) : teamFav(c)
     if (fv) m.appendChild(menuItem('favmi', 'star', fv.on ? T('removeFromFavorites') : T('addToFavorites'), '', function () { setFav(fv) }))
     m.appendChild(menuItem('rename', 'pencil', T('rename'), '', function () { var g = selLog(); if (g) askRenameLog(g); else askRename(c) }))
+    var mv = lg ? logMove(lg) : chatMove(c)
+    if (mv && canMove()) m.appendChild(menuItem('mvmi', 'folder', T('moveToProject'), projName(mv.projectId), function () { var g = selLog(); askMove(g ? logMove(g) : mv) }))
     m.appendChild(menuItem('rules', 'file', T('chatRules'), c.sessionRules ? T('on2') : '', openRules))
     if (window.RideSnippets) m.appendChild(menuItem('snips', 'bookmark', T('library'), T('promptsAndRules'), openStore))
     m.appendChild(el('div', 'sep'))
@@ -4251,6 +4429,16 @@ const JS = phoneText(String.raw`(function () {
 
   // 알림을 탭해 열렸을 때: 승인 탭으로 간다. 대기 건이 있으면 첫 카드를 강조하고, 없으면 내역 맨 위에서 이미 처리됐음을 알려 준다
   function pushOpenNow() {
+    var f = st.permFrom
+    st.permFrom = null
+    if (f && moved()) { tapDone('held'); return }
+    if (f && !f.id) { askNotice('', true).then(function (r) { if (moved()) return tapDone('held'); if (r) openPermRoom(r); else openPermTab() }); return }
+    if (f) openPermRoom(f); else openPermTab()
+  }
+  // 승인을 부른 대화를 열고, 아직 대기 중이면 그 위에 카드를 띄운다
+  function openPermRoom(f) { st.permHidden = false; openFromNotice(f); renderPerms() }
+  function openPermTab() {
+    tapDone('perms')
     if (st.sel) goBack()
     showTab('perms')
     st.hl = st.perms.length ? st.perms[0].id : null
@@ -4268,13 +4456,32 @@ const JS = phoneText(String.raw`(function () {
       setTimeout(function () { st.hl = null; st.permNote = ''; renderPermTab() }, 12000)
     })
   }
-  function pushOpenRequest() {
+  function pushOpenRequest(from) {
+    st.permFrom = from || null
     st.pushOpen = true
     if (st.ws && st.ws.readyState === 1) refreshAll()
     else if (!st.ws || st.ws.readyState > 1) { st.retry = 0; connect() }
   }
-  // ride:로 시작하는 이름은 아이폰 앱이 보내는 것이다 (open-perm, open-chat, open-peer)
-  ;['maero:open-perm', 'ride:open-perm'].forEach(function (n) { document.addEventListener(n, pushOpenRequest) })
+  // 'ride:'로 시작하는 이름은 아이폰 앱이 보내는 것이다 (open-perm, open-chat, open-peer). 앱은 한 번 누를 때 두 이름을 잇달아 보내므로 뒤의 것은 넘긴다
+  function onTap(name, fn) {
+    var last = ''
+    ;['maero:', 'ride:'].forEach(function (p) {
+      document.addEventListener(p + name, function (e) {
+        var other = last && last !== p
+        last = p
+        setTimeout(function () { last = '' }, 0)
+        if (!other) fn(e)
+      })
+    })
+  }
+  onTap('open-perm', function (e) {
+    var n = e.detail || null
+    if (typeof n === 'string') n = { id: n, thread: '' }
+    if (!tapCame(e, 'perm', n || '')) return
+    // 아는 대화면 바로 열고, 대기 중인 승인은 다시 읽는 대로 그 위에 뜬다
+    if (n && st.ws && st.ws.readyState === 1 && !LK.locked() && noticeRoom(n)) { openPermRoom(n); refreshAll(); return }
+    pushOpenRequest(n)
+  })
   // ── 세션 상태 알림: 푸시로만 온다(앱 안 토스트 없음). 끝났는데 아직 열지 않은 대화는 목록에 "안 읽음"으로 보인다.
   // 알림을 누르면 그 대화로 (여러 개를 묶은 알림은 안 읽은 대화가 있는 목록으로) ──
   function setUnread(ids) {
@@ -4296,27 +4503,119 @@ const JS = phoneText(String.raw`(function () {
     if (window.RideViewer && RideViewer.isOpen()) RideViewer.close()
     if (window.RideArtifacts && RideArtifacts.isOpen()) RideArtifacts.close()
   }
-  function openFromNotice(id) {
+  // ── 알림을 누른 뒤 ──
+  // 사용자가 마지막으로 화면을 만진 때와 앱이 앞으로 온 때: 이미 다른 일을 시작했으면 뒤늦게 끌고 가지 않는다 (잠금을 푸는 누름은 세지 않는다)
+  st.touchAt = 0
+  st.frontAt = st.reqAt = Date.now()
+  ;['pointerdown', 'keydown'].forEach(function (t) { document.addEventListener(t, function () { if (!LK.locked() && !$('#app').hidden) st.touchAt = Date.now() }, true) })
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) st.frontAt = Date.now() })
+  function moved() { return st.touchAt > st.reqAt }
+  // 누름 하나를 받는다. 옮기면 안 되면 false. shown이 앱이 앞으로 온 뒤면 앱을 쓰다가 막 뜬 알림을 누른 것이다
+  function tapCame(e, what, n) {
+    var now = Date.now(), id = typeof n === 'string' ? n : n.id, via = e.via || 'signal'
+    // 주소로 이미 받은 누름이 캐시로 또 왔다
+    if (via === 'cache' && st.urlTap && st.urlTap.key === what + id && now - st.urlTap.at < 20000) return false
+    st.missed = null
+    st.tap = { kind: what === 'perm' ? 'perm' : id ? 'chat' : n.late ? 'late' : 'many', via: via, at: e.at || now }
+    st.reqAt = now
+    if (e.shown && e.shown < st.frontAt && st.touchAt > st.frontAt && now - st.frontAt < 15000) { tapDone('held'); if (id) offerNotice(n); return false }
+    return true
+  }
+  function tapDone(result) { var t = st.tap; st.tap = null; if (t) noteTap(t.kind, t.via, result, t.at) }
+  // 옮기지 않고 단추만 띄운다
+  function offerNotice(n) {
+    var room = noticeRoom(n), c = st.chats.filter(function (c) { return c.id === room })[0]
+    toast(c && c.title ? T('noticeChat', { v: c.title }) : T('noticeChatNew'), false, 10000, { label: T('noticeOpen'), fn: function () { openFromNotice(n) } })
+  }
+  // 신호 없이 돌아왔다 (push-client.ts의 missed). 알림이 사라졌고 그 대화를 아직 안 읽었을 때만 단추를 띄운다
+  document.addEventListener('maero:missed', function (e) {
+    var n = e.detail
+    noteTap(n.id ? 'chat' : n.late ? 'late' : 'many', 'none', n.there ? 'there' : 'gone', n.at)
+    if (!n.there && n.id) offerMissed(n)
+  })
+  function offerMissed(n) {
+    st.missed = n
+    // 잠겼거나 연결이 끊겼으면 다시 읽을 때(refreshAll) 이어서 한다
+    if (LK.locked()) return
+    rpc('session.unread').then(function (ids) {
+      if (st.missed !== n) return
+      st.missed = null
+      setUnread(ids)
+      if (unread(n.id)) offerNotice(n)
+    }).catch(function () {})
+  }
+  // 적어 둔 대화를 연다. 기다리는 사이 사용자가 다른 일을 시작했으면 단추만 띄운다
+  function takeNotice() {
+    if (st.chatReq === undefined || LK.locked()) return
+    var n = st.chatReq
+    st.chatReq = undefined
+    if (moved()) { tapDone('held'); if (n && n.id !== '') offerNotice(n); return }
+    openFromNotice(n)
+  }
+  // 알림이 가리킨 대화. n은 id이거나 { id, thread(기록 id), late(어느 대화인지 모름) }
+  var finding = ''
+  function openFromNotice(n) {
     // 잠겨 있으면 풀린 뒤에 연다
-    if (LK.locked()) { st.chatReq = id; return }
+    if (LK.locked()) { st.chatReq = n; return }
+    var id = typeof n === 'string' ? n : n.id, th = typeof n === 'string' ? '' : n.thread
     clearOverlays()
-    if (id && st.chats.some(function (c) { return c.id === id })) { if (st.sel !== id) openChat(id); return }
+    var live = noticeRoom(n)
+    if (live) { tapDone(st.sel === live ? 'same' : 'opened'); if (st.sel !== live) openChat(live); return }
     if (st.sel) goBack()
     showTab('chats')
-    if (id) toast(T('thatChatIsAlreadyClosed'))
+    if (!id && !n.late) { tapDone('list'); return }
+    // 닫혔거나 맥이 다시 켜져 id가 바뀌었다: 기록으로 다시 연다. 기록 id를 모르면(아이폰 앱, 맥에 닿지 못한 알림) 맥에 묻는다
+    var key = id + '|' + th
+    if (finding === key) return
+    finding = key
+    var tab = st.tab
+    ;(th ? Promise.resolve({ id: id, thread: th }) : askNotice(id)).then(function (f) {
+      if (!f) { tapDone(id ? 'missing' : 'list'); if (id) toast(T('thatChatIsAlreadyClosed')); return }
+      var now = noticeRoom(f)
+      return (now ? Promise.resolve(now) : f.thread ? peerRoom(f.thread) : Promise.resolve('')).then(function (room) {
+        if (!room) { tapDone('missing'); toast(T('thatChatIsAlreadyClosed')); return }
+        // 찾는 사이 잠겼거나 사용자가 다른 곳으로 갔으면 끌고 가지 않는다
+        if (LK.locked()) { st.chatReq = { id: room, thread: f.thread || '' }; return }
+        if (!st.sel && st.tab === tab) { tapDone('opened'); openChat(room) } else tapDone('held')
+      })
+    }).catch(function (e) {
+      // 찾는 사이 연결이 끊겼다: 다시 붙으면 이어서 연다
+      if (e && e.code === 'net' && !st.sel && st.tab === tab) { st.chatReq = n; return }
+      tapDone('failed')
+      toast(T('couldntOpenIt', { message: e.message }), true)
+    }).then(function () { finding = '' })
   }
-  ;['maero:open-chat', 'ride:open-chat'].forEach(function (n) { document.addEventListener(n, function (e) {
+  function noticeRoom(n) {
+    var id = typeof n === 'string' ? n : n.id, th = typeof n === 'string' ? '' : n.thread
+    var c = st.chats.filter(function (c) { return id && c.id === id })[0] || st.chats.filter(function (c) { return th && c.thread === th })[0]
+    return c ? c.id : ''
+  }
+  // 맥이 마지막으로 보낸 알림에서 찾는다. id를 모르면 알림이 한 대화의 것일 때만. perm: 승인을 부른 대화
+  function askNotice(id, perm) {
+    return fetch('/api/push/pending', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null }).catch(function () { return null }).then(function (j) {
+      var ns = perm ? [] : (j && j.session && j.session.notes) || []
+      if (j && j.from && (perm || id)) ns = ns.concat(j.from)
+      var x = id ? ns.filter(function (n) { return n.chatId === id })[0] : ns.length === 1 ? ns[0] : null
+      return x ? { id: x.chatId, thread: x.thread || '' } : null
+    })
+  }
+  onTap('open-chat', function (e) {
     var id = e.detail || ''
+    if (!tapCame(e, 'chat', id)) return
+    // 여러 대화를 묶은 알림: 받을 것이 없으니 바로 목록으로
+    if (!id && !$('#app').hidden && !LK.locked()) { openFromNotice(''); return }
     // 아는 대화면 목록을 다시 받기 전에 바로 연다
-    if (id && st.ws && st.ws.readyState === 1 && st.chats.some(function (c) { return c.id === id })) { openFromNotice(id); return }
+    if (st.ws && st.ws.readyState === 1 && noticeRoom(id)) { openFromNotice(id); return }
     st.chatReq = id
     if ($('#app').hidden) return // 아직 켜지는 중: 처음 연결되면 연다
     if (st.ws && st.ws.readyState === 1) refreshAll()
     else if (!st.ws || st.ws.readyState > 1) { st.retry = 0; connect() }
-  }) })
+  })
+  function urlTap(what, n) { tapCame({ via: 'url' }, what, n); st.urlTap = { key: what + (typeof n === 'string' ? n : n.id), at: Date.now() } }
   ;(function () {
     var m = /[?&]chat=([\w-]{1,80})(&|$)/.exec(location.search)
-    if (m || /[?&]from=sess\b/.test(location.search)) { st.chatReq = m ? m[1] : ''; try { history.replaceState(null, '', location.pathname) } catch (_) {} }
+    var th = /[?&]thread=([0-9a-f-]{36})(&|$)/i.exec(location.search)
+    if (m || /[?&]from=sess\b/.test(location.search)) { st.chatReq = m ? (th ? { id: m[1], thread: th[1] } : m[1]) : /[?&]late=1\b/.test(location.search) ? { id: '', thread: '', late: true } : ''; urlTap('chat', st.chatReq); try { history.replaceState(null, '', location.pathname) } catch (_) {} }
   })()
   // ── 아이폰 앱이 여는 화면: ride:open-peer {open: chat|new|approvals, peer: 기록 id} (위젯과 단축어) ──
   function peerRoom(id) {
@@ -4349,7 +4648,13 @@ const JS = phoneText(String.raw`(function () {
     if (st.ws && st.ws.readyState === 1) refreshAll()
     else if (!st.ws || st.ws.readyState > 1) { st.retry = 0; connect() }
   })
-  if (/[?&]from=push\b/.test(location.search)) { st.pushOpen = true; try { history.replaceState(null, '', location.pathname) } catch (_) {} }
+  if (/[?&]from=push\b/.test(location.search)) {
+    st.pushOpen = true
+    var of = /[?&]of=([\w-]{1,80})(&|$)/.exec(location.search), ofTh = /[?&]thread=([0-9a-f-]{36})(&|$)/i.exec(location.search)
+    st.permFrom = of ? { id: of[1], thread: ofTh ? ofTh[1] : '' } : /[?&]late=1\b/.test(location.search) ? { id: '', thread: '', late: true } : null
+    urlTap('perm', st.permFrom || '')
+    try { history.replaceState(null, '', location.pathname) } catch (_) {}
+  }
   var AP_HEAD = { payment: T('approveThisPayment'), send: T('approveSending'), delete: T('approveDeletion'), publish: T('approvePosting'), other: T('approveThisAction') }
   function permHeading(p, risky) {
     if (p.approval) return AP_HEAD[p.approval.kind] || AP_HEAD.other
@@ -4768,7 +5073,7 @@ const finishApp = (js: string) => js.replace('__BUILD__', ASSET_VERSION)
 /** 경로별 응답. 모두 비밀이 없는 정적 파일이다 */
 type Asset = { body: string | Buffer; type: string }
 /** 언어별 문구까지 넣어 센다: 영어만 고쳐도 폰이 새 화면을 받는다 */
-export const ASSET_VERSION = createHash('sha256').update(JSON.stringify(phoneEn)).update(INDEX).update(JS).update(CSS).update(ENTER_JS).update(VOICE_JS).update(CONVERSATION_JS).update(CONVERSATION_WORKLET_JS).update(ATTACH_JS).update(TOOLGROUP_JS).update(COPY_JS).update(MSGSOURCE_JS).update(SNIPPETS_JS).update(LOCK_JS).update(PUSH_JS).update(MODE_JS).update(RULES_JS).update(inLang(RULES_JS, 'en')).update(VIEWER_JS).update(MARKDOWN_JS).update(ARTIFACT_JS).update(PERMSUM_JS).update(SECRET_JS).digest('hex').slice(0, 12)
+export const ASSET_VERSION = createHash('sha256').update(JSON.stringify(phoneEn)).update(INDEX).update(JS).update(CSS).update(ENTER_JS).update(VOICE_JS).update(CONVERSATION_JS).update(CONVERSATION_WORKLET_JS).update(ATTACH_JS).update(TOOLGROUP_JS).update(COPY_JS).update(MSGSOURCE_JS).update(SNIPPETS_JS).update(LOCK_JS).update(PUSH_JS).update(MODE_JS).update(RESOURCE_JS).update(RULES_JS).update(inLang(RULES_JS, 'en')).update(VIEWER_JS).update(MARKDOWN_JS).update(ARTIFACT_JS).update(PERMSUM_JS).update(SECRET_JS).update(PIN_JS).update(SHOW_JS).digest('hex').slice(0, 12)
 export const ASSETS: Record<string, Asset> = {
   '/index.html': { body: INDEX, type: 'text/html; charset=utf-8' },
   '/app.js': { body: finishApp(JS), type: 'text/javascript; charset=utf-8' },
@@ -4783,6 +5088,7 @@ export const ASSETS: Record<string, Asset> = {
   '/lock.js': { body: LOCK_JS, type: 'text/javascript; charset=utf-8' },
   '/snippets.js': { body: SNIPPETS_JS, type: 'text/javascript; charset=utf-8' },
   '/mode.js': { body: MODE_JS, type: 'text/javascript; charset=utf-8' },
+  '/resource.js': { body: RESOURCE_JS, type: 'text/javascript; charset=utf-8' },
   '/rules.js': { body: RULES_JS, type: 'text/javascript; charset=utf-8' },
   '/push.js': { body: PUSH_JS, type: 'text/javascript; charset=utf-8' },
   '/viewer.js': { body: VIEWER_JS, type: 'text/javascript; charset=utf-8' },
@@ -4790,6 +5096,8 @@ export const ASSETS: Record<string, Asset> = {
   '/artifact.js': { body: ARTIFACT_JS, type: 'text/javascript; charset=utf-8' },
   '/permsum.js': { body: PERMSUM_JS, type: 'text/javascript; charset=utf-8' },
   '/secret.js': { body: SECRET_JS, type: 'text/javascript; charset=utf-8' },
+  '/pin.js': { body: PIN_JS, type: 'text/javascript; charset=utf-8' },
+  '/show.js': { body: SHOW_JS, type: 'text/javascript; charset=utf-8' },
   '/sw.js': { body: SW_JS, type: 'text/javascript; charset=utf-8' },
   '/apple-touch-icon.png': { body: TOUCH_ICON_180, type: 'image/png' },
   '/icon-192.png': { body: ICON_192, type: 'image/png' },

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { accountOf, aiOf, clipMessage, isRecordId, redactSecrets } from './session-store'
 import { parseModelSpec } from '@shared/models'
 import { ACP_IDS } from '@shared/acp-agents'
+import { isPlaced, parsePlace } from '@shared/projects'
 import { ATTACH_ROOT } from './attachments'
 import type { AttachmentRef, ChatAgent, ChatEvent, ChatLogMessage, ChatLogRecord, ChatLogSummary, ChatStatus } from '@shared/types'
 import { messageSource, userDisplayText } from '@shared/message-source'
@@ -61,6 +62,7 @@ export function sanitizeChatLog(raw: unknown): ChatLogRecord | null {
     title: str(r.title, 80) || '(제목 없음)',
     ...(r.named === true ? { named: true as const } : {}),
     ...(r.favorite === true ? { favorite: true as const } : {}),
+    ...(parsePlace(r.place) ? { place: parsePlace(r.place) } : {}),
     createdAt: num(r.createdAt),
     updatedAt: num(r.updatedAt),
     ...(sessionId ? { sessionId } : {}),
@@ -131,6 +133,7 @@ export function summarizeChatLog(r: ChatLogRecord, open?: { chatId: string; stat
     agent: r.agent,
     profile: r.profile,
     ...(projectId ? { projectId } : {}),
+    ...(isPlaced(r.place, projectId) ? { placed: true as const } : {}),
     title: recordTitle(r),
     ...(r.named ? { named: true as const } : {}),
     ...(r.favorite ? { favorite: true as const } : {}),

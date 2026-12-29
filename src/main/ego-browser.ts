@@ -11,6 +11,7 @@ import { TabClosedError, UserControlError, type AgentTab, type AgentTabInfo, typ
 import { MAX_DOWNLOAD_BYTES, downloadDir, downloadPath, quarantine } from './browser-files'
 import { formatSize } from '@shared/attachments'
 import { egoBin } from './ego-bin'
+import { tagProc } from './proc-tags'
 
 /**
  * ego lite 백엔드 (설정 browserEngine='ego', 기본).
@@ -511,6 +512,7 @@ export class EgoBrowser implements TabProvider {
       this.stderr = ''
       const proc = spawn(bin, ['nodejs', '-e', script], { env: baseEnv(), stdio: ['ignore', 'pipe', 'pipe'] })
       this.proc = proc
+      tagProc(proc, 'browser')
       const keep = (d: Buffer) => (this.stderr = (this.stderr + d.toString()).slice(-2000))
       proc.stdout?.on('data', keep)
       proc.stderr?.on('data', keep)

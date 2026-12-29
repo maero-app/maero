@@ -22,7 +22,7 @@ try {
   const file = join(tmp, 'live.mjs')
   const b = await rolldown({ input: join(root, 'tests/unit/live-switch.test.ts'), platform: 'node', external: [/^node:/, 'electron'], resolve: { alias: { '@shared': join(root, 'src/shared') } }, logLevel: 'warn' })
   await b.write({ file, format: 'esm', codeSplitting: false })
-  const p = spawn(join(root, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), [file, `--user-data-dir=${join(tmp, 'prof')}`], {
+  const p = spawn(join(root, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), [file, `--user-data-dir=${join(tmp, 'prof')}`, '--use-mock-keychain'], {
     cwd: root,
     stdio: ['ignore', 'inherit', process.env.DEBUG ? 'inherit' : 'ignore'],
     env: { ...process.env, TMPDIR: tmp, MAERO_LIVE_SWITCH: which }

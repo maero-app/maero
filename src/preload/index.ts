@@ -14,6 +14,11 @@ const api: IdeApi = {
     geminiRecheck: () => ipcRenderer.invoke('usage:gemini-recheck'),
     onUpdate: (cb) => on('usage:update', cb)
   },
+  resource: {
+    get: () => ipcRenderer.invoke('resource:get'),
+    watch: (w) => ipcRenderer.send('resource:watch', w),
+    onUpdate: (cb) => on('resource:update', cb)
+  },
   remote: {
     status: () => ipcRenderer.invoke('remote:status'),
     setEnabled: (on) => ipcRenderer.invoke('remote:set-enabled', on),
@@ -91,6 +96,12 @@ const api: IdeApi = {
     restart: (confirmed) => ipcRenderer.invoke('update:restart', confirmed),
     onState: (cb) => on('update:state', cb)
   },
+  shortcuts: {
+    status: () => ipcRenderer.invoke('shortcuts:status'),
+    onStatus: (cb) => on('shortcuts:status', cb),
+    onRun: (cb) => on('shortcuts:run', cb),
+    recording: (v) => ipcRenderer.send('shortcuts:recording', v)
+  },
   chat: {
     open: (req) => ipcRenderer.invoke('chat:open', req),
     send: (id, text, atts, mode) => ipcRenderer.invoke('chat:send', id, text, atts, mode),
@@ -128,11 +139,13 @@ const api: IdeApi = {
     switchAgent: (id, agent, model, effort) => ipcRenderer.invoke('chat:switch-agent', id, agent, model, effort),
     aiChoices: () => ipcRenderer.invoke('chat:ai-choices'),
     setSessionRules: (id, rules) => ipcRenderer.invoke('chat:set-session-rules', id, rules),
-    rename: (id, title) => ipcRenderer.invoke('chat:rename', id, title)
+    rename: (id, title) => ipcRenderer.invoke('chat:rename', id, title),
+    move: (id, place) => ipcRenderer.invoke('chat:move', id, place)
   },
   chatLogs: {
     list: () => ipcRenderer.invoke('chats:list'),
     rename: (id, title) => ipcRenderer.invoke('chats:rename', id, title),
+    move: (id, place) => ipcRenderer.invoke('chats:move', id, place),
     favorite: (id, on) => ipcRenderer.invoke('chats:favorite', id, on),
     open: (id) => ipcRenderer.invoke('chats:open', id),
     remove: (id) => ipcRenderer.invoke('chats:remove', id),
@@ -156,6 +169,7 @@ const api: IdeApi = {
     remove: (id) => ipcRenderer.invoke('history:remove', id),
     undelete: (id) => ipcRenderer.invoke('history:undelete', id),
     patch: (id, p) => ipcRenderer.invoke('history:patch', id, p),
+    move: (id, place) => ipcRenderer.invoke('history:move', id, place),
     onChanged: (cb) => on('history:changed', cb)
   },
   permissions: {
@@ -169,6 +183,27 @@ const api: IdeApi = {
     onRequest: (cb) => on('perm:request', cb),
     onResolved: (cb) => on('perm:resolved', cb),
     onReveal: (cb) => on('perm:reveal', cb)
+  },
+  show: {
+    pending: () => ipcRenderer.invoke('show:pending'),
+    open: (id) => ipcRenderer.invoke('show:open', id),
+    reveal: (id, token) => ipcRenderer.invoke('show:reveal', id, token),
+    copy: (id, token, what) => ipcRenderer.invoke('show:copy', id, token, what),
+    close: (id, token) => ipcRenderer.invoke('show:close', id, token),
+    onRequest: (cb) => on('show:request', cb),
+    onSeen: (cb) => on('show:seen', cb),
+    onResolved: (cb) => on('show:resolved', cb)
+  },
+  pin: {
+    pending: () => ipcRenderer.invoke('pin:pending'),
+    open: (id) => ipcRenderer.invoke('pin:open', id),
+    press: (id, token, seq, x, y) => ipcRenderer.invoke('pin:press', id, token, seq, x, y),
+    digits: (id, token, value) => ipcRenderer.invoke('pin:digits', id, token, value),
+    done: (id, token) => ipcRenderer.invoke('pin:done', id, token),
+    cancel: (id, token) => ipcRenderer.invoke('pin:cancel', id, token),
+    onRequest: (cb) => on('pin:request', cb),
+    onClaimed: (cb) => on('pin:claimed', cb),
+    onResolved: (cb) => on('pin:resolved', cb)
   },
   dialog: {
     pickFolder: (start) => ipcRenderer.invoke('dialog:pickFolder', start),

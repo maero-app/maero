@@ -1,22 +1,18 @@
 import { FileText } from 'lucide-react'
-import { hotkeyLabel, isHotkeyAccelerator, isVoiceModelName, parseHotkey } from '@shared/voice'
+import { isVoiceModelName } from '@shared/voice'
 import { tr } from '../../lib/i18n'
 import { useVoiceChat, voiceBlocked } from '../../lib/voiceChat'
 import { Button } from '../../ui/button'
 import { Select, Switch } from '../../ui/form'
+import { ShortcutRow, useGlobalTrouble } from './ShortcutsSection'
 import { VoiceModelAction, VoiceModelBody } from '../VoiceModel'
 import { Hint, Setting, TextField, type SectionProps } from './parts'
 
-/** Cmd+,는 설정 화면이 쓴다 */
-function hotkeyProblem(v: string): string | null {
-  if (!isHotkeyAccelerator(v)) return tr('setHotkeyBad')
-  const h = parseHotkey(v)!
-  return h.cmd && !h.alt && !h.shift && !h.ctrl && h.code === 'Comma' ? tr('setHotkeyTaken') : null
-}
 const modelProblem = (v: string) => (isVoiceModelName(v) ? null : tr('setModelBad'))
 
 /** 설정 › 음성: 받아쓰기와 음성 대화. 항목을 더하면 shared/settings-map.ts에 등록한다 */
 export default function VoiceSection({ settings, update }: SectionProps) {
+  const trouble = useGlobalTrouble()
   const voice = useVoiceChat()
   const blocked = voiceBlocked(voice?.support)
   return (
@@ -66,7 +62,8 @@ export default function VoiceSection({ settings, update }: SectionProps) {
         <Switch checked={settings.voicePhoneBarge} onCheckedChange={(v) => void update({ voicePhoneBarge: v })} label={tr('setBargeLabel')} />
       </Setting>
       <Setting id="voiceHotkey" title={tr('setHotkey')}>
-        <TextField id="set-hotkey" draftKey="voiceHotkey/key" label={tr('setHotkeyNow', { key: hotkeyLabel(settings.voiceHotkey) })} hint={tr('setHotkeyHint')} value={settings.voiceHotkey} problem={hotkeyProblem} onSave={(v) => update({ voiceHotkey: v })} />
+        <Hint>{tr('setHotkeyHint')}</Hint>
+        <ShortcutRow id="voice" settings={settings} update={update} trouble={trouble('voice')} />
       </Setting>
       <Setting id="voiceModels" title={tr('setVoiceModels')}>
         <TextField id="set-front" draftKey="voiceModels/front" label={tr('setFrontModel')} hint={tr('setFrontModelHint')} value={settings.voiceFrontModel} problem={modelProblem} onSave={(v) => update({ voiceFrontModel: v })} />

@@ -6,6 +6,7 @@ import { CHAT_SCALE_STEPS, formatScale, snapScale } from '../../lib/chatScale'
 import { tildify } from '../../lib/cn'
 import { tr } from '../../lib/i18n'
 import { TOOL_DISPLAY_LABEL, type ToolDisplay } from '../../lib/toolGroups'
+import { ShortcutKeys } from '../../ui/kbd'
 import { Button, IconButton } from '../../ui/button'
 import { Select, Switch } from '../../ui/form'
 import { Hint, Setting, type SectionProps } from './parts'
@@ -39,9 +40,9 @@ export default function GeneralSection({ settings, update, onPickDir, onGuide }:
       </Setting>
       <Setting id="zoom" title={tr('setZoom')}>
         <div className="flex items-center gap-1">
-          <IconButton icon={Minus} label={tr('zoomOutCmd')} onClick={() => void update({ zoomFactor: settings.zoomFactor - 0.1 })} />
+          <IconButton icon={Minus} label={tr('zoomOutCmd')} shortcut={<ShortcutKeys id="zoomOut" />} onClick={() => void update({ zoomFactor: settings.zoomFactor - 0.1 })} />
           <span className="w-12 text-center text-base">{Math.round(settings.zoomFactor * 100)}%</span>
-          <IconButton icon={Plus} label={tr('zoomInCmd')} onClick={() => void update({ zoomFactor: settings.zoomFactor + 0.1 })} />
+          <IconButton icon={Plus} label={tr('zoomInCmd')} shortcut={<ShortcutKeys id="zoomIn" />} onClick={() => void update({ zoomFactor: settings.zoomFactor + 0.1 })} />
           <Button variant="ghost" onClick={() => void update({ zoomFactor: 1 })}>
             {tr('resetZoomTo100Cmd')}
           </Button>

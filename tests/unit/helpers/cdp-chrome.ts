@@ -75,7 +75,15 @@ export async function launchChrome(bin: string): Promise<Chrome> {
       for (const [t, s] of sessions) if (s === m.params.sessionId) sessions.delete(t)
     }
   }
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+  // Chrome이 없는 맥에서 CHROME_BIN으로 Electron을 주면 새 탭을 만들지 못한다: 이미 열린 창을 쓴다
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' }).catch(async () => {
+    for (let i = 0; i < 100; i++) {
+      const page = (await send('Target.getTargets')).targetInfos.find((t: { type: string }) => t.type === 'page')
+      if (page) return page
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    throw new Error('열린 창이 없다')
+  })
   const { sessionId: page } = await send('Target.attachToTarget', { targetId, flatten: true })
   await send('Target.setAutoAttach', auto, page)
   const evalTop = async (expr: string) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, page)).result.value

@@ -15,12 +15,14 @@ It is optimized for [ego lite](https://lite.ego.app/) and also includes a built-
 - **Chat with agents.** Use Claude Code, Codex, and Gemini side by side, each with its own sign-in. Attach files and images.
 - **Split bigger work.** An orchestrator hands tasks to several agents, shows them as a graph, and collects the results.
 - **Change the AI mid-chat.** Continue a chat or an orchestration with Claude, GPT, or Gemini. See [Changing the AI or account](#changing-the-ai-or-account).
-- **Organize by project.** Each project is a folder with its own chats.
+- **Organize by project.** Each project is a folder with its own chats. You can move a chat to another project in the list without changing its working folder.
 - **Use the browser.** Agents work in ego lite or in the built-in browser. You can watch, take over, and hand control back.
 - **Control Mac apps.** Off by default. With [Open Computer Use](https://www.npmjs.com/package/open-computer-use) installed separately, agents can read and operate other Mac apps.
 - **Choose how much agents ask.** Pick Bypass, Auto, or Manual for everything or for one chat. Approval cards appear on your Mac, and on your phone once you connect it. See [Approvals](#approvals).
 - **See what is running.** Subagents and background commands show up in the chat and the graph. Fold panes you don't need, and get a Mac notification when an approval is waiting.
 - **Follow along on your phone.** A web app shows your chats and requests, with push notifications and an optional Face ID lock.
+- **Move fast.** Press ⌘K to find a project or chat, and **Send now** to reach an agent without waiting for its turn to end. See [Shortcuts](#shortcuts).
+- **See what your Mac is doing.** The status bar shows CPU and memory use. Open it to see which chat is using them.
 - **Dictate.** Speech is turned into text on your Mac with Whisper or Apple's on-device recognition.
 - **Talk with agents.** Voice chat listens, answers aloud, and hands work to a chat, on your Mac or your phone. Korean only for now, and off by default. See [Voice chat](#voice-chat).
 - **Also included:** a terminal, one place to see and switch accounts, usage display, and your own rules for every session.
@@ -102,6 +104,18 @@ The default port is 4787.
 
 Only iPhone has been tried.
 
+## Shortcuts
+
+See and change every shortcut in **Settings › Shortcuts**.
+
+| Default | What it does |
+|---|---|
+| Control+Option+M | Bring Maero to the front from any app, and hide it again |
+| ⌘K | Find a project, a chat, or a command |
+| ⌘, | Open settings |
+
+The first one works in every app and is on by default. Turn it off in **Settings › Shortcuts** if another app uses the same keys.
+
 ## Dictation
 
 ```bash
@@ -135,6 +149,18 @@ security add-generic-password -U -s io.github.maero-app.maero.secrets -a EXAMPLE
 ```
 
 `EXAMPLE_PASSWORD` is the name you tell the agent. Use capital letters, digits, and underscores. Maero does not ask before filling it in, so give an agent a name only for the site it belongs to.
+
+## Entering a PIN yourself
+
+When a page asks for a PIN, the agent can hand that step to you. A card opens on your Mac and on your connected phone, and Maero taps the page where you tapped. This also works for on-screen keypads that shuffle their digits. The agent is told only whether you finished, canceled, or ran out of time. Maero doesn't save the digits.
+
+Some payment pages go through right after the last digit. Agents are told to get your approval first, but Maero's code does not enforce it.
+
+## Showing a value only to you
+
+You can ask an agent to show a saved password, a command's output, or the code for connecting a new phone "in a popup". The value appears on a card in the Maero window or on your connected phone after you select **Show**. The agent is told only whether you saw it. If you copy the value, Maero clears it from the clipboard after 60 seconds, unless you have copied something else.
+
+This keeps the value out of the chat. It does not stop an agent from running the same command and reading the output itself.
 
 ## Approvals
 
@@ -188,6 +214,10 @@ An iPhone app is in preparation and is not available yet. Its privacy policy is 
 - A native phone app. The phone uses a web app, and only iPhone has been tried.
 - Voice chat in languages other than Korean.
 - Approval cards from Codex and Gemini workers.
+
+## Help
+
+Questions and bug reports go to GitHub Issues. See [SUPPORT.md](SUPPORT.md).
 
 ## Contributing
 

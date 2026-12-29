@@ -2,12 +2,13 @@
 
 [English](#privacy-policy-for-maero-for-iphone)
 
-시행일: 2026년 12월 28일
+시행일: 2026년 12월 30일
 
 **개발자는 이 앱으로 데이터를 수집하지 않습니다.** 앱에는 개발자의 서버, 계정, 광고, 분석 도구가 없습니다. 앱은 사용자가 연결한 맥의 마에로와 통신합니다.
 
 ## 맥으로 보내는 것
 - 채팅 글, 첨부한 사진과 파일, 승인 답
+- 맥의 요청으로 숫자 비밀번호를 넣을 때 누른 자리나 숫자. 저장하지 않습니다.
 - 마이크 소리: 음성 대화와 받아쓰기를 할 때만 보냅니다. 맥에서 글로 바꿉니다.
 - 짝 코드와 기기 이름("iPhone"), 연결 토큰
 - 맥이 애플 푸시를 지원하고 알림을 허용한 경우의 푸시 토큰
@@ -36,12 +37,13 @@
 
 # Privacy Policy for Maero for iPhone
 
-Effective date: December 28, 2026
+Effective date: December 30, 2026
 
 **The developer does not collect any data through this app.** The app has no developer server, account, ads or analytics. It communicates with Maero on the Mac you connect.
 
 ## What is sent to your Mac
 - Chat text, photos and files you attach, and your answers to approval requests
+- The taps or digits you enter when your Mac asks for a PIN. They are not saved.
 - Microphone audio, only during voice chat and dictation. Your Mac turns it into text.
 - The pairing code, the device name ("iPhone") and connection tokens
 - A push token, if your Mac supports Apple push and you allow notifications

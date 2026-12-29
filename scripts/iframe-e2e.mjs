@@ -38,7 +38,7 @@ try {
   await bundle.write({ file, format: 'esm' })
   const env = { ...process.env, E2E_URL: url, MAERO_HOME: join(out, 'home') }
   const cmd = engine === 'electron' ? join(root, 'node_modules/.bin/electron') : process.execPath
-  const r = spawn(cmd, [file], { stdio: 'inherit', env })
+  const r = spawn(cmd, engine === 'electron' ? [file, '--use-mock-keychain'] : [file], { stdio: 'inherit', env })
   code = await new Promise((res) => r.on('exit', (c) => res(c ?? 1)))
 } finally {
   a.close()

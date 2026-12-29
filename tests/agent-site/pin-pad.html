@@ -1,0 +1,60 @@
+<title>가짜 숫자판</title>
+<!-- 시험용 가짜 숫자판. 숫자는 그림(canvas)으로만 그리고, 누를 때마다 자리를 섞는다. 실제 사이트가 아니다.
+     칸마다 회색 밝기가(색 프로파일에도 안 바뀐다) 숫자에 따라 다르다: 시험이 "사용자가 보는 그림"만 보고 숫자를 찾는 데 쓴다.
+     ?auto=1 여섯 자리면 다음 쪽 · auto=out 다른 출처로 · slow=밀리초 늦게 섞기 · spin=1 저절로 계속 섞기(2 이상이면 그 밀리초마다) · fx=밀리초 누른 칸이 잠깐 물결처럼 어두워지기 · jump=1 마우스가 올라오는 순간 섞기(찍은 뒤 누르기 전의 틈) · hover=1 마우스를 올린 칸의 모양 바꾸기 · look=1 무늬 있는 띠(그림이 커진다) · hidden=1 숨은 칸에 값 넣기 · open=이름 보이는 이름표 -->
+<style>body{font:16px sans-serif;margin:20px}#pad{width:330px;border:1px solid #000;padding:10px;background:#fff}#dots{height:24px;letter-spacing:8px}#keys{display:grid;grid-template-columns:repeat(3,110px)}canvas{display:block;cursor:pointer}canvas:active{opacity:.6}</style>
+<h1>비밀번호 입력</h1>
+<div style="height:600px" id="gap"></div>
+<div id="pad"><div id="dots"></div><div id="keys"></div></div>
+<input id="v" aria-label="값칸">
+<p id="msg"></p>
+<script>
+  const q = new URLSearchParams(location.search)
+  // 시험이 최상위 world에서 읽는 값 (에이전트 도구로는 읽지 않는다)
+  window.__got = ''
+  window.__layouts = 0
+  if (!q.get('hidden')) v.remove()
+  const color = (k) => (((n) => `rgb(${n},${n},${n})`)(k === 'del' ? 215 : 10 + 20 * Number(k)))
+  function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]] } return a }
+  function draw() {
+    window.__layouts++
+    const order = shuffle(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '', 'del'])
+    keys.textContent = ''
+    for (const k of order) {
+      const c = document.createElement('canvas')
+      c.width = 110; c.height = 70
+      const g = c.getContext('2d')
+      if (k) { g.fillStyle = color(k); g.fillRect(0, 0, 110, 70); g.fillStyle = '#fff'; g.font = '28px sans-serif'; g.fillText(k === 'del' ? '지움' : k, 40, 45) }
+      c.onclick = () => press(k)
+      keys.append(c)
+    }
+  }
+  // 누름 효과: 판 전체에 겹친 그림자가 서서히 사라진다 (배열이 바뀐 뒤에도 이어진다)
+  function glow(ms) {
+    const d = document.createElement('div')
+    d.style.cssText = 'position:absolute;width:350px;height:60px;pointer-events:none;background:rgba(0,0,0,.35)'
+    pad.prepend(d)
+    d.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, fill: 'forwards' }).onfinish = () => d.remove()
+  }
+  function press(k) {
+    if (!k) return
+    window.__got = k === 'del' ? window.__got.slice(0, -1) : window.__got + k
+    dots.textContent = '●'.repeat(Math.min(8, window.__got.length))
+    if (q.get('hidden')) document.getElementById('v') ? (document.getElementById('v').value = window.__got) : 0
+    if (window.__got.length === 6 && q.get('auto')) return void (location = q.get('auto') === 'out' ? `http://${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}/page?i=out` : '/page?i=next')
+    if (q.get('fx')) glow(Number(q.get('fx')))
+    setTimeout(draw, Number(q.get('slow') || 0))
+  }
+  draw()
+  if (q.get('look')) {
+    const c = document.createElement('canvas'), g = c.getContext('2d')
+    c.width = 330; c.height = 70
+    const d = g.createImageData(330, 70)
+    for (let i = 0; i < d.data.length; i += 4) { const n = Math.random() * 30; d.data.set([200 + n, 215 + n, 225 + n / 2, 255], i) }
+    g.putImageData(d, 0, 0)
+    pad.append(c)
+  }
+  if (q.get('jump')) pad.addEventListener('pointermove', draw)
+  if (q.get('hover')) for (const [t, v] of [['mouseover', '0 0 0 1px #888'], ['mouseout', '']]) keys.addEventListener(t, (e) => e.target !== keys && (e.target.style.boxShadow = v))
+  if (q.get('spin')) setInterval(draw, Math.max(90, Number(q.get('spin'))))
+</script>

@@ -53,7 +53,7 @@ for (const f of files) {
   }
 }
 
-for (const p of ['helpers/Dictation.app/Contents/MacOS/dictation', 'helpers/Voice.app/Contents/MacOS/rvaudio', 'helpers/Voice.app/Contents/MacOS/appleasr', 'helpers/silero_vad.onnx', 'licenses/SUPERTONIC-3-LICENSE.txt', 'licenses/NPM-LICENSES.txt', 'ko.lproj/InfoPlist.strings', 'en.lproj/InfoPlist.strings'])
+for (const p of ['helpers/Dictation.app/Contents/MacOS/dictation', 'helpers/Voice.app/Contents/MacOS/rvaudio', 'helpers/Voice.app/Contents/MacOS/appleasr', 'helpers/silero_vad.onnx', 'bin/maero-show', 'bin/maero-show.cjs', 'licenses/SUPERTONIC-3-LICENSE.txt', 'licenses/NPM-LICENSES.txt', 'ko.lproj/InfoPlist.strings', 'en.lproj/InfoPlist.strings'])
   if (!existsSync(join(res, p))) bad(`빠진 파일: ${p}`)
 
 // 새 버전을 확인할 주소: 우리 저장소여야 하고 토큰이 있으면 안 된다
@@ -76,6 +76,9 @@ try {
   check('electron-updater 불러오기', node(`${req}console.log(typeof r('electron-updater').MacUpdater==='function'?'updater-ok':'x')`), 'updater-ok')
   check('sherpa-onnx: 말소리 감지 모델을 올려 소리 한 조각 처리', node(`${req}const s=r('sherpa-onnx-node');const v=new s.Vad({sileroVad:{model:${JSON.stringify(join(res, 'helpers/silero_vad.onnx'))},threshold:0.5,minSilenceDuration:0.05,minSpeechDuration:0.064,windowSize:512,maxSpeechDuration:60},sampleRate:16000,debug:0,numThreads:1},5);v.acceptWaveform(new Float32Array(512));console.log(typeof s.OfflineTts==='function'&&v.isDetected()===false?'vad-ok':'x')`), 'vad-ok')
   if (!asar.listPackage(archive).includes('/out/main/supertonic-worker.js')) bad('빠진 파일: supertonic-worker.js')
+  // maero-show: Node가 없는 PATH에서도 앱의 실행 파일로 돈다. 받을 앱이 없으니 카드를 띄우지 못했다는 말만 나오고, 값은 나오지 않아야 한다
+  const show = spawnSync(join(res, 'bin/maero-show'), ['시험', '--', '/bin/echo', 'maero-value'], { cwd: '/', encoding: 'utf8', timeout: 10_000, input: '', env: { HOME: home, PATH: '/usr/bin:/bin' } })
+  check('maero-show: 앱의 실행 파일로 떠서 상태만 적음', { ...show, status: show.status === 3 && !(show.stdout + show.stderr).includes('maero-value') ? 0 : 1 }, '연결하지 못해')
   // bridge-server: 가짜 소켓 정보로 띄워 MCP initialize 응답만 본다
   writeFileSync(join(home, 'token'), 'x')
   const init = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'check', version: '0' } } }) + '\n'

@@ -94,6 +94,7 @@ test('폰 자산: 두 언어 모두 문법이 맞고 영어판에는 정해진 �
     assert.deepEqual(left, [], path)
   }
   assert.throws(() => compilePhone("T('noSuchKeyAtAll')", 'en'))
+  assert.throws(() => compilePhone("T(on ? 'startVoiceChatNow' : 'startDictationNow')", 'ko'), /열쇠를 바로/)
 })
 
 test('승인 카드: 쉬운 한 줄은 영어로 바뀌고, 명령과 남이 쓴 글은 그대로다', () => {

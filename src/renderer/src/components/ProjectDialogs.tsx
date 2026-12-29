@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { FolderPlus, Settings2, X } from 'lucide-react'
-import { PROJECT_INSTRUCTIONS_MAX, PROJECT_NAME_MAX, parseFolderName, parseInstructions, parseProjectName, type ProjectInfo, type ProjectModel, type ProjectResult } from '@shared/projects'
+import { Check, Folder, FolderInput, FolderPlus, FolderX, MessagesSquare, Settings2, Undo2, X, type LucideIcon } from 'lucide-react'
+import { GENERAL_NAME, GENERAL_PLACE, PROJECT_INSTRUCTIONS_MAX, PROJECT_NAME_MAX, parseFolderName, parseInstructions, parseProjectName, type MoveResult, type ProjectInfo, type ProjectModel, type ProjectResult } from '@shared/projects'
 import { specLabel } from '@shared/models'
 import type { ChatAgent } from '@shared/types'
-import { tildify } from '../lib/cn'
+import { cn, tildify } from '../lib/cn'
 import { useAgentModels } from '../lib/useAgentModels'
 import { useProjects } from '../lib/useProjects'
 import { Button, IconButton } from '../ui/button'
@@ -62,6 +62,79 @@ export function NewProjectDialog({ baseDir, onCreated, onClose }: { baseDir: str
       {why && (
         <p role="alert" className="text-sm text-danger">
           {why}
+        </p>
+      )}
+    </Dialog>
+  )
+}
+
+/**
+ * 대화를 다른 프로젝트로 옮긴다 (열 때 마운트한다). 목록에서 보이는 자리만 바뀐다.
+ * current: 지금 보이는 곳 (프로젝트 id나 GENERAL_PLACE). placed: 직접 옮긴 적이 있어 되돌릴 수 있다
+ */
+export function MoveDialog({ title, projects, current, placed, onMove, onClose }: { title: string; projects: ProjectInfo[]; current: string; placed: boolean; onMove(place: string | null): Promise<MoveResult>; onClose(): void }) {
+  const [query, setQuery] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const q = query.normalize('NFC').trim().toLowerCase()
+  const hit = (name: string) => name.normalize('NFC').toLowerCase().includes(q)
+  const general = tw(GENERAL_NAME)
+  const list = projects.filter((p) => hit(p.name))
+  async function go(place: string | null) {
+    if (busy) return
+    if (place === current) return onClose()
+    setBusy(true)
+    const r = await onMove(place)
+    setBusy(false)
+    if (r.ok) onClose()
+    else setError(tw(r.reason))
+  }
+  const row = (id: string, name: string, Icon: LucideIcon, hint?: string) => {
+    const on = id === current
+    return (
+      <li key={id}>
+        <button type="button" disabled={busy} aria-current={on ? 'true' : undefined} onClick={() => void go(id)} className={cn('flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-base transition-colors hover:bg-hover', on && 'bg-active')}>
+          <Icon size={16} strokeWidth={1.5} className="shrink-0 text-fg-muted" />
+          <span className="min-w-0 flex-1 truncate">{name}</span>
+          {hint && <span className="shrink-0 text-sm text-warning">{hint}</span>}
+          {on && (
+            <span className="inline-flex shrink-0 items-center gap-1 text-sm text-accent">
+              <Check size={16} strokeWidth={1.5} aria-hidden />
+              {tr('currentProject')}
+            </span>
+          )}
+        </button>
+      </li>
+    )
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(v) => !v && onClose()}
+      title={tr('moveToProject')}
+      icon={FolderInput}
+      description={title}
+      footer={
+        <>
+          {placed && (
+            <Button icon={Undo2} disabled={busy} className="mr-auto" onClick={() => void go(null)}>
+              {tr('moveBackToFolder')}
+            </Button>
+          )}
+          <Button onClick={onClose}>{tr('cancel')}</Button>
+        </>
+      }
+    >
+      <p className="mb-2 text-sm text-fg-muted">{tr('moveKeepsFolder')}</p>
+      {projects.length > 7 && <Input className="mb-2" aria-label={tr('findAProject')} placeholder={tr('findAProject')} value={query} onChange={(e) => setQuery(e.target.value)} />}
+      <ul>
+        {list.map((p) => row(p.id, p.name, p.missing ? FolderX : Folder, p.missing ? tr('folderMissing') : undefined))}
+        {hit(general) && row(GENERAL_PLACE, general, MessagesSquare)}
+        {!list.length && !hit(general) && <li className="px-2 py-1.5 text-sm text-fg-faint">{tr('noMatchingProjects')}</li>}
+      </ul>
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-danger">
+          {tr('couldntMove')}: {error}
         </p>
       )}
     </Dialog>

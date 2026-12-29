@@ -8,6 +8,10 @@ import { BuiltinBrowser } from '../../src/main/browser'
 import { DOWNLOAD_DIR } from '../../src/main/browser-files'
 import { hardenSession } from '../../src/main/browser-session'
 import { filledTests } from './filled-scenario'
+import { pinTests } from './pin-scenario'
+import { PIN_CSS, PIN_JS } from '../../src/main/remote/pin-client'
+import { pinSpeed } from './pin-speed'
+import { pinPhone } from './pin-phone'
 import { BASE, PORT, TMP, kit, ok, runAll, sleep, test } from './browser-kit'
 
 app.setName('maero')
@@ -23,7 +27,8 @@ app.whenReady().then(async () => {
   await b.webContents.loadURL('about:blank')
   const slot = { x: 700, y: 80, width: 680, height: 780 }
   b.setBounds(slot)
-  const { ag, call } = kit(() => builtinProvider(() => b, 2500))
+  const k = kit(() => builtinProvider(() => b, 2500))
+  const { ag, call } = k
   const tabsOf = (id: string) => [...raw.tabs.values()].filter((t: any) => t.owner?.chatId === 'e2e-' + id)
   const done = (...ids: string[]) => ids.forEach((i) => b.release('e2e-' + i))
   const has = async (id: string, text: string, why: string) => {
@@ -408,6 +413,46 @@ app.whenReady().then(async () => {
   })
 
   filledTests(call, done)
+  const inPage = async (id: string, expr: string) => (await (await builtinProvider(() => b, 2500).tab({ id: 'e2e-' + id, title: 'e2e ' + id })).cdp<{ result: { value: unknown } }>('Runtime.evaluate', { expression: expr, returnByValue: true })).result.value
+  pinTests(k, inPage, done)
+  test('15 폰 시트: 누르는 순간 표시가 잠깐 보이고, 준비 전에 누른 것은 보내지 않고 알린다', async () => {
+    const w = new BrowserWindow({ show: false, width: 390, height: 800, webPreferences: { contextIsolation: true, sandbox: true } })
+    try {
+      await w.loadURL('data:text/html,<meta charset=utf-8><body>')
+      const r = await w.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+        const st = document.createElement('style'); st.textContent = ${JSON.stringify(PIN_CSS)}; document.head.append(st)
+        const s = document.createElement('script'); s.textContent = ${JSON.stringify(PIN_JS)}; document.head.append(s)
+        const cv = document.createElement('canvas'); cv.width = 300; cv.height = 400
+        const image = cv.toDataURL(), sent = []
+        let seq = 1
+        RidePin.init({ rpc: async (m, a) => {
+          if (m === 'pin.open') return { info: { id: 'i', mode: 'pad', origin: 'https://a.example', purpose: 'x', expiresAt: Date.now() + 60000 }, token: 't', view: 'v', frame: { seq, image, w: 300, h: 400 } }
+          if (m === 'pin.press') { sent.push(a); await wait(100); return { state: 'pressed', frame: { seq: ++seq, image, w: 300, h: 400 } } }
+          return { ok: true }
+        } })
+        RidePin.event('pin:request', [{ id: 'i', mode: 'pad', origin: 'https://a.example', purpose: 'x', expiresAt: Date.now() + 60000 }])
+        await wait(300)
+        const img = document.querySelector('.pin-pad img'), b = img.getBoundingClientRect()
+        const tap = () => ['pointerdown', 'click'].forEach((t) => img.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: b.left + b.width / 2, clientY: b.top + b.height / 4 })))
+        const marks = () => document.querySelectorAll('.pin-tap').length, msg = () => document.querySelector('.pin-msg').textContent
+        const o = {}
+        tap(); o.now = marks()
+        tap(); o.early = msg(); o.sent1 = sent.length
+        await wait(130); tap(); o.sent2 = sent.length; o.after = msg()
+        await wait(400); o.gone = marks(); tap(); o.sent3 = sent.length
+        await wait(300); o.end = msg()
+        return o
+      })()`)
+      ok(r.now === 1 && r.gone === 0, '표시: ' + JSON.stringify(r))
+      ok(r.sent1 === 1 && r.sent2 === 1 && r.sent3 === 2, '보낸 수: ' + JSON.stringify(r))
+      ok(/들어가지 않았/.test(r.early) && /들어가지 않았/.test(r.after) && !/들어가지 않았/.test(r.end), '안내: ' + JSON.stringify(r))
+    } finally {
+      w.destroy()
+    }
+  })
+  pinSpeed(() => builtinProvider(() => b, 2500), inPage, done, (src) => win.webContents.executeJavaScript(`(async () => { const t = performance.now(), i = new Image(); i.src = ${JSON.stringify(src)}; await i.decode(); return performance.now() - t })()`))
+  pinPhone(() => builtinProvider(() => b, 2500), done)
   test('13 패널을 숨긴 채로도 비밀값을 가리고 찍는다', async () => {
     await call('k', 'navigate', { url: BASE + '/filled' })
     await call('k', 'fill_secret', { selector: '[name=number]', name: 'TEST_PHONE' })

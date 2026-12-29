@@ -22,7 +22,7 @@ export interface Line {
   stallMs: number
 }
 
-export async function openPhone(assets: Assets, line: Line = { delay: 20, stall: 0, stallMs: 0 }) {
+export async function openPhone(assets: Assets, line: Line = { delay: 20, stall: 0, stallMs: 0 }, extra?: (m: string, a: Any[]) => unknown) {
   const sent: string[] = []
   const items: Any[] = [{ type: 'user', text: '안녕' }, ...Array.from({ length: 30 }, (_, i) => ({ type: 'text', key: 'k' + i, msgId: 'm' + i, text: `본문입니다 ${i}` }))]
   const calls: [string, Any[]][] = []
@@ -34,6 +34,8 @@ export async function openPhone(assets: Assets, line: Line = { delay: 20, stall:
   const chats = [1, 2].map((n) => ({ id: id(n), thread: id(n + 4), title: n === 1 ? '대화 하나' : '대화 둘', role: 'orchestrator', agent: 'claude', profile: 'default', status: 'done', cwd: '/x', favorite: false }))
   const reply = (m: string, a: Any[]): unknown => {
     calls.push([m, a])
+    const x = extra?.(m, a)
+    if (x !== undefined) return x
     if (m === 'chat.list') return chats
     if (m === 'chat.page') return { events: a[0] === CHAT ? items : [{ type: 'text', key: 'o', msgId: 'o', text: '둘째 본문' }], cursor: null }
     if (m === 'chat.send' || m === 'chat.enqueue') return once.run(a[4], a[5], () => { sent.push(a[1]); items.push({ type: 'user', text: a[1] }); return null })
@@ -54,10 +56,10 @@ export async function openPhone(assets: Assets, line: Line = { delay: 20, stall:
     r.writeHead(200, { 'content-type': a.type, 'cache-control': 'no-store' }).end(a.body)
   })
   const wss = new WebSocketServer({ server: mac })
-  wss.on('connection', (w: WebSocket) => w.on('message', (d) => {
+  wss.on('connection', (w: WebSocket) => w.on('message', async (d) => {
     const { id: n, m, a } = JSON.parse(String(d))
     let out: object
-    try { out = { id: n, r: reply(m, a) } } catch (e) { out = { id: n, err: (e as Error).message, code: (e as Any).code } }
+    try { const r = reply(m, a); out = { id: n, r: r instanceof Promise ? await r : r } } catch (e) { out = { id: n, err: (e as Error).message, code: (e as Any).code } }
     if (!(dropReply && m === 'chat.send')) w.send(JSON.stringify(out))
   }))
   await new Promise<void>((r) => mac.listen(0, '127.0.0.1', r))
@@ -111,7 +113,7 @@ export async function openPhone(assets: Assets, line: Line = { delay: 20, stall:
   await sleep(600)
   const fire = (hidden: boolean): string => `__h=${hidden};document.dispatchEvent(new Event('visibilitychange'))`
   return {
-    js, until, has, sent, items, calls, links, line, wss,
+    cdp: c.tab.cdp, js, until, has, sent, items, calls, links, line, wss,
     set: (o: { statusMs?: number; dropReply?: boolean; wsStuck?: boolean }) => {
       statusMs = o.statusMs ?? statusMs
       dropReply = o.dropReply ?? dropReply

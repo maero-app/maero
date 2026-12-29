@@ -11,7 +11,7 @@ import { ArrowLeftRight, ArrowUp, Check, ChevronRight, CornerDownLeft, CornerDow
 import { applyEvent, foldEvents, Item } from '../chatModel'
 import { cn, tildify } from '../lib/cn'
 import { useProjects } from '../lib/useProjects'
-import { profileLabel, projectOf } from '@shared/projects'
+import { profileLabel, shownProject } from '@shared/projects'
 import { useComposer } from '../lib/dictation'
 import { hasDraft, setDraft, useDraft } from '../lib/drafts'
 import { usePane } from '../lib/pane'
@@ -40,6 +40,8 @@ import { tr, tw } from '../lib/i18n'
 
 interface Props {
   info: ChatInfo
+  /** 작업자면 그 오케스트레이터 (프로젝트 이름은 오케스트레이터를 따른다) */
+  root?: ChatInfo
   /** 이 대화 아래의 작업자들 (실행 중 표시용) */
   workers?: ChatInfo[]
   prependRules: boolean
@@ -156,7 +158,7 @@ export function Markdown({ text }: { text: string }) {
 }
 
 
-export default function ChatPane({ info, workers, prependRules, embedded, onEnd, onOpenTerminal, onGeminiLogin }: Props) {
+export default function ChatPane({ info, root, workers, prependRules, embedded, onEnd, onOpenTerminal, onGeminiLogin }: Props) {
   const [items, setItems] = useState<Item[]>([])
   const { projects } = useProjects()
   // 쓰던 글은 대화별 초안에 있다: 칸이 다른 대화로 바뀌었다 돌아와도 남는다
@@ -329,7 +331,8 @@ export default function ChatPane({ info, workers, prependRules, embedded, onEnd,
     }
   }
 
-  const project = projectOf(info.cwd, projects)
+  // 목록에서 보이는 프로젝트와 같은 이름을 보인다. 실제 작업 폴더는 머리글의 도움말(subTitle)에 있다
+  const project = shownProject(root ?? info, projects)
   const running = info.status === 'running'
   const rulesOn = info.rulesInjected.length > 0
   const roleLabel = info.role === 'orchestrator' ? tr('orchestrator') : info.role === 'worker' ? tr('worker') : undefined
@@ -539,7 +542,7 @@ export default function ChatPane({ info, workers, prependRules, embedded, onEnd,
               {tr('dropHereToAttach')}
             </div>
           )}
-          <QueueList chatId={info.id} items={queue} running={running} />
+          <QueueList chatId={info.id} items={queue} running={running} agent={info.agent} />
           <AttachmentTray list={att.list} busy={att.busy} onRemove={att.remove} />
           <textarea
             ref={inputRef}

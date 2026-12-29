@@ -86,14 +86,15 @@ export class PermissionBroker {
     return no ? { kind: 'deny', message: no } : { kind: 'pass' }
   }
 
-  /** CLI가 스스로 물은 것을 그대로 카드로 전한다 */
-  decide(chat: PermChat, tool: string, input: unknown): Promise<{ allow: boolean; message?: string }> {
+  /** CLI가 스스로 물은 것을 그대로 카드로 전한다. gone이 울리면(CLI가 물음을 거둠) 그 카드만 닫는다 */
+  decide(chat: PermChat, tool: string, input: unknown, gone?: AbortSignal): Promise<{ allow: boolean; message?: string }> {
     const root = chat.root ?? chat.id
     const near = [...this.pending.values()].find((p) => p.root === root && p.req.groupId === p.req.id && Date.now() - p.at < GROUP_MS)
     const id = randomUUID()
     const req: PermissionRequest = { id, chatId: chat.id, chatTitle: chat.title, tool, summary: summaryOf(tool, input), headline: headline(tool, input), agentNote: agentNote(input), groupId: near?.req.id ?? id }
     return new Promise((resolve) => {
       this.pending.set(id, { req, at: Date.now(), root, resolve })
+      gone?.addEventListener('abort', () => this.cancelWhere((r) => r.id === id), { once: true })
       this.sink.request(req)
       this.onAsked?.(req.chatId)
     })
@@ -134,8 +135,12 @@ export class PermissionBroker {
 
   /** 대화가 중지·종료되면 그 대화의 대기 요청을 거부로 닫는다 */
   cancelChat(chatId: string): void {
+    this.cancelWhere((r) => r.chatId === chatId)
+  }
+
+  private cancelWhere(match: (r: PermissionRequest) => boolean): void {
     for (const [id, p] of [...this.pending]) {
-      if (p.req.chatId !== chatId) continue
+      if (!match(p.req)) continue
       this.pending.delete(id)
       if (p.timer) clearTimeout(p.timer)
       p.resolve({ allow: false, message: '대화가 중지되어 요청이 취소되었습니다' })

@@ -5,13 +5,15 @@ import type { ApprovalMode, ApprovalModeState, AskToggle } from './approval-mode
 import type { RemoteConfig } from './remote-config'
 import type { LanguageSetting } from './i18n/core'
 import type { AcpAgentId, AcpAgentSettings, AcpStatus } from './acp-agents'
-import type { ProjectPatch, ProjectResult, ProjectsState } from './projects'
+import type { MoveResult, ProjectPatch, ProjectResult, ProjectsState } from './projects'
 import type { Snippet, SnippetInput, SnippetKind, SnippetSaveResult } from './snippets'
 import type { DefaultPromptSettings } from './default-prompt'
 import type { ChatMode } from './chat-mode'
 import type { ChatRenameResult } from './chat-title'
 import type { AccountNames, ChatAccount } from './account'
 import type { AiChoice, AiState, SwitchAgentResult } from './provider-switch'
+import type { ResourceSnapshot, ResourceWatch } from './resource'
+import type { RendererShortcut, ShortcutOverrides } from './shortcuts'
 
 export type AgentKind = ChatAgent | 'shell'
 
@@ -96,6 +98,10 @@ export interface AppSettings {
   voicePhoneBarge: boolean
   /** 음성 대화 켜고 끄기 전역 단축키 (Electron accelerator) */
   voiceHotkey: string
+  /** 기본값에서 바꾼 단축키만 (shared/shortcuts.ts). 음성 대화 키는 voiceHotkey */
+  shortcuts: ShortcutOverrides
+  /** 어디서나 마에로 창을 불러오는 단축키를 쓴다 (기본 켬) */
+  summonOn: boolean
   /** 현재 턴이 끝나면 대기 큐의 첫 메시지를 자동으로 보낸다 */
   autoSendQueue: boolean
   /** 창이 앞에 없을 때 승인 요청·작업 완료를 macOS 알림으로 알린다 (기본 켬). 데스크톱 설정 화면에서만 바꾼다 */
@@ -409,8 +415,12 @@ export interface ChatInfo {
   nextAgent?: ChatAgent
   /** AI를 바꾼 뒤 아직 메시지를 보내지 않았다: 화면에 대기로 보인다 (shared/background.ts shownStatus) */
   fresh?: true
+  /** 사용자가 정한 소속 (프로젝트 id나 'general'. 없으면 cwd로 계산). 목록에 보이는 자리만 정한다. 폰에는 보내지 않는다 */
+  place?: string
   /** 속한 프로젝트. 폰에 보낼 때만 채운다 (폰에는 cwd를 보내지 않는다) */
   projectId?: string
+  /** 직접 정한 소속이다. 폰에 보낼 때만 채운다 */
+  placed?: true
   /** 오케스트레이션의 즐겨찾기 (이력 기록의 pinned). 기록이 아직 없으면(첫 응답 전) 칸이 없고, 그때는 즐겨찾기할 수 없다 */
   favorite?: boolean
   /** 즐겨찾기한 오케스트레이션의 마지막 활동 시각 (폰 목록 순서) */
@@ -475,6 +485,84 @@ export interface AttachmentUpload {
 // ── 도구 권한 ────────────────────────────────────────
 
 export type PermissionDecision = 'once' | 'deny'
+
+// ── 숫자 비밀번호 직접 누르기 (browser_request_pin) ──
+
+/** 어느 화면에서 누르는가: 앱 창이나 연결된 폰 */
+export type PinChannel = 'mac' | 'phone'
+/** 끝난 이유 코드 */
+export type PinWhy = 'done' | 'done-moved' | 'cancelled' | 'timeout' | 'origin' | 'moved' | 'gone' | 'unsteady' | 'rejected' | 'held' | 'closed' | 'busy' | 'error'
+export interface PinInfo {
+  id: string
+  /** pad: 페이지 숫자판 그림을 누른다, input: 마에로 숫자판에서 받아 칸에 넣는다 */
+  mode: 'pad' | 'input'
+  /** 브라우저가 알려 준 페이지 출처 */
+  origin: string
+  /** 대상이 다른 출처의 iframe 안이면 그 출처 */
+  frameOrigin?: string
+  /** 에이전트가 쓴 용도 */
+  purpose: string
+  digits?: number
+  expiresAt: number
+}
+/** 숫자판 그림 한 장. 누를 때마다 새로 온다 */
+export interface PinFrame {
+  seq: number
+  image: string
+  w: number
+  h: number
+}
+export interface PinOpened {
+  info: PinInfo
+  /** 이 화면만 쓰는 1회용 토큰 */
+  token: string
+  /** 이 화면의 이름 (pin:claimed에서 누가 맡았는지 견준다) */
+  view: string
+  frame: PinFrame | null
+}
+/** changed: 그사이 배열이 바뀌어 누르지 않았다. stale: 옛 그림을 눌러 받지 않았다 */
+export interface PinPressResult {
+  state: 'pressed' | 'changed' | 'stale' | 'ended'
+  frame: PinFrame | null
+}
+
+// ── 사용자 화면에만 보이는 카드 (show-card.ts) ──
+
+/** 값의 출처: 새 폰 연결 짝 코드, 키체인에 저장된 값, 명령의 출력 */
+export type ShowKind = 'pair' | 'secret' | 'output'
+/** 끝난 이유 코드 */
+export type ShowWhy = 'connected' | 'closed' | 'timeout' | 'locked' | 'replaced' | 'failed'
+/** 카드 겉면. 값은 없다 */
+export interface ShowInfo {
+  id: string
+  kind: ShowKind
+  /** output: AI가 쓴 제목 */
+  title?: string
+  /** secret: 변수명, output: 실행한 명령 (값처럼 보이는 조각은 가림) */
+  source?: string
+  /** pair: 새 폰이 있어야 하는 곳 */
+  via?: 'lan' | 'tailscale'
+  /** output: 0이 아닌 종료 코드 */
+  exit?: number
+  expiresAt: number
+}
+export interface ShowOpened {
+  info: ShowInfo
+  /** 이 화면만 쓰는 1회용 토큰 */
+  token: string
+  /** 이 화면의 이름 (show:seen에서 누가 봤는지 견준다) */
+  view: string
+}
+/** "보기"나 "복사"를 누른 화면에만 가는 값 */
+export interface ShowValue {
+  expiresAt: number
+  text?: { body: string; cut: boolean }
+  /** 표준 오류. 카드에서 접어 둔다 */
+  err?: { body: string; cut: boolean }
+  /** qrSvg는 맥 화면에만 */
+  pair?: { base: string; code: string; link: string; qrSvg?: string }
+}
+export type ShowCopyWhat = 'text' | 'err' | 'link' | 'code'
 
 /** browser_fill_secret 사용 기록 한 건. 값과 글자 수는 남기지 않는다 */
 export interface SecretUse {
@@ -618,7 +706,8 @@ export type ChatEvent =
   /** 에이전트가 만든 이미지 파일. path는 맥 안에서만 쓰고, 폰에는 path를 빼고 인증이 필요한 url만 보낸다 */
   | { type: 'image'; id: string; name: string; path: string; prompt?: string; url?: string }
   | { type: 'error'; message: string }
-  | { type: 'turn-done' }
+  /** cut: "지금 보내기"가 끊은 턴이다. 쓰다 만 글은 답이 아니다 */
+  | { type: 'turn-done'; cut?: true }
   | { type: 'notice'; text: string }
 
 /** 대화 한 쪽 (오래된 것부터). cursor를 before로 주면 그 앞쪽을 받는다. null이면 대화의 처음이다 */
@@ -699,7 +788,13 @@ export interface ConvEnded {
   continuing: number
 }
 
-/** 대화 모드 전역 단축키 등록 상태 (main → renderer) */
+/** 어디서나 쓰는 단축키의 등록 상태 (main → renderer). summon이 null이면 꺼 두었다 */
+export interface GlobalShortcutStatus {
+  voice: ConvHotkeyStatus
+  summon: ConvHotkeyStatus | null
+}
+
+/** 전역 단축키 하나의 등록 상태 (main → renderer) */
 export interface ConvHotkeyStatus {
   /** 설정된 accelerator (예: Alt+Space) */
   accelerator: string
@@ -863,6 +958,8 @@ export interface SessionRecord {
   status: SessionRecordStatus
   /** 즐겨찾기 */
   pinned: boolean
+  /** 사용자가 정한 소속 (정한 적이 없으면 칸이 없다) */
+  place?: string
   cwd: string
   lastMessage: string
   lastMessageRole: 'assistant' | 'user'
@@ -883,8 +980,10 @@ export interface SessionSummary {
   /** 즐겨찾기 */
   pinned: boolean
   cwd: string
-  /** 속한 프로젝트 (없으면 "일반"). main이 cwd로 계산한다 */
+  /** 속한 프로젝트 (없으면 "일반"). main이 정한 소속과 cwd로 계산한다 */
   projectId?: string
+  /** 직접 정한 소속이다 */
+  placed?: true
   agent: ChatAgent
   profile: string
   workerCount: number
@@ -922,6 +1021,8 @@ export interface ChatLogRecord {
   named?: true
   /** 즐겨찾기 (예전 기록에는 칸이 없다) */
   favorite?: true
+  /** 사용자가 정한 소속 (정한 적이 없으면 칸이 없다) */
+  place?: string
   createdAt: number
   updatedAt: number
   sessionId?: string
@@ -944,6 +1045,8 @@ export interface ChatLogSummary {
   profile: string
   /** 속한 프로젝트 (없으면 "일반") */
   projectId?: string
+  /** 직접 정한 소속이다 */
+  placed?: true
   title: string
   /** 사용자가 직접 정한 이름이다 (자동 제목이 덮어쓰지 않는다) */
   named?: true
@@ -1061,6 +1164,14 @@ export interface IdeApi {
     geminiRecheck(): Promise<AgentUsage>
     onUpdate(cb: (s: UsageSnapshot) => void): () => void
   }
+  /** 맥 자원 보기 (읽기만) */
+  resource: {
+    /** 마지막으로 잰 값. 아직 없으면 null */
+    get(): Promise<ResourceSnapshot | null>
+    /** 이 창이 보는 정도를 알린다. 재는 간격이 여기에 달렸다 */
+    watch(w: ResourceWatch): void
+    onUpdate(cb: (s: ResourceSnapshot) => void): () => void
+  }
   remote: {
     status(): Promise<RemoteStatus>
     setEnabled(on: boolean): Promise<RemoteStatus>
@@ -1165,6 +1276,14 @@ export interface IdeApi {
     restart(confirmed: boolean): Promise<UpdateRestart>
     onState(cb: (s: UpdateState) => void): () => void
   }
+  shortcuts: {
+    status(): Promise<GlobalShortcutStatus>
+    onStatus(cb: (s: GlobalShortcutStatus) => void): () => void
+    /** 앱 메뉴나 내장 브라우저에서 눌렀다: 화면이 맡는 동작을 한다 */
+    onRun(cb: (id: RendererShortcut) => void): () => void
+    /** 설정에서 새 키를 받는 동안 전역 단축키와 메뉴 단축키를 멈춘다 */
+    recording(on: boolean): void
+  }
   chat: {
     open(req: ChatOpenRequest): Promise<ChatInfo>
     send(id: string, text: string, attachments?: AttachmentUpload[], mode?: ChatMode): Promise<void>
@@ -1226,12 +1345,16 @@ export interface IdeApi {
     setSessionRules(id: string, rules: string): Promise<SetSessionRulesResult>
     /** 열린 채팅·지휘자·작업자의 이름을 바꾼다 (shared/chat-title.ts 규칙) */
     rename(id: string, title: string): Promise<ChatRenameResult>
+    /** 목록에서 보이는 프로젝트를 정한다 (프로젝트 id나 'general', null이면 작업 폴더로 계산). 작업 폴더와 권한은 그대로다 */
+    move(id: string, place: string | null): Promise<MoveResult>
   }
   /** 일반 채팅 목록 (폰 "채팅" 탭과 같은 기록) */
   chatLogs: {
     list(): Promise<ChatLogSummary[]>
     /** 저장된 채팅의 이름을 바꾼다 (열려 있으면 열린 대화도 함께) */
     rename(id: string, title: string): Promise<ChatRenameResult>
+    /** 저장된 채팅을 다른 프로젝트에 보이게 한다 (열려 있으면 열린 대화도 함께) */
+    move(id: string, place: string | null): Promise<MoveResult>
     /** 즐겨찾기 켜고 끄기. 마지막 활동 시각은 그대로다 */
     favorite(id: string, on: boolean): Promise<FavoriteResult>
     /** 열려 있으면 그 대화, 아니면 이어 갈 수 있게 연다 (프로세스는 첫 메시지 때 뜬다) */
@@ -1263,6 +1386,8 @@ export interface IdeApi {
     undelete(id: string): Promise<boolean>
     /** pinned는 즐겨찾기다 */
     patch(id: string, p: { title?: string; pinned?: boolean }): Promise<void>
+    /** 저장된 오케스트레이션을 다른 프로젝트에 보이게 한다 (열려 있으면 열린 대화도 함께) */
+    move(id: string, place: string | null): Promise<MoveResult>
     /** 이력이 바뀌면 (새 기록·삭제·이름 변경, 오케스트레이션을 열거나 닫음) */
     onChanged(cb: () => void): () => void
   }
@@ -1282,6 +1407,31 @@ export interface IdeApi {
     onResolved(cb: (requestId: string) => void): () => void
     /** 맥 알림을 눌렀다: 이 요청들의 카드를 맨 앞에 펼친다 */
     onReveal(cb: (requestIds: string[]) => void): () => void
+  }
+  /** 사용자 화면에만 보이는 카드 */
+  show: {
+    pending(): Promise<ShowInfo[]>
+    open(id: string): Promise<ShowOpened>
+    reveal(id: string, token: string): Promise<ShowValue>
+    /** 맥이 클립보드에 넣는다 (값은 돌려주지 않는다) */
+    copy(id: string, token: string, what: ShowCopyWhat): Promise<{ ok: boolean }>
+    close(id: string, token: string): Promise<{ ok: true }>
+    onRequest(cb: (info: ShowInfo) => void): () => void
+    onSeen(cb: (id: string, view: string) => void): () => void
+    onResolved(cb: (id: string, why: ShowWhy) => void): () => void
+  }
+  /** 숫자 비밀번호 직접 누르기 */
+  pin: {
+    pending(): Promise<PinInfo[]>
+    open(id: string): Promise<PinOpened>
+    press(id: string, token: string, seq: number, x: number, y: number): Promise<PinPressResult>
+    digits(id: string, token: string, value: string): Promise<{ ok: boolean }>
+    done(id: string, token: string): Promise<{ ok: true }>
+    cancel(id: string, token: string): Promise<{ ok: true }>
+    onRequest(cb: (info: PinInfo) => void): () => void
+    /** 한 화면이 먼저 눌러 맡았다. view가 내 것이 아니면 닫는다 */
+    onClaimed(cb: (id: string, view: string) => void): () => void
+    onResolved(cb: (id: string, why: PinWhy) => void): () => void
   }
   dialog: {
     pickFolder(start?: string): Promise<string | null>

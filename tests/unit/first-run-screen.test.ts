@@ -131,7 +131,7 @@ test('절대 규칙 카드: 승인 카드 바로 뒤에 있고, 글에 적은 �
   const ids = [...src('renderer/src/components/firstRun/Guide.tsx').matchAll(/\{ pic: '(\w+)'/g)].map((m) => m[1])
   assert.deepEqual(ids, ['chat', 'split', 'ask', 'rules', 'remote', 'browser', 'voice'])
   for (const d of [ko, en]) for (const k of ['settings', 'setTabRules', 'global', 'save'] as const) assert.ok(d.frRulesText.includes(d[k]), d[k])
-  assert.match(src('main/app-menu.ts'), /label: settingsLabel, accelerator: 'CmdOrCtrl\+,'/)
+  assert.match(src('main/app-menu.ts'), /item\('settings', '설정…'\)/)
   // 저장한 글은 다음에 읽을 때 들어가고, 대화는 열 때 한 번 읽는다
   assert.ok(saveRules('global', T, '답은 한국어로 한다.', getRules(T).globalVersion).ok)
   assert.match(getRules(T).combined, /답은 한국어로 한다\./)

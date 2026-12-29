@@ -36,11 +36,10 @@ test('C1: 키보드 판정은 폭으로 묶는다 (375x667에서 키보드 높�
   assert.equal(kb(667, 375, 375, false), false, '가로로 돌리면 폭이 달라 따로 잰다')
 })
 
-test('C1: 키보드 중에는 헤더를 제목 한 줄(44px)로 접고 대기 칩을 숨긴다', () => {
+test('C1: 키보드 중에는 헤더를 제목 한 줄(44px)로 접는다', () => {
   const c = css(), a = app()
   assert.match(c, /\.kb \.chat-bar\{min-height:calc\(var\(--top\) \+ 44px\)\}/)
   assert.match(c, /\.kb #headBtn\{display:none\}/)
-  assert.match(a, /qb\.hidden = inView\('\.mwrap\.queued'\) \|\| document\.documentElement\.classList\.contains\('kb'\)/)
   assert.match(a, /document\.documentElement\.classList\.toggle\('kb', kb\); syncStrip\(\)/)
   // 보이는 것이 없으면 작업 줄을 접는다(빈 44px 줄이 남지 않게)
   assert.match(html(), /<div id="strip" class="none" role="status">/)
@@ -155,9 +154,9 @@ test('C2: 입력창 위 모델 줄을 없애고 헤더 상태 줄을 누르면 �
   assert.ok(ICONS['chevron-down'])
 })
 
-test('C2: 대기 메시지가 대화 화면에 보이면 대기 칩을 숨긴다', () => {
+test('C2: 대기열 시트를 여는 점선 말풍선의 버튼이 보일 때만 대기 칩을 숨긴다', () => {
   const a = app()
-  assert.match(a, /qb\.hidden = inView\('\.mwrap\.queued'\)/)
+  assert.match(a, /qb\.hidden = inView\('\.q-open'\)\n/)
   assert.match(a, /\$\('#msgs'\)\.addEventListener\('scroll', syncStrip, \{ passive: true \}\)/)
 })
 

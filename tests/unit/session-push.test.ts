@@ -150,6 +150,42 @@ test('서비스 워커: sess 코드면 pending의 세션 문구로 띄우고, �
   assert.equal(opened[1], '/?from=sess')
 })
 
+test('서비스 워커: 기록 id를 함께 넘기고, 맥에 닿지 못한 알림은 앱이 다시 묻게 표시한다', async () => {
+  const thread = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const shown: any[] = []
+  const opened: string[] = []
+  const posted: any[] = []
+  const kept: any[] = []
+  let wins: any[] = []
+  let ok = true
+  const h: Record<string, (e: any) => void> = {}
+  const sw: any = {
+    addEventListener: (n: string, f: any) => (h[n] = f),
+    registration: { showNotification: async (_t: string, o: any) => void shown.push(o) },
+    caches: { open: async () => ({ put: async (k: string, r: any) => void (k === '/__open' && kept.push(JSON.parse(r.b))), delete: async () => true }) },
+    clients: { matchAll: async () => wins, openWindow: async (u: string) => void opened.push(u), claim: async () => {} },
+    skipWaiting: () => {}
+  }
+  const pending = { session: { at: 1, notes: cleanNotes([{ chatId: 'abc-1', thread, title: '논문', state: 'done', at: 1 }, { chatId: 'x', thread: '../x', title: '', state: 'done', at: 1 }]).slice(0, 1) } }
+  class Response { constructor(public b: string) {} }
+  vm.runInNewContext(SW_JS, { self: sw, Response, fetch: async () => ({ ok, json: async () => pending }), Date, encodeURIComponent, String, Array, JSON, setTimeout })
+  const run = async (n: string, e: any) => { let w: Promise<unknown> = Promise.resolve(); h[n]({ ...e, waitUntil: (p: Promise<unknown>) => (w = p) }); await w }
+  const push = () => run('push', { data: { json: () => ({ k: 'sess' }) } })
+  const tap = () => run('notificationclick', { notification: { data: shown.at(-1).data, close: () => {} } })
+  await push(); await tap()
+  assert.equal(opened[0], `/?chat=abc-1&thread=${thread}`)
+  assert.equal(kept[0].thread, thread)
+  ok = false
+  await push(); await tap()
+  assert.equal(opened[1], '/?from=sess&late=1')
+  assert.equal(kept[1].late, 1)
+  // 떠 있는 앱에는 신호로 (포커스가 거절돼도)
+  wins = [{ focus: async () => { throw new Error('no') }, postMessage: (m: any) => posted.push({ ...m }) }]
+  await tap()
+  assert.deepEqual(posted.map(({ at, shown, ...m }) => (assert.ok(at >= shown && shown > 0), m)), [{ t: 'open-chat', id: null, thread: null, late: 1 }])
+  assert.equal(cleanNotes([{ chatId: 'x', thread: '../x', title: '', state: 'done', at: 1 }])[0].thread, undefined)
+})
+
 // ── 푸시로만: 지금 보고 있는 대화만 뺀다 ──
 const settled = () => new Promise<void>((r) => setImmediate(r))
 /** answers: 맥이 물었을 때 폰이 답하는가. 멈춘 연결이면 답이 없다 */
@@ -352,9 +388,9 @@ test('서비스 워커: 앱이 떠 있어도 푸시마다 알림을 띄우고(�
   assert.equal(shown.length, 1)
   handlers.notificationclick({ notification: { data: shown[0].o.data, close: () => {} }, waitUntil: (p: Promise<unknown>) => (wait = p) })
   await wait
-  assert.deepEqual(sent, [{ t: 'open-chat', id: 'c-9' }])
+  assert.deepEqual(sent.map(({ at, shown, ...m }) => (assert.ok(at >= shown && shown > 0), m)), [{ t: 'open-chat', id: 'c-9', thread: null, late: 0 }])
   assert.deepEqual(opened, [])
-  assert.equal(stored[0][1].id, 'c-9')
+  assert.equal(stored.find(([k]) => k === '/__open')[1].id, 'c-9')
 })
 
 test('서비스 워커: 맥에 닿지 못해 요청이 매달려도 4초쯤 뒤에는 알림을 띄운다', async () => {

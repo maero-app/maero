@@ -281,6 +281,7 @@ export function needsProof(p: Pick<PermissionRequest, 'summary' | 'approval'>): 
 /** 증명이 묶이는 대상: 요청 하나와 답 하나 */
 export const permRef = (id: string, decision: string): string => `perm:${id}:${decision}`
 export const secretRef = (id: string): string => `secret:${id}`
+export const showRef = (id: string): string => `show:${id}`
 /** 권한 무시 켜기: 대화 하나 또는 기본 모드 */
 export const bypassRef = (chatId: unknown): string => `mode:bypass:${chatId === null ? 'default' : String(chatId)}`
 /** 절대 규칙 저장: 고칠 규칙·읽은 버전·저장할 글 전체에 묶는다 (다른 글에는 못 쓴다). 폰도 같은 방법으로 만든다 (rules-client.ts) */
@@ -320,6 +321,10 @@ export class LockGate {
     if (method === 'secret.submit') {
       if (!spend(secretRef(String(args[0])), args[3])) throw new LockError('proof')
       return args.slice(0, 3)
+    }
+    if (method === 'show.reveal') {
+      if (!spend(showRef(String(args[0])), args[2])) throw new LockError('proof')
+      return args.slice(0, 2)
     }
     // 권한 무시를 켤 때만 확인한다. 자동·수동으로 바꾸는 것은 바로 된다
     if (method === 'perm.setMode') {
@@ -368,7 +373,7 @@ export class LockGate {
 
   /** 잠긴 기기의 서비스 워커에 줄 알림 내용: 승인·비밀값 요청은 카드와 같게, 대화 제목·결과는 뺀다 */
   push(p: PushPending): PushPending {
-    const { session, ...rest } = p
-    return { ...rest, ...(session ? { session: { ...session, notes: session.notes.map((n) => ({ chatId: n.chatId, state: n.state, at: n.at, title: '대화' })) } } : {}) }
+    const { session, from, ...rest } = p
+    return { ...rest, ...(from ? { from: { chatId: from.chatId } } : {}), ...(session ? { session: { ...session, notes: session.notes.map((n) => ({ chatId: n.chatId, state: n.state, at: n.at, title: '대화' })) } } : {}) }
   }
 }

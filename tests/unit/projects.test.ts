@@ -116,7 +116,7 @@ test('새 대화 기록에 새 칸이 없다: 옛 버전도 그대로 읽는다'
   must(p.update(id, { instructions: '표로 정리' }))
   const cm = new ChatManager({ event: () => {}, info: () => {}, queue: () => {} })
   cm.store = new SessionStore(join(root, 'sessions'))
-  cm.projectOf = (c) => p.idOf(c)
+  cm.projectOf = (c) => p.shownId(c)
   cm.projectDefaults = (c, a) => p.defaultsFor(c, a)
   cm.onCreated = (i) => p.used(i)
   const cwd = join(base, 'paper')
@@ -206,7 +206,7 @@ function phone() {
   const b: RemoteBackend = {
     chatList: () => [], chatHistory: () => [], chatSend: () => {}, chatEnqueue: () => {}, chatStop: () => {}, chatClose: () => {}, chatQueue: () => [], permPending: () => [], permRespond: () => {},
     projects: { list: () => r.p.phoneState(), create: (n) => r.p.create(n) },
-    projectOf: (c) => r.p.idOf(c),
+    projectOf: (c) => r.p.shownId(c),
     profiles: () => ({ claude: { active: 'default', items: [{ id: 'default', name: '기본 계정' }, { id: 'work', name: 'work' }] }, codex: { active: 'default', items: [{ id: 'default', name: '기본 계정' }] }, gemini: { active: 'default', items: [{ id: 'default', name: '기본 계정' }] } }),
     chatNew: (q) => { made.push(q); return info({ cwd: r.p.folderFor(q.projectId), role: q.kind, agent: q.agent, profile: q.profile }) }
   }

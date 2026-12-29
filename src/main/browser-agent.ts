@@ -12,6 +12,8 @@ import type { BrowserAction, SecretUse } from '@shared/types'
 import { isGuardFile } from './guard-files'
 import { FilledSecrets, SECRET_MASK, guardSelector, type FieldDesc } from './filled-secrets'
 import { SecretUses, secretOrigin } from './secret-use'
+import { openPin, type DocId } from './browser-pin'
+import { MAX_PIN_DIGITS, cleanPurpose, pinOk, pinResultText, type PinHub } from './pin-input'
 
 /**
  * 에이전트용 브라우저 제어 (browser_* 도구).
@@ -474,6 +476,8 @@ interface FrameInfo {
   parent: string | null
   url: string
   origin: string
+  /** 문서마다 다른 값 (같은 주소를 다시 불러와도 바뀐다) */
+  loader: string
 }
 
 /** ref 문자열: 최상위 문서는 "e12", iframe 안은 "f2:e12" */
@@ -518,6 +522,11 @@ export class BrowserAgent {
   /** 행위자별 가린 대화상자 글 → 원문 (accept_dialog에는 에이전트가 본 가린 글이 온다) */
   private dialogs = new Map<string, Map<string, string>>()
 
+  /** 숫자 비밀번호 직접 누르기 (index.ts가 넣는다). 누름은 여기로 오지 않는다: 앱 창과 폰만 PinHub를 부른다 */
+  pin: PinHub | null = null
+  /** 사용자가 숫자를 누르는 중인 대화와 탭. 그동안 browser_*는 그 탭을 읽거나 조작하지 못한다 */
+  private pinning: { actor: string; tab: string } | null = null
+
   constructor(
     private getProvider: () => TabProvider,
     private emit: (a: BrowserAction) => void,
@@ -529,6 +538,7 @@ export class BrowserAgent {
   /** 도구 호출 하나를 순서대로 실행한다 */
   run(actor: Actor, method: string, p: Record<string, unknown>): Promise<McpResult> {
     const queued = Date.now()
+    if (this.pinning?.actor === actor.id) return Promise.resolve(text(PIN_BUSY, true))
     const job = (this.chains.get(actor.id) ?? Promise.resolve()).then(() => this.exec(actor, method, p, queued))
     const tail = job.catch(() => {})
     this.chains.set(actor.id, tail)
@@ -553,6 +563,10 @@ export class BrowserAgent {
       const open = async (): Promise<AgentTab> => {
         const tab = (live = await provider.tab(actor))
         if (!tab.alive()) throw new Error('탭이 닫혔습니다')
+        if (this.pinning?.tab === tab.key) {
+          live = undefined
+          throw new Error(PIN_BUSY)
+        }
         st = this.state(tab)
         this.actors.set(tab, actor)
         st.waitMs = 0
@@ -577,6 +591,11 @@ export class BrowserAgent {
       error = this.filled.mask((e as Error).message)
       this.emit({ ...base, status: 'error', message: error, ts: Date.now() })
       out = { __mcp: true, content: [{ type: 'text', text: `오류: ${error}` }], isError: true }
+    }
+    // 숫자를 누르는 동안 쌓인 알림은 버린다: 페이지가 띄운 글에 누른 숫자가 있을 수 있다
+    if (action === 'request_pin' && live) {
+      await live.notes?.().catch(() => [])
+      live = undefined
     }
     // 대화상자·내려받기 알림은 성공·실패와 상관없이 앞에 붙인다. 페이지가 정한 글이 섞여 있어 페이지 데이터로 감싼다
     const notes = ((await live?.notes?.().catch(() => [])) ?? []).map((n) => this.maskNote(actor, n))
@@ -747,6 +766,8 @@ export class BrowserAgent {
       case 'fill_secret':
         // batch에는 넣지 않는다: 값이 어떤 결과에도 남지 않게 단독 호출로만
         return this.result(tab, view, 3000, await this.fillSecret(tab, p))
+      case 'request_pin':
+        return this.requestPin(tab, p)
       default:
         if (!ACTIONS.has(action)) throw new Error(`알 수 없는 브라우저 도구: ${action}`)
         return this.result(tab, view, 3000, await this.act(tab, action, p, false))
@@ -977,6 +998,53 @@ export class BrowserAgent {
       throw new Error(msg)
     }
     return `입력함: "${t.label}"${frameNote(t.frame)} ← 비밀값(${name})${p.submit ? ' + Enter' : ''}`
+  }
+
+  /**
+   * 사용자가 숫자 비밀번호를 직접 누른다. 에이전트에게는 정해진 결과 글 하나만 돌려준다 (화면·diff 없음).
+   * 자리와 숫자는 PinHub와 browser-pin.ts 밖으로 나오지 않는다.
+   */
+  private async requestPin(tab: AgentTab, p: Record<string, unknown>): Promise<McpResult> {
+    if (!this.pin) throw new Error('숫자 직접 누르기를 쓸 수 없습니다')
+    const purpose = cleanPurpose(p.purpose)
+    if (!purpose) throw new Error('purpose(무슨 숫자를 왜 넣는지)가 필요합니다')
+    const digits = p.digits === undefined ? undefined : Number(p.digits)
+    if (digits !== undefined && !(Number.isInteger(digits) && digits >= 1 && digits <= MAX_PIN_DIGITS)) throw new Error(`digits는 1~${MAX_PIN_DIGITS} 사이의 정수입니다`)
+    if (this.pin.active) return text(pinResultText('busy'), true)
+    const loc = await this.locate(tab, p)
+    if (!secretOrigin(await tab.url()) || (loc.frame && !secretOrigin(loc.frame.url))) throw new Error('숫자 비밀번호는 암호화된 https 페이지에서만 받습니다 (http는 localhost만, iframe도 같음)')
+    const docs = async (): Promise<{ top: DocId; frame: DocId | null }> => {
+      const l = await this.listFrames(tab)
+      return { top: l.top, frame: loc.frame ? (l.frames.find((f) => f.id === loc.frame!.id) ?? null) : null }
+    }
+    const actor = this.actorOf(tab)
+    this.pinning = { actor: actor.id, tab: tab.key }
+    try {
+      const page = await openPin(
+        {
+          tab,
+          run: (fn, arg) => this.evalIn(tab, loc.frame, fn, arg),
+          runAll: async <T>(fn: string, arg: unknown) => {
+            const out: T[] = []
+            for (const f of [null, ...(await this.readableFrames(tab).catch(() => []))]) await this.evalIn<T>(tab, f, fn, arg).then((x) => out.push(x), () => {})
+            return out
+          },
+          top: (fn, arg) => this.eval(tab, fn, arg),
+          toTop: (x, y, check) => (loc.frame ? this.toTop(tab, loc.frame, x, y, check) : Promise.resolve({ x, y })),
+          docs,
+          settle: () => this.settle(tab),
+          click: (x, y) => this.mouseClick(tab, x, y),
+          hide: (fields) => fields.forEach((f) => this.filled.addField(f))
+        },
+        HELPERS,
+        loc.arg
+      )
+      const why = await this.pin.request(actor.id, { purpose, digits }, page)
+      return text(pinResultText(why), !pinOk(why))
+    } finally {
+      this.pinning = null
+      this.state(tab).view = 'none'
+    }
   }
 
   /**
@@ -1292,13 +1360,13 @@ export class BrowserAgent {
    * 탭의 모든 iframe (최상위 문서 제외). 같은 프로세스 iframe은 최상위 탭의 프레임 트리에, OOPIF는 각 대상의 프레임 트리에 있다.
    * 프레임 키(f1, f2 …)는 frameId마다 한 번 정해 계속 쓴다.
    */
-  private async listFrames(tab: AgentTab): Promise<{ main: string; frames: FrameInfo[] }> {
+  private async listFrames(tab: AgentTab): Promise<{ main: string; top: DocId; frames: FrameInfo[] }> {
     const t = this.state(tab)
-    type Node = { frame: { id: string; parentId?: string; url: string; urlFragment?: string; securityOrigin?: string }; childFrames?: Node[] }
+    type Node = { frame: { id: string; loaderId?: string; parentId?: string; url: string; urlFragment?: string; securityOrigin?: string }; childFrames?: Node[] }
     const all = new Map<string, Omit<FrameInfo, 'key'>>()
     const walk = (n: Node, target: string | null, parent: string | null) => {
       const f = n.frame
-      all.set(f.id, { id: f.id, target, parent: f.parentId ?? parent, url: f.url + (f.urlFragment ?? ''), origin: f.securityOrigin || origin(f.url) })
+      all.set(f.id, { id: f.id, target, parent: f.parentId ?? parent, url: f.url + (f.urlFragment ?? ''), origin: f.securityOrigin || origin(f.url), loader: f.loaderId ?? '' })
       for (const c of n.childFrames ?? []) walk(c, target, f.id)
     }
     const root = (await tab.cdp<{ frameTree: Node }>('Page.getFrameTree')).frameTree
@@ -1322,7 +1390,8 @@ export class BrowserAgent {
       if (!key) t.frameKeys.set(f.id, (key = `f${++t.frameSeq}`))
       frames.push({ ...f, parent: f.parent ?? main, key })
     }
-    return { main, frames }
+    const m = all.get(main)!
+    return { main, top: { url: m.url, origin: origin(m.url), loader: m.loader }, frames }
   }
 
   /** 부모 문서 안에서 iframe 요소의 위치(내용 영역). point를 주면 그 지점이 iframe에 닿는지도 본다 */
@@ -1458,6 +1527,8 @@ export class BrowserAgent {
 
 // ── 유틸 ──
 
+const PIN_BUSY = '사용자가 이 탭에서 숫자 비밀번호를 직접 누르는 중이라 읽거나 조작할 수 없습니다. browser_request_pin의 결과가 온 뒤에 하세요'
+
 function text(t: string, isError = false): McpResult {
   return { __mcp: true, content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) }
 }
@@ -1554,6 +1625,8 @@ function describe(action: string, p: Record<string, unknown>): string {
       return `${target} ← ${JSON.stringify(String(p.text ?? '').slice(0, 40))}${p.submit ? ' ⏎' : ''}`
     case 'fill_secret':
       return `${target} ← 비밀값(${String(p.name ?? '').slice(0, 40)})${p.submit ? ' ⏎' : ''}`
+    case 'request_pin':
+      return target
     case 'select':
       return `${target} ← ${JSON.stringify(String(p.value ?? '').slice(0, 40))}`
     case 'press_key':

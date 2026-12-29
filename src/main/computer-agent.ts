@@ -1,6 +1,7 @@
 import { spawn, execFile, ChildProcess } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
 import { DATA_DIR, ensureDir } from './paths'
 import { baseEnv } from './env'
@@ -11,6 +12,7 @@ import { checkAuthClick, fillAuth, parseBundleId, type AuthDeps } from './comput
 import { LOCAL_AUTH_BUNDLE, lookLocalAuth, type LocalAuthDeps, type LocalAuthSeen } from './computer-local-auth'
 import { fillSecret, maskFillApp, SecretPrints, type SecretFillDeps } from './computer-secret'
 import { keychainHas, keychainStore, type SecretStore } from './secrets'
+import { tagProc } from './proc-tags'
 import { APP_SLUG } from '@shared/identity'
 
 /**
@@ -157,6 +159,8 @@ export class ComputerAgent {
   private prints = new SecretPrints()
   /** 비밀값을 넣는 동안 다른 세션의 엔진 호출을 잠시 세운다 (요소 번호가 바뀌어 다른 칸에 들어가는 것을 막음) */
   private fillLock: Promise<unknown> | null = null
+  /** 지금 흐름이 잡은 fillLock. 잡은 쪽의 엔진 호출만 지나간다 */
+  private holding = new AsyncLocalStorage<Promise<unknown> | null>()
   /** 엔진 도구를 computer_ 접두사로 바꿔 돌려준다 (엔진을 바꿔도 프롬프트가 같은 이름을 쓰게) */
   async tools(): Promise<Tool[]> {
     if (!this.toolCache) {
@@ -176,13 +180,17 @@ export class ComputerAgent {
     })
   }
 
-  async call(caller: { id: string; title: string }, name: string, args: Record<string, unknown>): Promise<unknown> {
+  /** 도구 호출. 어디서 불려도 남이 잡은 차례를 물려받지 않는다 */
+  call(caller: { id: string; title: string }, name: string, args: Record<string, unknown>): Promise<unknown> {
+    return this.holding.run(null, () => this.runTool(caller, name, args))
+  }
+  private async runTool(caller: { id: string; title: string }, name: string, args: Record<string, unknown>): Promise<unknown> {
     const tool = name.replace(/^computer_/, '')
     const t0 = Date.now()
     const log = (ok: boolean, extra: Record<string, unknown>) => this.log({ ts: new Date().toISOString(), chat: caller.id, actor: caller.title, tool, app: args.app ?? null, ms: Date.now() - t0, ok, ...extra })
 
     if (tool === 'fill_auth') {
-      const r = await fillAuth(this.makeAuthDeps(), caller, args)
+      const r = await this.exclusive(() => fillAuth(this.makeAuthDeps(), caller, args))
       log(r.ok, { chars: 0, images: 0, ...(r.ok ? {} : { blocked: r.text.slice(0, 200) }) })
       return { __mcp: true, isError: !r.ok, content: [{ type: 'text', text: r.text }] }
     }
@@ -206,6 +214,8 @@ export class ComputerAgent {
       engineApp = ids.length === 1 ? ids[0] : app
     }
     const policy = checkComputerCall(tool, args)
+    // 인증창 클릭은 버튼을 확인한 뒤 누를 때까지 다른 호출이 끼어들지 못하게 한다. 끼어들면 번호가 다른 창의 버튼을 가리킬 수 있다
+    if (policy.ok && policy.authDialog && tool === 'click' && !this.holds()) return this.exclusive(() => this.runTool(caller, name, args))
     const denied = !policy.ok ? policy.reason : policy.authDialog ? await this.authScope(caller, tool, args) : null
     if (denied) {
       log(false, { blocked: denied.slice(0, 200) })
@@ -241,7 +251,7 @@ export class ComputerAgent {
       args = { ...rest, key: plan.key }
     }
     if (tool === 'get_app_state' && args.include_screenshot === undefined) args = { ...args, include_screenshot: false }
-    while (this.fillLock) await this.fillLock
+    while (this.fillLock && !this.holds()) await this.fillLock
     const engineArgs = asked ? { ...args, app: engineApp } : args
     try {
       let r
@@ -312,18 +322,27 @@ export class ComputerAgent {
 
   /** 엔진을 직접 부른다 (정책·로그를 거치지 않는 내부용). 에이전트에 돌려주지 않을 텍스트를 읽을 때 쓴다 */
   async callEngine(tool: string, args: Record<string, unknown>, timeoutMs = 30_000): Promise<any> {
+    // 어느 길로 부르든 여기서 기다린다. 엔진은 받은 차례대로 하나씩 처리하므로, 먼저 보낸 호출은 잡은 쪽의 호출보다 먼저 끝난다
+    while (this.fillLock && !this.holds()) await this.fillLock
     await this.ensure()
     return this.request('tools/call', { name: tool, arguments: args }, timeoutMs)
   }
 
+  private holds(): boolean {
+    return !!this.fillLock && this.holding.getStore() === this.fillLock
+  }
+  /** 이미 잡은 흐름에서 다시 부르면 그대로 실행한다 */
   private async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.holds()) return fn()
     while (this.fillLock) await this.fillLock
-    const p = fn()
-    this.fillLock = p.catch(() => {})
+    let release = () => {}
+    const lock = new Promise<void>((res) => (release = res))
+    this.fillLock = lock
     try {
-      return await p
+      return await this.holding.run(lock, fn)
     } finally {
       this.fillLock = null
+      release()
     }
   }
 
@@ -526,6 +545,7 @@ export class ComputerAgent {
     this.stderr = ''
     const proc = spawn(cfg.command, cfg.args, { env: baseEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
     this.proc = proc
+    tagProc(proc, 'computer')
     createInterface({ input: proc.stdout! }).on('line', (line) => this.onLine(line))
     proc.stderr!.on('data', (d) => (this.stderr = (this.stderr + d.toString()).slice(-4000)))
     const fail = (why: string) => {

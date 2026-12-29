@@ -17,6 +17,7 @@ import { parsePhoneMetrics, type PhoneMetrics } from './phone-metrics'
 import { caPageHtml } from './ca-page'
 import { detectAddresses } from './net'
 import { DATA_DIR } from '../paths'
+import type { ResourceSnapshot } from '@shared/resource'
 import { DEFAULT_REMOTE_CONFIG } from '@shared/remote-config'
 import type { RemoteConfig } from '@shared/remote-config'
 import { LockGate, PhoneLock } from './lock'
@@ -38,14 +39,14 @@ import { hidePaths, pastOpened, pastSessions } from './past-sessions'
 import { parseSessionRules } from '@shared/session-rules'
 import { isProvider, type Provider, type SwitchAgentResult } from '@shared/provider-switch'
 import { maskNames, type AccountNames } from '@shared/account'
-import { isProjectId, parseNewChat } from '@shared/projects'
+import { isPlaced, isProjectId, parseNewChat, parsePlace } from '@shared/projects'
 import { RULES_MAX, isRulesVersion, parseRulesText, type RulesDoc, type RulesSaved, type RulesTarget } from '@shared/rules'
-import type { NewChatRequest, PhoneProfiles, PhoneProjects } from '@shared/projects'
+import type { MoveResult, NewChatRequest, PhoneProfiles, PhoneProjects } from '@shared/projects'
 import type { ChatRenameResult } from '@shared/chat-title'
 import { DEFAULT_PROMPT_MAX, mergeDefaultPrompt, parseDefaultPrompt } from '@shared/default-prompt'
 import type { DefaultPromptParse, DefaultPromptSettings } from '@shared/default-prompt'
 import type { Snippet, SnippetSaveResult } from '@shared/snippets'
-import type { AttachmentRef, ChatAgent, ChatEvent, ChatInfo, ChatLogSummary, ChatPage, PermHistoryEntry, PermissionDecision, PermissionRequest, QueueItem, RemoteAccessEntry, RemoteCaInfo, RemoteDevice, RemoteLink, RemotePairing, RemoteStatus, FavoriteResult, HistoryRestoreResult, SessionSummary, SetModelResult, SetSessionRulesResult, UsageSnapshot, WidgetSummary, WidgetTokenIssued } from '@shared/types'
+import type { AttachmentRef, ChatAgent, ChatEvent, ChatInfo, ChatLogSummary, ChatPage, PermHistoryEntry, PermissionDecision, PermissionRequest, PinInfo, PinOpened, PinPressResult, ShowInfo, ShowOpened, ShowValue, QueueItem, RemoteAccessEntry, RemoteCaInfo, RemoteDevice, RemoteLink, RemotePairing, RemoteStatus, FavoriteResult, HistoryRestoreResult, SessionSummary, SetModelResult, SetSessionRulesResult, UsageSnapshot, WidgetSummary, WidgetTokenIssued } from '@shared/types'
 
 /** 환경 변수로 포트를 고정하면 설정값보다 우선한다 (테스트·개발용) */
 export const REMOTE_PORT = Number(process.env.MAERO_REMOTE_PORT) || 0
@@ -63,6 +64,8 @@ export interface SelfHostDeps {
   /** 이 맥의 프로그램이 폰인 척하는지 보는 검사 (index.ts가 넣는다) */
   selfPeer?: RemoteServerOptions['selfPeer']
   approvalBlock?: RemoteServerOptions['approvalBlock']
+  /** 짝 맺기가 끝났다 (짝 코드 카드를 닫는다) */
+  onPaired?: () => void
   /** 언어를 고른 적이 없는 폰의 기본값 */
   language?: RemoteServerOptions['language']
 }
@@ -94,6 +97,8 @@ export interface RemoteBackend {
   chatQueue(id: string): QueueItem[]
   /** 대기열 항목 하나 취소 (폰 대기열 시트). 없으면 chat.queueRemove를 받지 않는다 */
   chatQueueRemove?(id: string, itemId: string): void
+  /** 대기열 항목 하나를 지금 보내기 (맥의 "지금 보내기"와 같은 길). 하던 일이 비킬 때까지 기다린다. 없으면 chat.queueSendNow를 받지 않는다 */
+  chatQueueSendNow?(id: string, itemId: string): Promise<void>
   /** 폰 세션 탭 "지난 오케스트레이션": 이력 요약 전부 (폰에 보낼 값은 past-sessions.ts가 고른다). 없으면 history.*를 받지 않는다 */
   pastSessions?(): SessionSummary[]
   /** 지난 오케스트레이션 다시 열기 (PC history:restore와 같은 경로, 프로세스는 첫 메시지 때) */
@@ -123,8 +128,12 @@ export interface RemoteBackend {
   chatNew?(q: NewChatRequest): ChatInfo
   /** 프로젝트 목록과 새로 만들기 (경로 없음). 없으면 projects.*를 받지 않는다 */
   projects?: { list(): PhoneProjects; create(name: string): { ok: true; id: string } | { ok: false; reason: string } }
-  /** 대화의 작업 폴더가 속한 프로젝트 id */
-  projectOf?(cwd: string): string | undefined
+  /** 대화가 목록에서 보이는 프로젝트 id (정한 소속 먼저, 작업자는 오케스트레이터를 따른다) */
+  projectOf?(i: ChatInfo): string | undefined
+  /** 프로젝트로 옮기기 (목록에서 보이는 자리만). place는 프로젝트 id나 'general', null이면 작업 폴더에 맞게. 없으면 해당 *.move를 받지 않는다 */
+  chatMove?(id: string, place: string | null): MoveResult
+  chatLogMove?(id: string, place: string | null): MoveResult
+  pastSessionMove?(id: string, place: string | null): MoveResult
   /** 계정 프로필 이름 (고르기용). 없으면 profiles.list를 받지 않는다 */
   profiles?(): PhoneProfiles
   /** 기본 프롬프트(새 세션의 세션 규칙 초기값) 읽기·저장. 입력 검사는 shared/default-prompt.ts. 없으면 ui.defaultPrompt*를 받지 않는다 */
@@ -154,8 +163,32 @@ export interface RemoteBackend {
     submit(id: unknown, token: unknown, value: unknown): Promise<{ ok: true; len: number }>
     cancel(id: unknown, token: unknown): { ok: true }
   }
+  /**
+   * 숫자 비밀번호 직접 누르기 (pin-input.ts). 요청은 맥의 에이전트 도구만 열고, 폰은 연 요청에 답만 한다.
+   * 토큰과 그림은 이벤트로 뿌리지 않고 pin.open을 부른 폰에만 준다. 좌표와 숫자는 기록하지 않는다
+   */
+  pin?: {
+    pending(): PinInfo[]
+    open(id: unknown): PinOpened
+    press(id: unknown, token: unknown, seq: unknown, x: unknown, y: unknown): Promise<PinPressResult>
+    digits(id: unknown, token: unknown, value: unknown): Promise<{ ok: boolean }>
+    done(id: unknown, token: unknown): Promise<{ ok: true }>
+    cancel(id: unknown, token: unknown): { ok: true }
+  }
+  /**
+   * 사용자 화면에만 보이는 카드 (show-card.ts). 폰은 맥이 띄운 카드에만 답하고 새로 띄우거나 코드를 직접 만들 수 없다.
+   * 값은 show.reveal을 부른 폰의 응답으로만 간다. open은 그 폰의 잠금이 풀려 있는지다
+   */
+  show?: {
+    pending(): ShowInfo[]
+    open(id: unknown): ShowOpened
+    reveal(id: unknown, token: unknown, open?: () => boolean): Promise<ShowValue>
+    close(id: unknown, token: unknown): { ok: true }
+  }
   /** 남은 한도 요약 (선택) */
   usage?(): UsageSnapshot
+  /** 맥 자원 (읽기만). 부르는 동안만 자세히 잰다. 없으면 resource.get을 받지 않는다 */
+  resource?(): Promise<ResourceSnapshot>
   /** 남은 한도를 지금 다시 확인한다 (겹치면 하나로 합친다). 없으면 usage.refresh를 받지 않는다 */
   usageRefresh?(): Promise<UsageSnapshot>
   /** 채팅 화면 표시 설정 (읽기 전용, 폰은 바꿀 수 없다). 없으면 기본값(자동 전달 숨김) */
@@ -184,8 +217,9 @@ const CHAT_LOG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 const MAX_OPEN_CHATS = 30
 
 /** 폰으로 보내기 전에 로컬 경로·명령줄·규칙 본문을 뺀다 */
-export function sanitizeInfo(i: ChatInfo, projectOf?: (cwd: string) => string | undefined): ChatInfo {
-  return { ...i, projectId: projectOf?.(i.cwd), cwd: '', commandLine: '', rulesInjected: '', sessionId: undefined, account: undefined }
+export function sanitizeInfo(i: ChatInfo, projectOf?: RemoteBackend['projectOf']): ChatInfo {
+  const projectId = projectOf?.(i)
+  return { ...i, projectId, place: undefined, ...(isPlaced(i.place, projectId) ? { placed: true as const } : {}), cwd: '', commandLine: '', rulesInjected: '', sessionId: undefined, account: undefined }
 }
 
 /** user 이벤트의 첨부는 이름·종류·크기·인증 필요한 URL만, image 이벤트는 경로 대신 인증 필요한 URL만 남긴다 (서버 경로·썸네일 본문 제거) */
@@ -238,7 +272,7 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
     return p
   }
   const info = (i: ChatInfo) => sanitizeInfo(i, b.projectOf)
-  return async (method, args) => {
+  return async (method, args, open) => {
     switch (method) {
       case 'chat.list':
         return b.chatList().map(info)
@@ -408,6 +442,18 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         if (!r.ok) throw new Error(r.reason)
         return { title: r.title }
       }
+      case 'chat.move':
+      case 'chats.move':
+      case 'history.move': {
+        // 인자는 id와 옮길 곳(프로젝트 id, 'general', null) 둘뿐이고 폴더는 받지 않는다. 앱 잠금은 이름 바꾸기와 같다 (LOCK_OPEN에 없다)
+        const run = method === 'chat.move' ? b.chatMove : method === 'chats.move' ? b.chatLogMove : b.pastSessionMove
+        if (!run) throw new Error('not allowed from remote')
+        if (args.length !== 2 || (method !== 'chat.move' && !CHAT_LOG_ID.test(str(args[0])))) throw new Error('bad argument')
+        if (args[1] !== null && !parsePlace(args[1])) throw new Error('bad project')
+        const r = run.call(b, str(args[0]), args[1] as string | null)
+        if (!r.ok) throw new Error(r.reason)
+        return { ...(r.projectId ? { projectId: r.projectId } : {}), ...(r.placed ? { placed: true } : {}) }
+      }
       case 'chats.favorite':
       case 'history.favorite': {
         // 인자는 기록 id(UUID)와 참/거짓 둘뿐. 없는 기록이면 거부한다. 앱 잠금 중에는 LockGate가 막는다 (LOCK_OPEN에 없다)
@@ -473,13 +519,30 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
       case 'chat.queue':
         return b.chatQueue(str(args[0])).map(phoneQueueItem)
       case 'chat.queueRemove': {
-        // 인자는 세션 id와 대기열 항목 id 둘뿐. 보내기 전 메시지를 지우는 것만 한다 (순서 바꾸기·즉시 보내기는 맥에서)
+        // 인자는 세션 id와 대기열 항목 id 둘뿐. 보내기 전 메시지를 지우는 것만 한다 (순서 바꾸기는 맥에서)
         if (!b.chatQueueRemove) throw new Error('not allowed from remote')
         if (args.length !== 2 || typeof args[1] !== 'string' || !args[1] || args[1].length > 100) throw new Error('bad argument')
         const id = str(args[0])
         if (!b.chatQueue(id).some((q) => q.id === args[1])) throw new Error('이미 보냈거나 없는 항목이에요')
         b.chatQueueRemove(id, args[1])
         return { ok: true }
+      }
+      case 'chat.queueSendNow': {
+        // 인자는 세션 id와 대기열 항목 id 둘뿐. 글은 받지 않으므로 이미 대기열에 있는 말만 앞당긴다.
+        // 항목이 없으면 이미 전달된 것이다: 두 번 누르거나 끊겼다 다시 물어도 두 번 가지 않고, 폰은 목록만 새로 맞춘다
+        if (!b.chatQueueSendNow) throw new Error('not allowed from remote')
+        if (args.length !== 2 || typeof args[1] !== 'string' || !args[1] || args[1].length > 100) throw new Error('bad argument')
+        const id = str(args[0])
+        const find = () => b.chatQueue(id).find((q) => q.id === args[1])
+        if (!find()) return { ok: true, gone: true }
+        try {
+          await b.chatQueueSendNow(id, args[1])
+        } catch (e) {
+          throw new Error(hidePaths((e as Error).message))
+        }
+        // 그 사이 사용자가 중지했거나 다른 말로 턴이 시작됐으면 보내지 못하고 남는다. 전달 중이면 곧 간다
+        const left = find()
+        return { ok: true, ...(left && left.state !== 'sending' ? { left: true } : {}) }
       }
       case 'usage.get':
         return b.usage ? b.usage() : null
@@ -488,6 +551,11 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         if (!b.usageRefresh) throw new Error('not allowed from remote')
         if (args.length) throw new Error('bad argument')
         return b.usageRefresh()
+      case 'resource.get':
+        // 이름과 숫자뿐이다: 명령줄 인자, 경로, 프로세스 번호는 잰 값에 처음부터 없다. 앱 잠금 중에는 LockGate가 막는다
+        if (!b.resource) throw new Error('not allowed from remote')
+        if (args.length) throw new Error('bad argument')
+        return b.resource()
       case 'session.unread':
         return b.unreadSessions?.() ?? []
       case 'ui.metrics':
@@ -580,6 +648,34 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         if (args.length !== 2 || typeof args[0] !== 'string' || typeof args[1] !== 'string') throw new Error('bad argument')
         return b.secret.cancel(args[0], args[1])
       }
+      case 'pin.pending':
+        return b.pin ? b.pin.pending() : []
+      case 'pin.open':
+      case 'pin.press':
+      case 'pin.digits':
+      case 'pin.done':
+      case 'pin.cancel': {
+        if (!b.pin) throw new Error('not allowed from remote')
+        const n = { 'pin.open': 1, 'pin.press': 5, 'pin.digits': 3, 'pin.done': 2, 'pin.cancel': 2 }[method]
+        if (args.length !== n || typeof args[0] !== 'string' || (n > 1 && typeof args[1] !== 'string')) throw new Error('bad argument')
+        if (method === 'pin.open') return b.pin.open(args[0])
+        if (method === 'pin.press') return b.pin.press(args[0], args[1], args[2], args[3], args[4])
+        if (method === 'pin.done') return b.pin.done(args[0], args[1])
+        if (method === 'pin.cancel') return b.pin.cancel(args[0], args[1])
+        const v = args[2]
+        args[2] = ''
+        return b.pin.digits(args[0], args[1], v)
+      }
+      case 'show.pending':
+        return b.show ? b.show.pending() : []
+      case 'show.open':
+      case 'show.reveal':
+      case 'show.close': {
+        if (!b.show) throw new Error('not allowed from remote')
+        if (args.length !== (method === 'show.open' ? 1 : 2) || args.some((x) => typeof x !== 'string')) throw new Error('bad argument')
+        if (method === 'show.open') return b.show.open(args[0])
+        return method === 'show.reveal' ? b.show.reveal(args[0], args[1], open) : b.show.close(args[0], args[1])
+      }
       // 작업 결과물 카드: 답 글 속 파일 경로(작업 폴더·등록된 프로젝트) → 서명 토큰 URL (경로는 폰에 보내지 않는다, 검사는 artifacts.ts)
       case 'artifact.cards': {
         const t = str(args[0])
@@ -597,7 +693,7 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
 }
 
 /** 데스크톱 렌더러 이벤트 채널 중 폰에 전달하는 것 */
-const FORWARD = new Set(['usage:update', 'chats:changed', 'projects:changed', 'history:changed', 'chat:event', 'chat:info', 'chat:activity', 'chat:closed', 'chat:queue', 'perm:request', 'perm:resolved', 'perm:modes', 'rules:changed', 'profiles:changed', 'secret:request', 'secret:resolved', 'models:changed', 'snippets:changed', 'session:unread', 'lock:changed', 'ui:see'])
+const FORWARD = new Set(['usage:update', 'chats:changed', 'projects:changed', 'history:changed', 'chat:event', 'chat:info', 'chat:activity', 'chat:closed', 'chat:queue', 'perm:request', 'perm:resolved', 'perm:modes', 'rules:changed', 'profiles:changed', 'secret:request', 'secret:resolved', 'pin:request', 'pin:claimed', 'pin:resolved', 'show:request', 'show:seen', 'show:resolved', 'models:changed', 'snippets:changed', 'session:unread', 'lock:changed', 'ui:see'])
 
 export function forwardArgs(channel: string, args: unknown[], projectOf?: RemoteBackend['projectOf']): unknown[] | null {
   if (!FORWARD.has(channel)) return null
@@ -757,6 +853,7 @@ export class RemoteService {
         : undefined,
       onPaired: () => {
         this.pairing.cancel()
+        this.deps.onPaired?.()
         this.widgets.keepDevices(this.devs.list().map((d) => d.id))
       },
       widget: this.backend.widgetSummary
@@ -859,6 +956,33 @@ export class RemoteService {
   pairCancel(): void {
     this.pairing.cancel()
     this.emit()
+  }
+
+  /** 잠기지 않은 폰 연결 수 */
+  openPhones(): number {
+    return this.server?.openClients() ?? 0
+  }
+
+  /**
+   * 짝 코드 카드(show-card.ts)의 값. 코드는 사용자가 카드에서 누를 때(load) 만들고, 카드가 닫히면 그 코드가 아직 살아 있을 때만 취소한다.
+   * 짝 맺기의 접속 제한은 그대로다: 카드는 새 폰이 어디에 있어야 하는지만 알린다
+   */
+  pairCard(): { via: 'lan' | 'tailscale'; load(): Promise<ShowValue>; end(): void } | { blocked: string } {
+    if (!this.server || !this.running) return { blocked: '원격 접속이 꺼져 있습니다. 사용자가 맥의 설정 > 폰 연결에서 켜야 합니다' }
+    if (this.global.blocked()) return { blocked: '짝 맺기 실패가 많아 잠시 막혀 있습니다. 15분쯤 뒤에 다시 하세요' }
+    let made: number | null = null
+    return {
+      via: this.running.mode === 'tailscale' ? 'tailscale' : 'lan',
+      load: async () => {
+        const job = this.pairStart()
+        made = this.pairing.active()?.expiresAt ?? null
+        const p = await job
+        return { expiresAt: p.expiresAt, pair: { base: p.link.split('/#')[0], code: p.code, link: p.link, qrSvg: p.qrSvg } }
+      },
+      end: () => {
+        if (made !== null && this.pairing.active()?.expiresAt === made) this.pairCancel()
+      }
+    }
   }
 
   devices(): RemoteDevice[] {

@@ -36,7 +36,34 @@ export function parseLinkReports(v: unknown): LinkReport[] {
   )
 }
 
+// 알림을 눌러 앱에 왔을 때 무슨 일이 있었는지. 대화 id·제목·내용은 받지도 적지도 않는다
+/** chat: 한 대화, many: 여러 대화 묶음, late: 고정 문구, perm: 승인·비밀값 등 */
+const TAP_KIND = ['chat', 'many', 'late', 'perm'] as const
+/** signal: postMessage, cache: 적어 둔 캐시, url: 새로 열린 주소, none: 신호 없이 앞으로 옴 */
+const TAP_VIA = ['signal', 'cache', 'url', 'none'] as const
+/** same: 이미 그 대화, held: 사용자가 먼저 다른 곳을 눌러 옮기지 않음, there/gone: 신호가 없었고 알림이 알림 센터에 남아 있음/사라짐 */
+const TAP_RESULT = ['opened', 'same', 'list', 'perms', 'missing', 'failed', 'held', 'there', 'gone'] as const
+
+export interface TapReport {
+  kind: (typeof TAP_KIND)[number]
+  via: (typeof TAP_VIA)[number]
+  result: (typeof TAP_RESULT)[number]
+  /** 누른 때(주소로 왔으면 화면이 열린 때, 신호가 없으면 앞으로 온 때)부터 결과까지. 모르면 null */
+  ms: number | null
+  ago: number
+}
+
+export function parseTapReports(v: unknown): TapReport[] {
+  if (!Array.isArray(v)) throw new Error('bad argument')
+  return v.slice(-20).flatMap((o) =>
+    o && typeof o === 'object' && TAP_KIND.includes(o.kind) && TAP_VIA.includes(o.via) && TAP_RESULT.includes(o.result)
+      ? [{ kind: o.kind, via: o.via, result: o.result, ms: num(o.ms, WEEK), ago: num(o.ago, WEEK) ?? 0 }]
+      : []
+  )
+}
+
 export type LinkEvent =
+  | ({ ev: 'tap'; c: number } & TapReport)
   | { ev: 'open'; c: number; open: number }
   /** why: phone(폰이나 망이 끊음) / dead(핑에 오래 답이 없어 맥이 정리) / full(자리가 모자라 답 없는 연결을 정리) / mac(끄기·해지) */
   | { ev: 'close'; c: number; why: 'phone' | 'dead' | 'full' | 'mac'; code: number; secs: number; front: boolean | null; missed: number }

@@ -10,11 +10,16 @@ import { enabledAcp, isAcpAgent } from '@shared/acp-agents'
 import { isProvider } from '@shared/provider-switch'
 import type { BrowserAgent } from './browser-agent'
 import type { ComputerAgent } from './computer-agent'
+import { mt } from './ui-lang'
 import { loadState } from './state'
 import { MAX_ACTIVE_WORKERS, activeWorkerCount } from './worker-janitor'
 import { BridgeTokens, toolGroup, type BridgeGrant } from './bridge-tokens'
+import type { ShowCards } from './show-server'
 import { workerCwd } from './worker-cwd'
 import type { ChatAgent, GraphPulse, ReopenWorkerResult } from '@shared/types'
+
+/** 카드에 보이는 요청 주체 */
+const asker = (info: { id: string; role?: string; title: string }) => ({ id: info.id, title: `${info.role === 'orchestrator' ? '오케스트레이터' : info.role === 'worker' ? '작업자' : '채팅'} · ${info.title}` })
 
 /**
  * 오케스트레이터 브리지.
@@ -35,6 +40,10 @@ export class Orchestrator {
   trashFiles: ((caller: { id: string; title: string }, args: { paths?: unknown }) => Promise<unknown>) | null = null
   /** request_add_project 도구: 폴더를 프로젝트로 등록한다 (add-project.ts) */
   addProject: ((path: unknown) => unknown) | null = null
+  /** 사용자 화면에만 보이는 카드 (show-server.ts). index.ts가 연결한다 */
+  showCards: Pick<ShowCards, 'pair' | 'secret'> | null = null
+  /** 맥 창에 카드의 값이 보이는 중인가 */
+  showingOnMac: (() => boolean) | null = null
   /** wait_worker가 결과를 돌려줬을 때 (자동 닫기 유예를 다시 세려고 index.ts가 설정) */
   onDelivered: ((workerId: string) => void) | null = null
 
@@ -127,6 +136,9 @@ export class Orchestrator {
       if (!loadState().settings.agentComputer) throw new Error('사용자가 에이전트의 Mac 앱 제어를 꺼 두었습니다')
       if (!this.computerAgent) throw new Error('Mac 앱 제어를 쓸 수 없습니다')
       if (method === 'computer.tools') return this.computerAgent.tools()
+      // 사용자가 숫자 비밀번호를 누르는 동안에는 화면을 읽거나 조작하지 못한다
+      if (this.browserAgent?.pin?.active) throw new Error('사용자가 브라우저에서 숫자 비밀번호를 직접 누르는 중이라 Mac 앱 제어를 잠시 멈췄습니다. 잠시 뒤 다시 하세요')
+      if (this.showingOnMac?.()) throw new Error('마에로 창에 사용자만 보는 값이 떠 있어 Mac 앱 제어를 잠시 멈췄습니다. 사용자가 카드를 닫은 뒤 다시 하세요')
       const { parent: _omit, ...args } = p
       return this.computerAgent.call(caller, method, args)
     }
@@ -136,13 +148,12 @@ export class Orchestrator {
       const { parent: _omit, ...args } = p
       const caller = this.chats.get(p.parent)
       if (!caller) throw new Error('세션을 찾을 수 없습니다')
-      const role = caller.info.role === 'orchestrator' ? '오케스트레이터' : caller.info.role === 'worker' ? '작업자' : '채팅'
       // 카드를 누르면 마에로가 앞으로 나온다. 그 전에 떠 있던 맥 인증창을 기억해, 승인 뒤 computer_fill_auth가 같은 창에만 넣게 한다
       const mac = this.computerAgent && loadState().settings.agentComputer ? this.computerAgent : null
       await mac?.noteAuthDialog(caller.info.id)
       let approved = false
       try {
-        const r = await this.requestApproval({ id: caller.info.id, title: `${role} · ${caller.info.title}` }, args)
+        const r = await this.requestApproval(asker(caller.info), args)
         approved = (r as { approved?: unknown } | null)?.approved === true
         return r
       } finally {
@@ -154,6 +165,21 @@ export class Orchestrator {
       if (!caller) throw new Error('세션을 찾을 수 없습니다')
       if (!this.trashFiles) throw new Error('휴지통을 쓸 수 없습니다')
       return this.trashFiles({ id: caller.info.id, title: caller.info.title }, { paths: p.paths })
+    }
+    if (method === 'show_phone_pairing' || method === 'show_secret') {
+      const caller = this.chats.get(p.parent)
+      if (!caller) throw new Error('세션을 찾을 수 없습니다')
+      if (!this.showCards) throw new Error('카드를 띄울 수 없습니다')
+      // 사용자가 새 말을 하면 기다리기를 멈춘다. 카드는 그대로 떠 있다
+      let off = () => {}
+      const stop = new Promise<void>((r) => { off = this.chats.onSteering(caller.info.id, r) })
+      const o = { chatId: caller.info.id, stop }
+      try {
+        const r = await (method === 'show_secret' ? this.showCards.secret(p.name, o) : this.showCards.pair(o))
+        return { __mcp: true, isError: !r.ok, content: [{ type: 'text', text: r.text }] }
+      } finally {
+        off()
+      }
     }
     if (method === 'request_add_project') {
       const caller = this.chats.get(p.parent)

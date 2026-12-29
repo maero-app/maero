@@ -15,6 +15,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { VOICE_POLICY } from '@shared/voice'
+import { tagProc } from '../../proc-tags'
 
 export interface VoicePaths {
   /** Voice.app/Contents/MacOS (rvaudio·appleasr가 있는 폴더) */
@@ -85,6 +86,7 @@ export class AudioIO extends EventEmitter implements AudioPort {
     this.vol = o.mute ? 0 : (o.volume ?? 1)
     const p = spawn(this.bin, args, { stdio: ['pipe', 'pipe', 'pipe'] })
     this.p = p
+    tagProc(p, 'voice')
     p.stderr!.on('data', (d) => this.emit('stderr', String(d)))
     p.on('exit', (code) => {
       if (this.p === p) this.p = null
@@ -196,6 +198,7 @@ export class AppleAsr implements Recognizer {
     this.dir = mkdtempSync(join(tmpdir(), 'maero-voice-'))
     const p = spawn(this.bin, ['--locale', this.locale, '--stdin'], { stdio: ['pipe', 'pipe', 'pipe'] })
     this.p = p
+    tagProc(p, 'voice')
     this.ready = new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('음성 인식기가 60초 안에 준비되지 않았습니다')), 60_000)
       lines(p, (m) => {

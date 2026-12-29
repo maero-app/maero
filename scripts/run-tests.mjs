@@ -37,6 +37,6 @@ try {
   })
   code = r.status ?? 1
 } finally {
-  rmSync(out, { recursive: true, force: true })
+  rmSync(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 }
 process.exit(code)

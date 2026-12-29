@@ -14,6 +14,8 @@ export type SessState = 'start' | 'done' | 'error' | 'ask'
 export interface SessNote {
   /** 폰 앱이 여는 세션 id (ChatInfo.id) */
   chatId: string
+  /** 그 대화의 기록 id. chatId가 바뀌었거나 닫혔을 때 이것으로 다시 연다 (작업자는 지휘자의 기록) */
+  thread?: string
   title: string
   state: SessState
   /** 완료·오류일 때 결과 첫 줄 요약, 질문이면 그 물음 */
@@ -88,7 +90,7 @@ export function cleanNotes(v: unknown): SessNote[] {
   return v
     .filter((n) => n && typeof n.chatId === 'string' && /^[\w-]{1,80}$/.test(n.chatId) && ['start', 'done', 'error', 'ask'].includes(n.state))
     .slice(-10)
-    .map((n) => ({ chatId: n.chatId, title: noteTitle(String(n.title ?? '')), state: n.state, ...(n.summary ? { summary: clip(redact(clean(String(n.summary))), SUMMARY_MAX) } : {}), ...(n.worker ? { worker: true as const } : {}), ...(n.stuck ? { stuck: true as const } : {}), at: Number(n.at) || 0 }))
+    .map((n) => ({ chatId: n.chatId, ...(typeof n.thread === 'string' && /^[0-9a-f-]{36}$/i.test(n.thread) ? { thread: n.thread } : {}), title: noteTitle(String(n.title ?? '')), state: n.state, ...(n.summary ? { summary: clip(redact(clean(String(n.summary))), SUMMARY_MAX) } : {}), ...(n.worker ? { worker: true as const } : {}), ...(n.stuck ? { stuck: true as const } : {}), at: Number(n.at) || 0 }))
 }
 
 /** mac-watching: 맥에서 보는 중, phone-watching: 폰이 보는 중이라고 답함, remote-off: 원격 접속이 꺼졌거나 등록된 폰이 없음, pref-off: 그 종류를 끔, cooldown: 시작 알림 간격, new-turn: 보내기 전에 새 턴이 시작됨 */
@@ -110,6 +112,8 @@ export interface SessionPushOptions {
   log?: (rec: { event: 'push-skip'; why: SkipWhy; state: SessState }) => void
   /** 안 읽음(끝났는데 폰에서 아직 열지 않은 세션) 목록이 바뀌었다 */
   onUnread?: (ids: string[]) => void
+  /** 이 대화를 다시 열 때 쓸 기록 id */
+  thread?: (id: string) => string | undefined
   now?: () => number
   schedule?: (fn: () => void, ms: number) => void
   windowMs?: number
@@ -163,8 +167,13 @@ export class SessionPushQueue {
       this.lastStart.set(id, t)
     }
     const summary = summarize(ev.text)
-    this.queue.set(id, { chatId: id, title: noteTitle(ev.info.title), ...n, ...(summary ? { summary } : {}), at: t })
+    this.queue.set(id, { chatId: id, ...this.thread(id), title: noteTitle(ev.info.title), ...n, ...(summary ? { summary } : {}), at: t })
     this.arm()
+  }
+
+  private thread(id: string): { thread?: string } {
+    const thread = this.o.thread?.(id)
+    return thread ? { thread } : {}
   }
 
   /** 새 턴이 시작됐거나 사용자가 말했다: 지난 결과의 안 읽음과 아직 안 보낸 알림을 지운다 */

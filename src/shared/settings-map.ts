@@ -1,7 +1,7 @@
 import type { AppSettings } from './types'
 
 /** 설정 화면의 분류 (이 순서로 보인다) */
-export const SETTINGS_SECTIONS = ['approval', 'general', 'rules', 'notify', 'phone', 'ai', 'voice', 'advanced'] as const
+export const SETTINGS_SECTIONS = ['approval', 'general', 'rules', 'notify', 'phone', 'ai', 'voice', 'shortcuts', 'advanced'] as const
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
 /** 설정 항목이 있는 분류. 화면의 `data-setting` 값과 ⌘K의 "설정" 묶음이 이 표를 쓴다 */
@@ -33,6 +33,10 @@ export const SETTING_SECTION = {
   voicePhoneBarge: 'voice',
   voiceHotkey: 'voice',
   voiceModels: 'voice',
+  globalShortcuts: 'shortcuts',
+  appShortcuts: 'shortcuts',
+  browserShortcuts: 'shortcuts',
+  fixedShortcuts: 'shortcuts',
   agentControl: 'advanced',
   autoSend: 'advanced',
   autoDelivery: 'advanced',
@@ -58,6 +62,8 @@ export const SETTING_OF_KEY: Record<keyof AppSettings, SettingId | `— ${string
   voiceProgress: 'voiceProgress',
   voicePhoneBarge: 'voicePhoneBarge',
   voiceHotkey: 'voiceHotkey',
+  shortcuts: 'appShortcuts',
+  summonOn: 'globalShortcuts',
   autoSendQueue: 'autoSend',
   macNotify: 'macNotify',
   macNotifyKinds: 'macNotify',

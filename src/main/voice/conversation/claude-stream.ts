@@ -11,6 +11,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
+import { tagProc } from '../../proc-tags'
 
 export class Turn extends EventEmitter {
   text = ''
@@ -84,6 +85,7 @@ export class ClaudeStream {
     delete (env as Record<string, string | undefined>).ANTHROPIC_API_KEY
     const p = spawn(o.bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: o.cwd ?? tmpdir(), env })
     this.p = p
+    tagProc(p, 'voice')
     let stderr = ''
     let exited = false
     p.stderr!.on('data', (d) => {

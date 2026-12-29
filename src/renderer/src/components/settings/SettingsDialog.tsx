@@ -15,6 +15,7 @@ import GeneralSection from './GeneralSection'
 import NotifySection from './NotifySection'
 import RemoteSection from './RemoteSection'
 import RulesSection from './RulesSection'
+import ShortcutsSection from './ShortcutsSection'
 import VoiceSection from './VoiceSection'
 import { Hint, type SectionProps } from './parts'
 
@@ -76,6 +77,7 @@ export default function SettingsDialog({ section, onSection, target, onClose, ..
     phone: () => <RemoteSection />,
     ai: () => <AiSection settings={p.settings} update={p.update} profiles={p.profiles} chats={p.chats} start={target} onProfiles={p.onProfiles} onLogin={p.onLogin} onGeminiLogin={p.onGeminiLogin} />,
     voice: () => <VoiceSection settings={p.settings} update={p.update} />,
+    shortcuts: () => <ShortcutsSection settings={p.settings} update={p.update} />,
     advanced: () => <AdvancedSection settings={p.settings} update={p.update} />
   }
 

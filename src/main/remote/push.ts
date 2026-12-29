@@ -358,11 +358,18 @@ export async function deliver(o: DeliverOptions): Promise<'ok' | 'failed' | 'non
 }
 
 /** 서비스 워커가 알림 문구를 정하려고 읽는 상태 (비밀·명령 전문 없음) */
+export interface ApprovalFrom {
+  chatId: string
+  thread?: string
+}
+
 export interface PushPending {
   /** 대기 중인 승인 요청 수 */
   count: number
   /** 대기 중인 1회 승인(결제·전송 등)의 잠금화면 문구 ("결제 승인 요청: <제목> <금액>"). 비밀값은 들어오지 않는다 */
   approval?: string
+  /** 승인을 부른 대화 (id와 기록 id만). 대기 중인 승인이 여러 대화의 것이면 null. 이미 처리됐으면 마지막으로 알린 승인의 대화 */
+  from?: ApprovalFrom | null
   /** 대기 중인 비밀값 입력 요청의 잠금화면 문구 ("변수명 · 설명"). 값은 들어오지 않는다 */
   secret?: string
   /** 맥에서 Touch ID/비밀번호 입력이 필요한 상태 */
@@ -433,6 +440,7 @@ export class PushService {
   private now: () => number
   private lastApprovalAt = 0
   private deferred = false
+  private from: (ApprovalFrom & { at: number }) | null = null
   private life: (LifeEvent & { at: number }) | null = null
   private session: { at: number; notes: SessNote[] } | null = null
   private prefsStore: PrefsStore
@@ -489,7 +497,10 @@ export class PushService {
     const t = this.now()
     const life = this.life && t - this.life.at < LIFE_WINDOW_MS ? this.life : null
     const session = this.session && t - this.session.at < SESSION_WINDOW_MS ? this.session : null
-    return { ...this.o.pending(), attention: t - this.attentionAt < ATTENTION_WINDOW_MS, worker: this.workerAt > 0 && t - this.workerAt < WORKER_WINDOW_MS, test: t - this.testAt < TEST_WINDOW_MS, life, ...(session ? { session } : {}) }
+    const base = { ...this.o.pending() }
+    // 이미 처리된 승인 알림을 눌러도 그 대화로 가게 한다
+    if (!base.count && this.from && t - this.from.at < TTL_SEC.approval * 1000) base.from = { chatId: this.from.chatId, ...(this.from.thread ? { thread: this.from.thread } : {}) }
+    return { ...base, attention: t - this.attentionAt < ATTENTION_WINDOW_MS, worker: this.workerAt > 0 && t - this.workerAt < WORKER_WINDOW_MS, test: t - this.testAt < TEST_WINDOW_MS, life, ...(session ? { session } : {}) }
   }
 
   /**
@@ -540,8 +551,9 @@ export class PushService {
    * - 같은 세션에 이미 대기 카드가 있으면 새 푸시 없이 기존 카드에 합친다 (폰 승인 탭의 대기 건수만 늘어난다).
    * - 그 밖에는 직전 승인 푸시로부터 minIntervalSec 안이면 보내지 않고, 간격이 지난 뒤 대기가 남아 있으면 한 번만 보낸다.
    */
-  async notifyApproval(o: { urgent: boolean; sameChatPending: boolean; minIntervalSec: number }): Promise<ApprovalPushResult> {
+  async notifyApproval(o: { urgent: boolean; sameChatPending: boolean; minIntervalSec: number; from?: ApprovalFrom }): Promise<ApprovalPushResult> {
     const t = this.now()
+    if (o.from) this.from = { ...o.from, at: t }
     const gap = Math.max(0, o.minIntervalSec) * 1000
     if (!o.urgent) {
       if (o.sameChatPending) {
