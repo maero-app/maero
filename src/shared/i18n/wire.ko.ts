@@ -892,4 +892,8 @@ export const wireKo = {
   aiOwnChat: 'AI는 자기 대화나 같은 묶음의 대화에 글을 보낼 수 없어요',
   aiRelay: 'AI가 보낸 글로 시작한 일에서는 다른 대화에 글을 보낼 수 없어요',
   modeNotLowered: '승인 모드를 낮추지 못해 하던 일을 멈췄습니다. 다시 보내 주세요.',
+  restartQuitting: '마에로가 이미 꺼지는 중이에요',
+  restartAiActing: 'AI가 화면을 조작하는 중이라 다시 시작하지 않았어요. 하던 일을 멈추고 다시 눌러 주세요',
+  restartUpdating: '새 버전을 설치할 준비를 하는 중이에요. 잠시 뒤 다시 눌러 주세요',
+  restartAgain: '방금 다시 시작했어요. 1분 뒤에 다시 눌러 주세요',
 } as const

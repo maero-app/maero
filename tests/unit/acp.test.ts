@@ -62,7 +62,7 @@ function rig(agent: AcpAgentId, mode: Record<string, unknown> = {}, stores?: { c
     return cm
   }
   const cm = make()
-  const log = (): any[] => (existsSync(join(dir, 'log.jsonl')) ? readFileSync(join(dir, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
+  const log = (): any[] => (existsSync(join(dir, 'log.jsonl')) ? readFileSync(join(dir, 'log.jsonl'), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : [])
   const turns = () => events.filter((e) => e.type === 'turn-done').length
   const open = (m = cm) => m.open({ agent, profile: 'default', cwd: dir, injectRules: false, role: 'chat', sessionRules: '짧게 답해' })
   const say = async (id: string, text: string, m = cm) => {

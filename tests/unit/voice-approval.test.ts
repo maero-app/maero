@@ -84,7 +84,7 @@ for (const where of ['mac', 'phone'] as const) {
       makeRecognizer: () => ({ start: async () => {}, transcribe: async () => heard, stop: () => {} }),
       makeDetector: () => ({ feed: (f: Float32Array) => ({ voiced: f[0] > 0.5, db: 0 }) })
     })
-    const got = (): string[] => (existsSync(inbox) ? readFileSync(inbox, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string) : [])
+    const got = (): string[] => (existsSync(inbox) ? readFileSync(inbox, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as string) : [])
     let timer: ReturnType<typeof setInterval> | undefined
     let talk = 0
     try {

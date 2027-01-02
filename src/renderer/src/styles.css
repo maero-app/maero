@@ -228,8 +228,14 @@
 
 /* AI가 마에로를 조작하는 동안 (lib/aiControl.ts): 비밀값은 접근성 트리와 스크린샷에서 빠지게 숨기고, 잠근 부품은 흐리게 한다 */
 [data-ai-holding] [data-secret],
-[data-ai-holding] [data-secret] * {
+[data-ai-holding] [data-secret]::before,
+[data-ai-holding] [data-secret]::after,
+[data-ai-holding] [data-secret] *,
+[data-ai-holding] [data-secret] *::before,
+[data-ai-holding] [data-secret] *::after {
   visibility: hidden !important;
+  /* 전환이 걸려 있으면 끝날 때까지 보인다. "동작 줄이기"의 transition-duration은 모든 속성에 전환을 만들고, 가려진 창에서는 그 전환이 끝나지 않는다 */
+  transition: none !important;
 }
 [data-ai-holding] [inert] {
   @apply cursor-not-allowed opacity-50;

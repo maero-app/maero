@@ -366,7 +366,7 @@ function executor(peek?: ScreenPeek) {
     const result = new Promise<boolean>((r) => (job = ex.run(text, { done: (_t, good) => r(good) })))
     return { result, job }
   }
-  const seen = () => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { pid: number; start?: boolean; end?: boolean; text?: string; args?: string[] })
+  const seen = () => readFileSync(file, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as { pid: number; start?: boolean; end?: boolean; text?: string; args?: string[] })
   return { ex, run, seen, slow, mcps, retired }
 }
 

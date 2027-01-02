@@ -29,7 +29,7 @@ const fakeBin = (name: string, src: string) => {
   chmodSync(bin, 0o755)
   return { dir, bin, log: join(dir, 'log.jsonl') }
 }
-const launches = (log: string): string[][] => readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+const launches = (log: string): string[][] => readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l))
 
 const FAKE_CLAUDE = `#!/usr/bin/env node
 require('node:fs').appendFileSync(process.env.FAKE_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')

@@ -90,7 +90,7 @@ function rig() {
       t.now += min * MIN
       return idle.sweep()
     },
-    launches: (): string[][] => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l).args) : []),
+    launches: (): string[][] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l).args) : []),
     texts: () => events.flatMap((e) => (e.type === 'text' ? [e.text] : [])),
     file: (id: string) => join(HOME, '.claude', 'projects', claudeProjectDirName(cwd), `${r.info(id).sessionId}.jsonl`)
   }
@@ -211,7 +211,7 @@ test('내리는 순간 들어온 메시지는 사라지거나 두 번 가지 않
   await wait(200)
   assert.ok(r.alive(id), '옛 프로세스가 늦게 끝나도 새 프로세스는 그대로다')
   assert.equal(r.launches().length, 2)
-  const said = readFileSync(r.file(id), 'utf8').trim().split('\n').map((l) => JSON.parse(l).text as string)
+  const said = readFileSync(r.file(id), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l).text as string)
   assert.equal(said.length, 4)
   for (const t of ['one', 'before', 'after', 'again']) assert.equal(said.filter((x) => x.includes(t)).length, 1, t)
   assert.deepEqual(r.cm.queueOf(id), [])

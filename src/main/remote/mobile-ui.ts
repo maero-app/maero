@@ -1048,7 +1048,13 @@ const JS = phoneText(String.raw`(function () {
   function setConn(s) {
     st.conn = s
     var n = $('#net')
-    if (s === 'on') {
+    if (st.rs) {
+      // 다시 시작을 기다리는 동안에는 끊겼다 붙어도 그 안내를 둔다. 붙을 때마다 다시 켜진 것인지 묻는다
+      clearTimeout(st.netTimer)
+      st.down = s !== 'on'
+      drawNet()
+      if (s === 'on') askBoot()
+    } else if (s === 'on') {
       clearTimeout(st.netTimer)
       st.down = st.netShown = false
       n.textContent = ''
@@ -1074,8 +1080,74 @@ const JS = phoneText(String.raw`(function () {
     // 숨어 있는 동안 흐른 시간은 세지 않는다. 돌아오면 wake가 다시 잰다
     st.netTimer = setTimeout(function () { if (st.conn !== 'on' && !document.hidden) drawNet() }, NET_DELAY)
   }
+  // ── 맥의 마에로 다시 시작: 앱 번호(boot)가 바뀌면 다시 켜진 것이다. 새로고침해도 이어서 기다리게 적어 둔다 ──
+  var RS_KEY = 'maero-restart', RS_LIMIT = 90000, RS_KEEP = 600000
+  // 숨어 있다 막 돌아왔으면 붙을 틈을 준다
+  function rsLate() { return Date.now() >= Math.max(st.rs.at + RS_LIMIT, (st.backAt || 0) + 10000) }
+  /** unsure: 답을 받기 전에 끊겨 맥이 받았는지 모른다 */
+  function waitRestart(boot, at, unsure) {
+    st.rs = { boot: boot, at: at || Date.now(), unsure: !!unsure }
+    try { localStorage.setItem(RS_KEY, JSON.stringify(st.rs)) } catch (_) {}
+    drawNet()
+    watchRestart()
+  }
+  function watchRestart() {
+    clearTimeout(st.rsTimer)
+    st.rsTimer = setTimeout(function () {
+      if (!st.rs) return
+      if (rsLate()) drawNet()
+      if (st.conn === 'on') askBoot()
+      watchRestart()
+    }, 2000)
+  }
+  function askBoot() {
+    rpc('app.boot').then(function (b) {
+      if (!st.rs) return
+      if (b !== st.rs.boot) endRestart(true)
+      else if (st.rs.unsure || rsLate()) endRestart(false)
+    }).catch(function () {})
+  }
+  function endRestart(ok) {
+    clearTimeout(st.rsTimer)
+    clearTimeout(st.netTimer)
+    st.rs = null
+    st.netShown = st.wasOff = false
+    try { localStorage.removeItem(RS_KEY) } catch (_) {}
+    var n = $('#net')
+    n.textContent = ''
+    n.hidden = !ok
+    if (!ok) { n.className = ''; toast(T('restartNot', { message: T('restartPressAgain') }), true); return }
+    n.className = 'ok'
+    n.appendChild(ic('check-circle'))
+    n.appendChild(el('span', 't', T('restartBack')))
+    st.netTimer = setTimeout(function () { n.hidden = true }, 5000)
+  }
+  function resumeRestart() {
+    var r = null
+    try { r = JSON.parse(localStorage.getItem(RS_KEY)) } catch (_) {}
+    if (!r || typeof r.boot !== 'string' || !(Date.now() - r.at < RS_KEEP)) return
+    st.rs = { boot: r.boot, at: r.at, unsure: !!r.unsure }
+    watchRestart()
+  }
+  resumeRestart()
+  function drawRestart(n) {
+    var late = rsLate()
+    clearTimeout(st.netTimer)
+    st.netShown = true
+    n.textContent = ''
+    n.hidden = false
+    n.className = late ? 'off' : ''
+    n.appendChild(ic(late ? 'wifi-off' : 'spinner'))
+    n.appendChild(el('span', 't', late ? T('restartLate') : T('restartWait')))
+    if (!late || st.conn === 'on') return
+    var b = el('button', '', T('connectNow'))
+    b.type = 'button'
+    b.onclick = function () { st.retry = 0; connect() }
+    n.appendChild(b)
+  }
   function drawNet() {
     var s = st.conn, n = $('#net')
+    if (st.rs) { drawRestart(n); drawProg(); return }
     clearTimeout(st.netTimer)
     st.netShown = true
     drawProg()
@@ -1258,7 +1330,7 @@ const JS = phoneText(String.raw`(function () {
   // 로그인이 풀렸으면(토큰 재발급) 다시 로그인하거나 로그인 화면으로 간다. 그 사이 붙었으면(st.check) 늦은 답은 버린다
   function checkAuth() {
     var my = st.check = (st.check || 0) + 1
-    fetch('/api/status', { credentials: 'same-origin' }).then(function (r) {
+    fetch('/api/status', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
       if (my !== st.check || (r.status !== 401 && r.status !== 403)) return
       st.authing = true
       clearTimeout(st.timer)
@@ -1579,6 +1651,9 @@ const JS = phoneText(String.raw`(function () {
       setUnread(a[0])
     } else if (ch === 'usage:update') {
       st.usage = a[0]; renderUsage(); renderAccounts()
+    } else if (ch === 'app:restarting') {
+      // 다른 폰이나 맥에서 눌렀어도 끊긴 까닭을 보여 준다. 내가 누른 것이면 맥이 받은 것이 확실해졌다
+      if (typeof a[0] === 'string') waitRestart(a[0], st.rs && st.rs.at)
     } else if (ch === 'lock:changed') {
       LK.refresh().catch(function () {})
     } else if (ch === 'snippets:changed') {
@@ -2176,12 +2251,47 @@ const JS = phoneText(String.raw`(function () {
     g.appendChild(setRow('set-resource', 'gauge', T('ui.resTitle'), '', function () { openSettings('resource') }))
     g.appendChild(setRow('set-lang', 'globe', T('language'), st.lang ? langName(st.lang) : '', function () { openSettings('lang') }))
     box.appendChild(g)
+    var gr = el('div', 'set-list')
+    gr.appendChild(setRow('set-restart', 'power', T('restartTheMac'), '', askRestart))
+    box.appendChild(gr)
     // 아이폰 앱 안에서만: 위젯과 맥 연결은 앱의 설정에 있다
     if (window.MaeroApp) {
       var g2 = el('div', 'set-list')
       g2.appendChild(setRow('set-app', 'phone', T('widgetsAndConnection'), '', function () { MaeroApp.settings() }))
       box.appendChild(g2)
     }
+  }
+  // ── 맥의 마에로 다시 시작: 한 번 묻고, 끊기는 것의 이름을 보여 준다. 앱 잠금을 켠 폰은 Face ID로 확인한다 ──
+  var RS_ANSWER = 12000
+  // 연결은 남아 있는데 맥의 마에로가 멈춰 답하지 않는 경우
+  function rsReply(p) {
+    return Promise.race([p, new Promise(function (_, no) { setTimeout(function () { no(new Error(T('restartNoAnswer'))) }, RS_ANSWER) })])
+  }
+  function askRestart() {
+    if (st.rs || st.rsAsk) return
+    if (st.conn !== 'on') { toast(T('restartNoLink'), true); return }
+    st.rsAsk = true
+    rsReply(rpc('app.restartPlan')).then(function (p) {
+      st.rsAsk = false
+      var l = p.items.map(function (i) { return !i.title ? T('ui.worker') : i.kind === 'worker' ? T('ui.restartWorker', { title: i.title }) : i.kind === 'terminal' ? T('ui.restartTerminal', { title: i.title }) : i.title })
+      if (l.length > 6) l = l.slice(0, 6).concat(T('ui.restartMore', { n: l.length - 6 }))
+      var body = [T('ui.restartKeeps')]
+      if (p.waiting) body.push(T('ui.restartWaiting', { n: p.waiting }))
+      if (p.update) body.push(p.update === 'staged' ? T('ui.restartUpdateStaged') : T('ui.restartUpdateReady'))
+      confirmSheet({ title: l.length ? T('ui.restartAskCut', { n: p.items.length }) : T('ui.restartAsk'), list: l.length ? l : null, body: body, ok: T('ui.updateRestart'), danger: true, onOk: function () { runRestart(p.boot) } })
+    }).catch(function (err) { st.rsAsk = false; toast(err.code === 'net' ? T('restartNoLink') : err.message, true) })
+  }
+  function runRestart(boot) {
+    if (st.rs || st.rsAsk) return
+    st.rsAsk = true
+    LK.prove('restart:' + boot, true, function (proof) { return rsReply(rpc('app.restart', proof ? [proof] : [])) }).then(function (r) {
+      st.rsAsk = false
+      if (r && r.boot) waitRestart(r.boot, st.rs && st.rs.at)
+    }).catch(function (err) {
+      st.rsAsk = false
+      // 답을 받기 전에 끊겼다: 맥이 받았는지는 다시 붙으면 안다
+      if (err.code === 'net') { if (!st.rs) waitRestart(boot, 0, true) } else toast(T('restartNot', { message: err.message }), true)
+    })
   }
   // ── 화면 언어: 맥이 이 폰의 쿠키에 적고, 화면과 알림 코드를 그 언어로 다시 받는다 ──
   var LANGS = [['system', T('matchPhone')], ['ko', '한국어'], ['en', 'English']]
@@ -5175,8 +5285,9 @@ const JS = phoneText(String.raw`(function () {
   pullable($('#permsPane'))
 
   // ── 시작 ──
+  // no-store: 같은 주소의 앞선 요청(떠나는 페이지가 낸 것)이 답을 못 받고 있으면 Chrome은 HTTP 캐시 잠금을 20초까지 기다린다. 그동안 빈 화면이 된다
   function boot(retried) {
-    fetch('/api/status', { credentials: 'same-origin' }).then(function (r) {
+    fetch('/api/status', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
       if (r.status === 401 || r.status === 403) {
         // 쿠키가 없는 주소(다른 이름·IP)로 왔지만 이 출처에 기기 토큰이 있으면 한 번 넘겨 본다
         var t = retried !== true && savedDev()

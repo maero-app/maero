@@ -9,8 +9,11 @@ import { MAX_ATTACHMENTS, MAX_FILE_BYTES } from '@shared/attachments'
 import { parseChatMode } from '@shared/chat-mode'
 import { validateUploads } from './attachments'
 import { checkImage, readImageDataUrl, setProjectImageRoots } from './gen-images'
+import { lastStep, Restarter, RestartFile, startWatchdog } from './restart'
+import { WaitingStore } from './waiting-store'
+import type { RestartPlan } from '@shared/restart'
 import { appBundle, modelLicense, vadModel, voiceDir } from './app-paths'
-import { spawnSession, writeSession, resizeSession, killSession, killAll, foregroundProgram, runLogin, listSessions, sessionScreen, sessionSize, sharedSessions, watchPty } from './pty'
+import { spawnSession, writeSession, resizeSession, killSession, killAll, busyTerminals, foregroundProgram, runLogin, listSessions, sessionScreen, sessionSize, sharedSessions, watchPty } from './pty'
 import { userPresent } from './user-presence'
 import { getRules, phoneRules, phoneRulesPreview, savePhoneRules, saveRules } from './rules'
 import { isRulesVersion } from '@shared/rules'
@@ -410,6 +413,39 @@ const switchAccount = makeAccountSwitch({ chats, usage, changed: () => send('pro
 chats.onTurnEnd = (agent, profile) => usage.turnEnded(agent, profile)
 /** 앱이 끝날 때 세션을 정리한다 */
 const disposeChats = (): void => chats.disposeAll()
+chats.waiting = new WaitingStore(join(DATA_DIR, 'run', 'waiting.bin'), { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) })
+/** 마에로 다시 시작. 부르는 곳은 명령 팔레트(app:restart)와 승인된 폰(app.restart) 둘뿐이다: 에이전트 도구와 다른 맥에는 잇지 않는다 */
+const restartFile = new RestartFile(join(DATA_DIR, 'run', 'restart.json'))
+const restarter = new Restarter({
+  now: Date.now,
+  lastAt: () => restartFile.lastAt(),
+  aiActing: () => guard.on,
+  quitting: () => quitSeq.quitting,
+  update: () => updater.pending,
+  save: () => {
+    chats.keepWaiting = true
+    chats.flushAll()
+    chats.saveWaiting()
+  },
+  // 시험용 데이터 폴더로 띄웠거나 포장하지 않은 앱은 open으로 같은 상태가 되지 않는다: 끝내기만 한다
+  watchdog: () => startWatchdog(process.pid, app.isPackaged && !process.env.MAERO_HOME ? appBundle() : ''),
+  mark: (at) => restartFile.mark(at),
+  tell: (boot) => remote.forward('app:restarting', [boot]),
+  leave: () => {
+    quitSeq.begin() // 창이 닫히지 않아도 여기서부터 제한 시간을 잰다
+    quitApp()
+  },
+  log: instanceLog
+})
+const restartPlan = async (): Promise<RestartPlan> => ({
+  boot: restarter.boot,
+  items: [
+    ...chats.working().map((i) => ({ kind: i?.role === 'chat' || i?.role === 'orchestrator' ? ('chat' as const) : ('worker' as const), title: i?.title ?? '' })),
+    ...(await busyTerminals()).map((title) => ({ kind: 'terminal' as const, title }))
+  ],
+  waiting: chats.waitingCount(),
+  update: updater.pending === 'ready' || updater.pending === 'staged' ? updater.pending : null
+})
 /** 설치·로그인 상태 (값은 읽지 않는다). 폰의 새 대화와, 하던 대화의 AI 바꾸기가 같이 쓴다 */
 const agentProbe: AgentProbe = {
   enabled: acpEnabled,
@@ -467,6 +503,7 @@ const remote = new RemoteService({
   chatSetModel: (id, model, effort) => chats.setModel(id, model, effort),
   chatSwitchAgent: (id, agent, model, effort) => chats.switchAgent(id, agent, model, effort),
   chatMoveNow: (id, shown) => chats.moveNow(id, shown),
+  restart: { boot: restarter.boot, plan: restartPlan, run: () => restarter.request('phone') },
   accountSwitch: (agent, name) => void switchAccount(agent, name),
   accountNames: () => accountNamer.all(),
   chatSetSessionRules: (id, rules) => chats.setSessionRules(id, rules),
@@ -1766,6 +1803,10 @@ function registerIpc(): void {
   ipcMain.handle('update:download', fromUser(() => updater.download()))
   ipcMain.handle('update:restart', fromUser((confirmed: unknown) => updater.restart(confirmed === true)))
 
+  // 마에로 다시 시작: AI가 화면을 조작하는 동안에는 ipcMain(self-guard.ts)이 먼저 막는다
+  ipcMain.handle('app:restart-plan', fromUser(() => restartPlan()))
+  ipcMain.handle('app:restart', fromUser(() => restarter.request('desktop')))
+
   // 첫 실행 화면과 준비 상태 확인: 이 데스크톱 렌더러에서만 된다. 확인 결과는 저장하지 않는다
   const tool = (v: unknown): SetupTool => {
     if (!isSetupTool(v)) throw new Error('forbidden')
@@ -2072,6 +2113,8 @@ app.whenReady().then(async () => {
   ensureDir(DATA_DIR)
   // 저장된 것을 읽거나 포트를 열기 전에 자리를 잡는다. 이미 떠 있으면 정리 없이 바로 끝낸다 (아직 아무것도 시작하지 않았다)
   if (!(await takeInstance())) return app.exit(0)
+  const took = restartFile.came(Date.now())
+  if (took !== null) instanceLog({ event: 'restarted', took })
   const fresh = isFreshInstall(DATA_DIR) // 무엇이든 저장하기 전에 본다
   startSeal()
   if (fresh) saveState({ ...loadState(), firstRun: { step: 'language' } })
@@ -2124,18 +2167,30 @@ const updater = new Updater({
   working: () => chats.workingCount(),
   quitAndInstall: () => {
     installOnQuit = true
+    chats.keepWaiting = true
     quitApp()
   },
   changed: (s) => toWindow('update:state', s),
   log: instanceLog
 })
 
+/** 설치할 준비를 마친 새 버전은 앱이 꺼질 때 바뀐다. 그때 옛 앱을 켜지 않게 다시 켜는 일을 업데이트 도구에 맡긴다 */
+const last = lastStep({
+  restarting: () => restarter.on,
+  installing: () => installOnQuit || (restarter.on && updater.pending === 'staged'),
+  relaunch: () => app.relaunch(),
+  quitAndInstall: () => autoUpdater.quitAndInstall(),
+  quit: quitApp,
+  closeWindows: () => BrowserWindow.getAllWindows().forEach((w) => w.destroy()),
+  exit: () => app.exit(0),
+  kill: () => process.kill(process.pid, 'SIGKILL')
+})
 const ownChildren = () => childrenOf(process.pid, listProcs())
 // 종료 순서와 안전장치는 quit.ts. Cmd+Q·창 닫기가 모두 will-quit 하나로 모인다
 const quitSeq = new QuitSequence({
   waits: () => {
-    // ego lite TaskSpace를 닫고, 정상 종료 알림을 보낸다 (최대 2.5초)
-    return [ego.dispose(), !fenced ? Promise.race([notifyLife({ k: 'quit' }), new Promise((r) => setTimeout(r, 2500))]) : Promise.resolve()]
+    // ego lite TaskSpace를 닫고, 정상 종료 알림을 보낸다 (최대 2.5초). 다시 시작이면 폰 화면이 이미 알려 준다
+    return [ego.dispose(), !fenced && !restarter.on ? Promise.race([notifyLife({ k: 'quit' }), new Promise((r) => setTimeout(r, 2500))]) : Promise.resolve()]
   },
   steps: [
     ['browser-history', () => library.flush()],
@@ -2163,11 +2218,8 @@ const quitSeq = new QuitSequence({
   },
   reapNow: () => killNow(ownChildren()),
   // autoUpdater.quitAndInstall()도 앱을 끄므로 정리가 끝난 이 자리에서만 부른다
-  quit: () => (installOnQuit ? autoUpdater.quitAndInstall() : quitApp()),
-  forceExit: () => {
-    setTimeout(() => process.kill(process.pid, 'SIGKILL'), 1500) // app.exit마저 멈추는 경우
-    app.exit(0)
-  },
+  quit: last.quit,
+  forceExit: last.force,
   log: instanceLog
 })
 app.on('before-quit', (e) => {

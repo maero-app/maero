@@ -6,7 +6,7 @@ import { WebSocketServer } from 'ws'
 import { createHash } from 'node:crypto'
 import { ASSETS } from '../../src/main/remote/mobile-ui'
 import { everyRef, rulesRef } from '../../src/main/remote/lock'
-import { chromeBin, launchChrome, type Chrome } from './helpers/cdp-chrome'
+import { chromeBin, launchChrome, resize, type Chrome } from './helpers/cdp-chrome'
 
 const bin = chromeBin()
 const skip = !bin ? 'Chrome 없음' : false
@@ -107,7 +107,7 @@ after(async () => {
 })
 
 const LONG = Array.from({ length: 40 }, (_, i) => `${i + 1}. 시험용 규칙`).join('\n')
-const size = (height: number) => chrome.tab.cdp('Emulation.setDeviceMetricsOverride', { width: 375, height, deviceScaleFactor: 2, mobile: true })
+const size = (height: number) => resize(chrome.tab, 375, height)
 async function load(keep = false) {
   if (!keep) {
     docs = { g: LONG, [PID]: '', [PID2]: '가계부 규칙' }

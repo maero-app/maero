@@ -426,7 +426,7 @@ test('받는 맥의 진짜 대화: 도구 묶음이 좁고, 기록을 다시 열
     assert.match(cm.lastReport(c.id), /claude답/)
     cm.enqueueRefs(mine.id, '안녕', [])
     await until(() => cm.get(mine.id)?.info.status === 'done', '턴', 10_000)
-    const runs = readFileSync(join(T, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; input: string })
+    const runs = readFileSync(join(T, 'log.jsonl'), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as { args: string[]; input: string })
     const mode = (given: boolean) => /--permission-mode (\w+)/.exec(runs.find((r) => r.input.includes('[맡긴 일]') === given)!.args.join(' '))![1]
     assert.equal(mode(true), 'auto', '기본이 권한 무시여도 맡은 일은 자동으로 돈다')
     assert.equal(mode(false), 'bypassPermissions', '대조군: 보통 대화는 그대로다')

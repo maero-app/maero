@@ -26,6 +26,7 @@ import { DATA_DIR } from '../paths'
 import type { ResourceSnapshot } from '@shared/resource'
 import { DEFAULT_REMOTE_CONFIG } from '@shared/remote-config'
 import type { RemoteConfig } from '@shared/remote-config'
+import type { RestartAnswer, RestartPlan } from '@shared/restart'
 import { LockGate, PhoneLock } from './lock'
 import { AttachStore, toPhone } from './attach'
 import { LockReportLog } from './lock-report'
@@ -103,6 +104,8 @@ export interface RemoteBackend {
   chatSwitchAgent?(id: string, agent: Provider, model: string, effort: string): SwitchAgentResult
   /** 뒤에서 도는 명령을 멈추고 고른 계정으로 지금 바꾸기. 없으면 chat.moveNow를 받지 않는다 */
   chatMoveNow?(id: string, shown: string[]): MoveNowResult
+  /** 맥의 마에로 다시 시작 (restart.ts). 없으면 app.restart를 받지 않는다 */
+  restart?: { readonly boot: string; plan(): Promise<RestartPlan>; run(): RestartAnswer }
   /** 그 AI의 계정을 앱 전체에서 바꾸기 (이름은 구현도 검사한다). 없으면 account.switch를 받지 않는다 */
   accountSwitch?(agent: Provider, name: string): void
   /** 계정마다 로그인한 사람. 폰에는 메일을 가려 보낸다. 없으면 account.names를 받지 않는다 */
@@ -595,6 +598,21 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         if (!b.resource) throw new Error('not allowed from remote')
         if (args.length) throw new Error('bad argument')
         return b.resource()
+      case 'app.boot':
+        // 다시 켜졌는지 폰이 알아보는 번호. 뜻이 없는 값이라 앱이 잠겨 있어도 준다
+        return b.restart?.boot ?? null
+      case 'app.restartPlan':
+        if (!b.restart) throw new Error('not allowed from remote')
+        if (args.length) throw new Error('bad argument')
+        return b.restart.plan()
+      case 'app.restart': {
+        // 사용자만 누른다: 자기 맥·모르는 연결 거부(self-peer.ts), 잠금 폰은 증명(lock.ts), 연결한 다른 맥은 mac-scope.ts가 막고 여기서 한 번 더 막는다
+        if (!b.restart || mac) throw new Error('not allowed from remote')
+        if (args.length) throw new Error('bad argument')
+        const r = b.restart.run()
+        if (!r.ok) throw new Error(r.reason)
+        return { boot: r.boot }
+      }
       case 'session.unread':
         return b.unreadSessions?.() ?? []
       case 'ui.metrics':
@@ -743,7 +761,7 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
 }
 
 /** 데스크톱 렌더러 이벤트 채널 중 폰에 전달하는 것 */
-const FORWARD = new Set(['usage:update', 'chats:changed', 'projects:changed', 'history:changed', 'chat:event', 'chat:info', 'chat:activity', 'chat:closed', 'chat:queue', 'perm:request', 'perm:resolved', 'perm:modes', 'rules:changed', 'profiles:changed', 'secret:request', 'secret:resolved', 'pin:request', 'pin:claimed', 'pin:resolved', 'show:request', 'show:seen', 'show:resolved', 'models:changed', 'snippets:changed', 'session:unread', 'lock:changed', 'ui:see'])
+const FORWARD = new Set(['usage:update', 'chats:changed', 'projects:changed', 'history:changed', 'chat:event', 'chat:info', 'chat:activity', 'chat:closed', 'chat:queue', 'perm:request', 'perm:resolved', 'perm:modes', 'rules:changed', 'profiles:changed', 'secret:request', 'secret:resolved', 'pin:request', 'pin:claimed', 'pin:resolved', 'show:request', 'show:seen', 'show:resolved', 'models:changed', 'snippets:changed', 'session:unread', 'lock:changed', 'ui:see', 'app:restarting'])
 
 export function forwardArgs(channel: string, args: unknown[], projectOf?: RemoteBackend['projectOf']): unknown[] | null {
   if (!FORWARD.has(channel)) return null

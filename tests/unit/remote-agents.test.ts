@@ -103,7 +103,7 @@ function harness() {
     },
     agents: () => listPhoneAgents({ enabled: (a) => !isAcpAgent(a), installed: () => true, login: (a) => (a === 'gemini' ? 'login-required' : 'ok') })
   }
-  const calls = () => readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  const calls = () => readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l))
   return { dir, cm, backend, events, opened, calls }
 }
 

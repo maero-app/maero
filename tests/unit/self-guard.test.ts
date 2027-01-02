@@ -262,6 +262,7 @@ const HELD = `
   profiles:add profiles:setActive projects:pick projects:create projects:remove projects:trust-pick projects:untrust
   remote:set-enabled remote:push-test remote:links remote:regenerate remote:set-config
   remote:pair-start remote:pair-cancel remote:mac-link-copy remote:mac-link-cancel remote:revoke-device remote:grant-device remote:clear-phone-lock
+  app:restart-plan app:restart
   update:check update:download update:restart first-run:step first-run:done first-run:check first-run:optional first-run:login first-run:login-cancel
   remote:app-push-key remote:app-push-key-set remote:app-push-key-remove voice-chat:license voice-chat:install voice-chat:cancel voice-chat:remove
   dialog:pickFolder dialog:pickFiles conv:start conv:switch conv:pin conv:hands-free voice:start voice:open-words voice:install-model voice:cancel-model voice:remove-model shortcuts:recording privacy:open

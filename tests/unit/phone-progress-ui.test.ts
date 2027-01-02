@@ -5,7 +5,7 @@ import http from 'node:http'
 import { WebSocketServer } from 'ws'
 import { ASSETS } from '../../src/main/remote/mobile-ui'
 import { progressText } from '../../src/renderer/src/lib/progress'
-import { chromeBin, launchChrome, type Chrome } from './helpers/cdp-chrome'
+import { chromeBin, launchChrome, resize, type Chrome } from './helpers/cdp-chrome'
 
 const bin = chromeBin()
 const skip = !bin ? 'Chrome 없음' : false
@@ -110,7 +110,7 @@ test('도구 묶음 요약은 상자 안에서 줄이 바뀌고 화살표가 보
   const names = ['browser_click', 'browser_wait', 'browser_tabs', 'browser_screenshot']
   await load([{ type: 'user', text: '눌러 줘', at: 1 }, ...names.map((n, i) => tool(i, i ? 'done' : 'failed', 'mcp__maero__' + n)), say(1), ...names.map((n, i) => tool(10 + i, i === 3 ? 'running' : 'done', 'mcp__maero__' + n)), say(2), tool(20, 'done', 'mcp__x__' + 'very_long_tool_name_'.repeat(5))])
   for (const width of [390, 320]) {
-    await chrome.tab.cdp('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 2, mobile: true })
+    await resize(chrome.tab, width, 844)
     for (const size of ['', '18px', '26px']) {
       await js(`document.documentElement.style.setProperty('--fs-foot','${size}')`)
       const bad: string[] = await js(`[].flatMap.call(document.querySelectorAll('.toolgrp>button'),function(b){var o=b.getBoundingClientRect(),s=b.querySelector('.sum'),r=document.createRange();r.selectNodeContents(s);var t=r.getBoundingClientRect(),c=b.querySelector('.chev').getBoundingClientRect(),e=[];if(t.right>c.left)e.push('글 '+t.right+'>'+c.left);if(c.width<8||c.right>o.right-8)e.push('화살표 '+c.right+'/'+o.right);if(t.bottom>o.bottom)e.push('아래');return e})`)
@@ -118,7 +118,7 @@ test('도구 묶음 요약은 상자 안에서 줄이 바뀌고 화살표가 보
     }
   }
   await js(`document.documentElement.style.removeProperty('--fs-foot')`)
-  await chrome.tab.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+  await resize(chrome.tab, 390, 844)
 })
 
 // ── 진행 줄 ──

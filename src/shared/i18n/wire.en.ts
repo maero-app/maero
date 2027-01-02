@@ -894,4 +894,8 @@ export const wireEn: Record<keyof typeof wireKo, string> = {
   aiOwnChat: 'An AI can’t send messages to its own chat or to chats in the same group',
   aiRelay: 'Work started by an AI’s message can’t send messages to other chats',
   modeNotLowered: 'Couldn’t lower the approval mode, so the work was stopped. Send it again.',
+  restartQuitting: 'Maero is already quitting',
+  restartAiActing: 'Didn’t restart because an AI is controlling the screen. Stop that work and try again',
+  restartUpdating: 'Getting the new version ready to install. Try again in a moment',
+  restartAgain: 'It just restarted. Try again in a minute',
 }

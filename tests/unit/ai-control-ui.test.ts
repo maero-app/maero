@@ -1,6 +1,6 @@
 // AI가 마에로를 조작하는 동안의 화면을 실제 Chrome으로 확인한다: 사용자만 누를 것은 좌표·Tab+Return·팔레트로도 눌리지 않고, 비밀값은 보이지 않으며, 끝나면 돌아온다.
 // 메인은 가짜라 잠금 신호를 직접 보낸다 (메인의 막기는 self-guard.test.ts). MAC_SHOTS=<폴더>면 화면을 찍어 둔다.
-import { after, before, test } from 'node:test'
+import { after, afterEach, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromeBin } from './helpers/cdp-chrome'
 import { cleanUp } from './helpers/fake-mac'
@@ -12,9 +12,11 @@ let app: MacApp
 const q = (s: string) => JSON.stringify(s)
 const el = (sel: string, text = '') => `[...document.querySelectorAll(${q(sel)})].find((x) => ((x.innerText || '') + (x.getAttribute('aria-label') || '')).includes(${q(text)}))`
 const fire = (name: string, ...a: unknown[]) => app.js(`void window.__on[${q('guard.' + name)}](...${JSON.stringify(a)})`)
+let locks = 6
+/** 잠그고, 바로 이 잠금의 답을 기다린다 (번호를 새로 써야 앞 잠금의 답을 보고 지나가지 않는다) */
 const lock = async () => {
-  await fire('onLock', 7)
-  await app.until(`window.__local.some((c) => c[0] === 'guard' && c[1] === 'ack' && c[2][0] === 7)`)
+  await fire('onLock', ++locks)
+  await app.until(`window.__local.some((c) => c[0] === 'guard' && c[1] === 'ack' && c[2][0] === ${locks})`)
 }
 const calls = (k: string): Promise<unknown[][]> => app.js(`window.__local.filter((c) => c[0] + '.' + c[1] === ${q(k)}).map((c) => c[2])`)
 /** 그 부품의 가운데를 진짜 마우스로 누른다 */
@@ -40,6 +42,15 @@ before(async () => {
 after(async () => {
   await app?.close()
   await cleanUp()
+})
+
+/** 한 시험이 실패해도 잠금·확인창·카드가 남아 다음 시험을 망치지 않게 한다 */
+afterEach(async (t) => {
+  if (!app || (t as { passed?: boolean }).passed !== false) return
+  await fire('onUnlock')
+  await app.reduceMotion(false)
+  await app.js(`delete window.__local.push; document.querySelector('#late')?.remove(); if (window.__raf) window.requestAnimationFrame = window.__raf; window.__on['show.onResolved']?.('s1', 'closed')`)
+  for (let i = 0; i < 3 && (await app.js(`!!document.querySelector('[role=menu], [role=dialog]')`)); i++) await app.key('Escape')
 })
 
 test('승인 카드: 허용은 좌표로도 Tab+Return으로도 눌리지 않고 거부는 된다. 끝나면 사용자가 허용한다', opt, async () => {
@@ -102,14 +113,99 @@ test('팔레트로 가도, 메뉴를 열어도 승인 등급과 물어볼 일은
   await app.until(`!document.querySelector('[data-setting]')`)
 })
 
-test('값을 보여 주는 카드는 숨기고, 풀리면 돌아온다', opt, async () => {
+test('잠기는 순간 포커스가 있던 부품은 Enter를 받지 못한다: 여는 키와 고르는 키가 이어 와도 확인창이 열리지 않는다', opt, async () => {
+  const trigger = `document.querySelector('[data-approval-mode]')`
+  const before = (await calls('permissions.setMode')).length
+  await lock()
+  for (let i = 0; i < 5; i++) {
+    await app.js(`${trigger}.focus()`)
+    // 메뉴는 ↓로 열리며 첫 항목(권한 무시)에 포커스를 준다. 그리기를 기다리지 않고 Enter를 바로 잇는다
+    await Promise.all([app.key('ArrowDown'), app.key('Enter')])
+    await app.until(`document.querySelectorAll('[role=menuitem][data-guard]').length === 3 || !!document.querySelector('[data-mode-confirm]')`)
+    assert.equal(await app.js(`!!document.querySelector('[data-mode-confirm]')`), false)
+    assert.equal(await app.js(`!!document.activeElement.closest('[data-guard]')`), false)
+    await app.key('Escape')
+    await app.until(`!document.querySelector('[role=menu]')`)
+  }
+  await fire('onUnlock')
+  // 잠그기 전부터 포커스가 있던 부품: 화면을 한 번도 그리지 않아도 그 자리에서 빠진다
+  await app.js(`window.__on['permissions.onRequest']({ id: 'p3', ...${JSON.stringify(PERM)} })`)
+  await app.until(`!!${el('button[data-guard]', '허용')}`)
+  assert.deepEqual(
+    await app.js(`(() => { const b = ${el('button[data-guard]', '허용')}; b.focus(); const had = document.activeElement === b; window.__on['guard.onLock'](${++locks}); return [had, document.activeElement === b, b.inert] })()`),
+    [true, false, true]
+  )
+  await app.key('Enter')
+  assert.deepEqual((await calls('permissions.respond')).filter((a) => a[0] === 'p3'), [])
+  assert.equal((await calls('permissions.setMode')).length, before)
+  await hit(el('button', '거부'))
+  await app.until(`window.__local.some((c) => c[1] === 'respond' && c[2][0] === 'p3' && c[2][1] === 'deny')`)
+  await fire('onUnlock')
+})
+
+const card = `document.querySelector('[data-secret][role=dialog]')`
+const openSecret = async () => {
   await app.js(`window.__on['show.onRequest']({ id: 's1', kind: 'output', expiresAt: Date.now() + 300000 })`)
-  const card = `document.querySelector('[data-secret][role=dialog]')`
   await app.until(`!!${card}`)
   await app.js(`${el('[data-secret] button', '보기')}.click()`)
   await app.until(`${card}.textContent.includes(${q(SECRET)})`)
+}
+/** 카드와 그 안의 모든 것(::before·::after까지) 가운데 아직 보이는 수 */
+const seen = `[${card}, ...${card}.querySelectorAll('*')].flatMap((e) => ['', '::before', '::after'].map((p) => getComputedStyle(e, p).visibility)).filter((v) => v !== 'hidden').length`
+
+for (const reduce of [false, true])
+  test(`비밀값은 잠그는 그 순간 숨고, 숨은 화면을 그린 뒤에만 잠갔다고 답한다 (동작 줄이기 ${reduce ? '켬' : '끔'})`, opt, async () => {
+    await app.reduceMotion(reduce)
+    await openSecret()
+    assert.ok((await app.js(seen)) > 0)
+    // 잠그는 일과 재는 일을 한 번에 한다: 그리기가 한 번도 없었을 때, 그리고 답하는 바로 그때
+    const id = ++locks
+    const now = await app.js(`(() => {
+      const log = window.__local, push = log.push
+      window.__atAck = []
+      log.push = function (c) { if (c[0] === 'guard' && c[1] === 'ack' && c[2][0] === ${id}) window.__atAck.push([c[2], ${seen}]); return push.call(this, c) }
+      window.__on['guard.onLock'](${id})
+      return ${seen}
+    })()`)
+    assert.equal(now, 0, '전환 없이 바로 숨는다')
+    await app.until(`window.__atAck.length > 0`)
+    assert.deepEqual(await app.js('window.__atAck'), [[[id, true], 0]])
+    await app.js('delete window.__local.push')
+    await fire('onUnlock')
+    await app.js(`window.__on['show.onResolved']('s1', 'closed')`)
+    await app.until(`!${card}`)
+    await app.reduceMotion(false)
+  })
+
+test('비밀값이 숨지 않았거나 숨은 화면을 그리지 못하면 잠갔다고 답하지 않는다. 비밀값이 없으면 그리지 못했다고 답한다', opt, async () => {
+  const acks = async (id: number) => (await calls('guard.ack')).filter((a) => a[0] === id)
+  const quiet = async (why: string) => {
+    const id = ++locks
+    await fire('onLock', id)
+    // 메인이 기다리는 1.5초가 지날 때까지 답이 없어야 한다
+    await app.js('new Promise((r) => setTimeout(r, 1700))')
+    assert.deepEqual(await acks(id), [], why)
+    await fire('onUnlock')
+  }
+  await openSecret()
+  await app.js(`document.head.insertAdjacentHTML('beforeend', '<style id="late">[data-ai-holding] [data-secret] pre[aria-hidden] { visibility: visible !important }</style>')`)
+  await quiet('값이 아직 보인다')
+  await app.js(`document.querySelector('#late').remove()`)
+  // 가려진 창: 그리기가 멈춘다
+  await app.js(`window.__raf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0`)
+  await quiet('숨은 화면을 그리지 못했다')
+  await app.js(`window.__on['show.onResolved']('s1', 'closed')`)
+  await app.until(`!${card}`)
   await lock()
-  assert.equal(await app.js(`[${card}, ...${card}.querySelectorAll('*')].every((e) => getComputedStyle(e).visibility === 'hidden')`), true)
+  assert.deepEqual(await acks(locks), [[locks, false]])
+  await app.js('window.requestAnimationFrame = window.__raf')
+  await fire('onUnlock')
+})
+
+test('값을 보여 주는 카드는 숨기고, 풀리면 돌아온다', opt, async () => {
+  await openSecret()
+  await lock()
+  assert.equal(await app.js(seen), 0)
   assert.ok(!(await app.js('document.body.innerText')).includes(SECRET))
   await app.shot('5-4-비밀값카드-숨김')
   const n = (await calls('show.copy')).length
@@ -118,7 +214,7 @@ test('값을 보여 주는 카드는 숨기고, 풀리면 돌아온다', opt, as
   await app.key('Escape') // 숨은 카드 뒤의 것이 눌려 메뉴가 열렸을 수 있다
   await app.until(`!document.querySelector('[role=menu]')`)
   await fire('onUnlock')
-  assert.ok((await app.js('document.body.innerText')).includes(SECRET))
+  await app.until(`document.body.innerText.includes(${q(SECRET)})`)
   await app.js(`window.__on['show.onResolved']('s1', 'closed')`)
   await app.until(`!${card}`)
 })

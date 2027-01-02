@@ -251,7 +251,7 @@ test('비밀값·숫자 비밀번호는 개수만 오고, 맥 기기는 허용�
   await new Promise((r) => ws.on('open', r))
   const no: [string, unknown[]][] = [
     ['perm.respond', ['x', 'session']], ['perm.respond', ['x', 'always']], ['secret.submit', ['s', 'v']], ['pin.open', ['x']], ['show.open', ['x']],
-    ['perm.setMode', ['a', 'bypass']], ['settings.set', [{}]], ['devices.list', []], ['screen.start', []], ['conv.start', []], ['chat.setSessionRules', ['a', 'x']], ['account.switch', ['claude', 'x']], ['terminal.open', []]
+    ['perm.setMode', ['a', 'bypass']], ['settings.set', [{}]], ['devices.list', []], ['screen.start', []], ['conv.start', []], ['chat.setSessionRules', ['a', 'x']], ['account.switch', ['claude', 'x']], ['terminal.open', []], ['app.restart', []], ['app.restartPlan', []]
   ]
   no.forEach(([m, a], i) => ws.send(JSON.stringify({ id: i + 1, m, a })))
   await until(() => got.filter((g) => g.id).length === no.length)

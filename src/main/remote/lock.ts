@@ -267,9 +267,9 @@ export class PhoneLock {
 // ── 잠긴 연결에 받고 보내는 것 ──
 
 /** 잠겨 있어도 받는 요청. 여기 없는 것은 모두 막는다 (새 RPC를 만들면 저절로 막힌다) */
-const LOCK_OPEN = new Set(['perm.pending', 'perm.respond', 'secret.pending', 'secret.cancel', 'secret.submit', 'ui.metrics'])
+const LOCK_OPEN = new Set(['perm.pending', 'perm.respond', 'secret.pending', 'secret.cancel', 'secret.submit', 'ui.metrics', 'app.boot'])
 /** 잠겨 있어도 보내는 이벤트. 나머지는 풀릴 때 폰이 다시 읽는다 */
-const LOCK_EVENTS = new Set(['perm:request', 'perm:resolved', 'secret:request', 'secret:resolved', 'lock:changed'])
+const LOCK_EVENTS = new Set(['perm:request', 'perm:resolved', 'secret:request', 'secret:resolved', 'lock:changed', 'app:restarting'])
 /** CLI가 물은 것 가운데 되돌리기 어려운 명령 (폰 화면 RISKY와 같은 뜻). 카드를 띄울지는 정하지 않고, 폰에서 허용할 때 Face ID를 부를지만 정한다 */
 const RISKY_CMD = /\brm\s+-\w*[rf]|--force|\bgit\s+push\b|\bsudo\b|\bmkfs|\bdd\s+if=|drop\s+(table|database)|reset\s+--hard|chmod\s+-R|chown\s+-R|\|\s*(ba|z)?sh\b|>\s*\/dev\/|\bkill(all)?\s+-9|\bshutdown\b|\breboot\b|\btruncate\b/i
 
@@ -298,10 +298,13 @@ export const moveRef = (chatId: unknown): string => `move:${String(chatId)}`
 /** 하던 대화의 AI 바꾸기: 대화 id와 고른 AI에 묶는다 */
 export const providerRef = (chatId: unknown, agent: unknown): string => `provider:${String(chatId)}:${String(agent)}`
 
+/** 맥의 마에로 다시 시작: 지금 켜져 있는 앱의 번호에 묶는다 */
+export const restartRef = (boot: string): string => `restart:${boot}`
+
 const WHO: Record<ChatInfo['role'], string> = { orchestrator: '오케스트레이터', worker: '작업자', chat: '대화' }
 
 export class LockGate {
-  constructor(private b: { chatList(): Pick<ChatInfo, 'id' | 'role'>[]; permPending(): PermissionRequest[] }) {}
+  constructor(private b: { chatList(): Pick<ChatInfo, 'id' | 'role'>[]; permPending(): PermissionRequest[]; restart?: { boot: string } }) {}
 
   /** 잠긴 연결의 요청 검사 */
   check(method: string): void {
@@ -309,7 +312,7 @@ export class LockGate {
   }
 
   /**
-   * 잠금을 켠 기기의 승인·비밀값·승인 모드·절대 규칙·계정·AI 바꾸기 요청 검사 (풀려 있어도 부른다). 위험한 허용이면 증명을 쓰고, 증명 칸을 뺀 인자를 돌려준다.
+   * 잠금을 켠 기기의 승인·비밀값·승인 모드·절대 규칙·계정·AI 바꾸기·다시 시작 요청 검사 (풀려 있어도 부른다). 위험한 허용이면 증명을 쓰고, 증명 칸을 뺀 인자를 돌려준다.
    * 거부·취소는 증명 없이 바로 된다.
    */
   guard(method: string, args: unknown[], locked: boolean, spend: (ref: string, proof: unknown) => boolean): unknown[] {
@@ -353,6 +356,10 @@ export class LockGate {
     if (method === 'chat.switchAgent') {
       if (!spend(providerRef(args[0], args[1]), args[4])) throw new LockError('proof')
       return args.slice(0, 4)
+    }
+    if (method === 'app.restart') {
+      if (!this.b.restart || !spend(restartRef(this.b.restart.boot), args[0])) throw new LockError('proof')
+      return []
     }
     return args
   }

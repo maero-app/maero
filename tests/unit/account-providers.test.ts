@@ -57,7 +57,7 @@ const live: ChatManager[] = []
 after(() => live.forEach((c) => c.disposeAll()))
 
 type Row = { me: string; acct: string; args: string[]; input: string; sid: string }
-const inputs = (): Row[] => (existsSync(join(CLI, 'log.jsonl')) ? readFileSync(join(CLI, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.input !== undefined) : [])
+const inputs = (): Row[] => (existsSync(join(CLI, 'log.jsonl')) ? readFileSync(join(CLI, 'log.jsonl'), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)).filter((l) => l.input !== undefined) : [])
 const last = () => inputs().at(-1)!
 
 function rig() {

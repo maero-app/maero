@@ -239,7 +239,8 @@ test('업데이트 입구는 앱 창뿐이다: IPC는 창을 확인하고, 폰�
 })
 
 test('설치는 정리가 끝난 뒤에 한다', () => {
-  assert.match(read('src/main/index.ts'), /quit: \(\) => \(installOnQuit \? autoUpdater\.quitAndInstall\(\) : quitApp\(\)\)/)
+  assert.match(read('src/main/index.ts'), /quitAndInstall: \(\) => autoUpdater\.quitAndInstall\(\),\n  quit: quitApp,/)
+  assert.match(read('src/main/index.ts'), /\n  quit: last\.quit,/)
 })
 
 test('electron-updater: 받기·설치를 스스로 하지 않고, 설치마다 다른 번호를 보내지 않는다', () => {

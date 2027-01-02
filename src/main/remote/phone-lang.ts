@@ -8,6 +8,7 @@ import type { Lang, LanguageSetting } from '@shared/i18n/core'
 import { approvalLine, localizeEvent, localizeHistory, localizeLabels, localizeRequest, localizeTitles, localizeUsage } from '@shared/i18n/view'
 import { wire } from '@shared/i18n/wire'
 import { profileLabel } from '@shared/projects'
+import type { RestartPlan } from '@shared/restart'
 
 const LANG_COOKIE = 'maero_lang'
 
@@ -62,6 +63,7 @@ export function localizeResult(lang: Lang, method: string, r: unknown, masked = 
     case 'history.list': return localizeTitles(lang, r)
     case 'account.switch':
     case 'profiles.list': return Object.fromEntries(Object.entries(r as Record<string, { items: { name: string }[] }>).map(([k, v]) => [k, { ...v, items: v.items.map((p) => ({ ...p, name: p.name === DEFAULT_ACCOUNT ? wire(lang, p.name) : p.name })) }]))
+    case 'app.restartPlan': return { ...(r as RestartPlan), items: localizeTitles(lang, (r as RestartPlan).items) }
     case 'usage.refresh':
     case 'usage.get': return usage(lang, r)
     case 'models.list': return localizeLabels(lang, r)

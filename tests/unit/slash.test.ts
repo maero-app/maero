@@ -111,7 +111,7 @@ function rig() {
   cm.slashCatalog = new SlashCatalog(join(dir, 'slash.json'))
   const left: string[] = []
   cm.onSessionLeft = (a, s) => void left.push(`${a}:${s}`)
-  const got = (): { text?: string; argv?: string[]; interrupt?: boolean }[] => (existsSync(join(dir, 'got.jsonl')) ? readFileSync(join(dir, 'got.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
+  const got = (): { text?: string; argv?: string[]; interrupt?: boolean }[] => (existsSync(join(dir, 'got.jsonl')) ? readFileSync(join(dir, 'got.jsonl'), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : [])
   const texts = () => got().flatMap((x) => (x.text === undefined ? [] : [x.text]))
   const chat = (role: 'chat' | 'orchestrator' = 'chat') => cm.open({ agent: 'claude', profile: 'default', cwd: dir, injectRules: false, role }).id
   const idle = (id: string) => until(() => cm.get(id)!.info.status !== 'running', 'idle')

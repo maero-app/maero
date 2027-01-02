@@ -96,7 +96,7 @@ test('Claude 세션: --add-dir로 넘기고, 목록이 바뀌면 다음 메시�
   process.env.FAKE_LOG = log
   const cm = new ChatManager({ event: () => {}, info: () => {}, queue: () => {} } as any)
   cm.trustedFor = (cwd) => g.projects.trustedFor(cwd)
-  const starts = (): string[][] => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l).args) : [])
+  const starts = (): string[][] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l).args) : [])
   const until = async (f: () => unknown) => {
     for (const t = Date.now(); !f(); await new Promise((r) => setTimeout(r, 20))) if (Date.now() - t > 6000) throw new Error('시간 초과 ' + JSON.stringify(starts()))
   }

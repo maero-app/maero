@@ -88,7 +88,8 @@ export function parseHelperLine(line: string): HelperLine | null {
 
 export class DictationService {
   private proc: ChildProcess | null = null
-  private killTimer: NodeJS.Timeout | null = null
+  /** 멈추라고 한 헬퍼 → 안 끝나면 끝낼 타이머. 앞 헬퍼가 끝나는 사이 다음 받아쓰기가 시작될 수 있어 헬퍼마다 따로 둔다 */
+  private ending = new Map<ChildProcess, NodeJS.Timeout>()
   /** whisper 준비(모델 받기·서버 띄우기) 중인 세션 번호. stop하면 바뀐다 */
   private session = 0
   private preparing = false
@@ -273,6 +274,9 @@ export class DictationService {
     const finish = () => {
       if (stoppedSent) return
       stoppedSent = true
+      // 마이크를 놓았으므로 프로세스가 끝나기를 기다리지 않고 자리를 비운다. 아니면 stopped를 받고 바로 다시 켠 것이 조용히 무시되어 말한 것이 사라진다
+      if (this.proc === proc) this.proc = null
+      if (proc.exitCode === null && proc.signalCode === null) this.endSoon(proc)
       void queue.then(() => {
         if (segments) {
           rmSync(segments.dir, { recursive: true, force: true })
@@ -343,8 +347,8 @@ export class DictationService {
     })
     proc.on('exit', (code, signal) => {
       if (this.proc === proc) this.proc = null
-      if (this.killTimer) clearTimeout(this.killTimer)
-      this.killTimer = null
+      clearTimeout(this.ending.get(proc))
+      this.ending.delete(proc)
       if (!stoppedSent && code !== 0) {
         // 권한 문구 없이 TCC가 프로세스를 죽인 경우 등
         this.emit({ type: 'error', code: 'failed', message: `받아쓰기 도우미가 갑자기 끝났습니다 (${signal ?? code})${stderr ? `: ${stderr.trim().split('\n').pop()}` : ''}` })
@@ -373,12 +377,17 @@ export class DictationService {
     // 남은 음성을 확정할 시간을 주고, 안 끝나면 끝낸다. 버릴 때는 기다리지 않는다
     // (SIGTERM은 헬퍼가 자식에게 넘겨 정리한다. SIGKILL은 자식을 고아로 남길 수 있어 쓰지 않는다)
     if (discard) p.kill('SIGTERM')
-    else if (!this.killTimer) this.killTimer = setTimeout(() => p.kill('SIGTERM'), 4000)
+    else this.endSoon(p)
+  }
+
+  private endSoon(p: ChildProcess): void {
+    if (!this.ending.has(p)) this.ending.set(p, setTimeout(() => p.kill('SIGTERM'), 4000))
   }
 
   dispose(): void {
     this.session++
     this.proc?.kill('SIGTERM')
+    for (const p of this.ending.keys()) p.kill('SIGTERM')
     this.proc = null
     for (const e of Object.values(this.engines)) e.dispose()
   }

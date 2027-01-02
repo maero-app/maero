@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ASSETS } from '../../src/main/remote/mobile-ui'
-import { chromeBin } from './helpers/cdp-chrome'
+import { chromeBin, resize } from './helpers/cdp-chrome'
 import { CHAT, OTHER, openPhone, sleep, type Assets, type Phone } from './helpers/phone-line'
 
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -24,7 +24,7 @@ const shot = async (name: string) => {
   const r = await p.cdp('Page.captureScreenshot', { format: 'png' }) as { data: string }
   writeFileSync(join(dir, name + '.png'), Buffer.from(r.data, 'base64'))
 }
-const size = (width: number, height: number) => p.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
+const size = (width: number, height: number) => resize(p, width, height)
 const setQueue = (...q: [string, string, string?][]) => { queue = q.map(([id, text, state]) => ({ id, text, attachments: [], ...(state ? { state } : {}) })); p.emit('chat:queue', CHAT, queue) }
 const setChat = (o: object) => { chat = { ...chat, ...o }; p.emit('chat:info', { ...base(), ...chat }) }
 const base = () => ({ id: CHAT, thread: 't', title: '대화 하나', role: 'orchestrator', agent: 'claude', profile: 'default', status: 'running', cwd: '/x', favorite: false })
@@ -33,8 +33,9 @@ const sheet = () => p.js(`document.querySelector('#qsheet').innerText`)
 const openSheet = async () => { await p.until(`!!document.querySelector('.q-open')`); await p.js(`document.querySelector('.q-open').click()`); await p.until(`${NOW}.length > 0`) }
 /** 맥이 요청을 받을 때까지 기다린다 (버튼은 누르는 순간 바뀐다) */
 const reached = async (n: number) => { for (let i = 0; i < 200 && calls('chat.queueSendNow').length < n; i++) await sleep(20); assert.equal(calls('chat.queueSendNow').length, n) }
-/** 눌러도 되는 곳을 실제 손가락 자리로 누른다 */
+/** 눌러도 되는 곳을 실제 손가락 자리로 누른다. 사람처럼, 그것이 화면에서 멈추고 가려지지 않은 뒤에 누른다 */
 const tap = async (sel: string) => {
+  await p.until(`new Promise((ok)=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return ok(false);const c=()=>{const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]},a=c();requestAnimationFrame(()=>requestAnimationFrame(()=>{const b=c();ok(a+''===b+''&&e.contains(document.elementFromPoint(b[0],b[1])))}))})`)
   const [x, y] = await p.js(`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`)
   for (const type of ['mousePressed', 'mouseReleased']) await p.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
 }

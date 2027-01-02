@@ -162,7 +162,7 @@ test('ChatManager: 일반 채팅은 시각과 함께 기록되고, 닫은 뒤 �
 
   cm.send(nid, '이어서 결론도')
   await until(() => cm.get(nid)!.info.status === 'done')
-  const argv = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[])
+  const argv = readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as string[])
   const last = argv[argv.length - 1]
   assert.equal(last[last.indexOf('--resume') + 1], saved.sessionId)
   await until(() => store.read(saved.id)!.messages.length === 4)

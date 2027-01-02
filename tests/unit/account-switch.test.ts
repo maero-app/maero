@@ -143,7 +143,7 @@ function rig() {
     },
     /** 화면에서 계정을 고른다 */
     pick: (name: string) => makeAccountSwitch({ chats: r.cm, usage: { accountChanged: async () => {} }, changed: () => {} })('claude', name),
-    launches: (): Launch[] => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
+    launches: (): Launch[] => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : []),
     notices: () => events.flatMap((e) => (e.type === 'notice' ? [e.text] : [])),
     errors: () => events.flatMap((e) => (e.type === 'error' ? [e.message] : [])),
     file: (p: string, sid: string) => join(dirOf(p), 'projects', claudeProjectDirName(cwd), `${sid}.jsonl`),

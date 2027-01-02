@@ -106,7 +106,7 @@ test('GeminiSession: 가짜 gemini로 이벤트·세션 id·규칙 주입·--res
 
   cm.send(info.id, '둘째')
   await until(() => events.filter((e) => e.type === 'turn-done').length === 2)
-  const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+  const calls = readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l))
   assert.ok(calls[0].args.includes('--output-format') && calls[0].args.includes('stream-json'))
   assert.ok(!calls[0].args.includes('--resume'))
   const i = calls[1].args.indexOf('--resume')

@@ -146,6 +146,10 @@ const api: AppApi = {
     cancelLogin: (tool) => ipcRenderer.invoke('first-run:login-cancel', tool),
     onGuide: (cb) => on('first-run:guide', cb)
   },
+  restart: {
+    plan: () => ipcRenderer.invoke('app:restart-plan'),
+    run: () => ipcRenderer.invoke('app:restart')
+  },
   update: {
     get: () => ipcRenderer.invoke('update:get'),
     check: () => ipcRenderer.invoke('update:check'),

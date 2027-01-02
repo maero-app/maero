@@ -36,6 +36,9 @@ export interface UpdaterDeps {
   now?(): number
 }
 
+/** 앱을 다시 시작할 때 걸리는 것. busy=설치할 준비 중, staged=준비를 마쳐 앱이 꺼지면 바뀐다, ready=내려받기만 했다 */
+export type PendingUpdate = 'busy' | 'staged' | 'ready' | null
+
 export class Updater {
   private s: UpdateState
   private offAsked?: Promise<UpdateOff | null>
@@ -52,6 +55,10 @@ export class Updater {
   async state(): Promise<UpdateState> {
     await this.usable()
     return this.s
+  }
+
+  get pending(): PendingUpdate {
+    return this.s.phase === 'installing' ? 'busy' : this.s.phase !== 'ready' ? null : this.staged ? 'staged' : 'ready'
   }
 
   start(): void {

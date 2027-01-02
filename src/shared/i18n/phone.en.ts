@@ -922,4 +922,12 @@ export const phoneEn: Record<keyof typeof phoneKo, string> = {
   widgetsAndConnection: 'Widgets and connection',
   couldntOpenIt: 'Couldn\'t open it: {message}',
   enterAPinYourself: 'Enter a PIN yourself on a web page',
+  restartTheMac: 'Restart maero on the Mac',
+  restartNoLink: 'The Mac isn’t connected, so you can’t restart it from here. Open maero on the Mac.',
+  restartNoAnswer: 'Maero on the Mac isn’t responding. Quit and reopen it on the Mac.',
+  restartWait: 'Restarting maero on the Mac. This reconnects on its own',
+  restartLate: 'It hasn’t come back yet. Open maero on the Mac',
+  restartBack: 'Maero on the Mac is back',
+  restartNot: 'Couldn’t restart. {message}',
+  restartPressAgain: 'Try again.',
 }

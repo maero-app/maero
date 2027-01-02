@@ -47,6 +47,7 @@ import { GENERAL_PLACE, isPlaced, joinRules, parsePlace, profileLabel, type Move
 import type { DefaultPromptSettings } from '@shared/default-prompt'
 import { aiTypedText, messageSource, userDisplayText, voiceAsr } from '@shared/message-source'
 import type { PermissionBroker } from './permissions'
+import type { WaitingStore } from './waiting-store'
 import type { BackgroundCommandInfo, ClosedWorkerView, ChatPage, AttachmentRef, MessageSource, AttachmentUpload, ChatAgent, ChatEvent, ChatInfo, ChatLogRecord, ChatLogSummary, ChatOpenRequest, ChatStatus, FavoriteResult, HistoryRestoreResult, ModelDefaults, MoveNowResult, QueueItem, WorkerClosedNotice, WorkerNotifyNotice, WorkerNotifyState, SessionRecord, SessionRecordStatus, SessionWorkerRecord, SessionSubagentRecord, SetModelResult, SetSessionRulesResult, SubagentInfo, SubagentsNotice, TurnActivity } from '@shared/types'
 
 const AGENT_HOME_VAR: Record<ChatAgent, string> = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', gemini: 'GEMINI_CLI_HOME', ...acpMap(() => '') }
@@ -723,6 +724,7 @@ export class ChatManager {
       info.thread = rec.id
     }
     this.sink.info({ ...info })
+    if (!isNew) this.bringWaiting(info)
     if (isNew && !parentId) this.onCreated?.(info)
     return { ...info }
   }
@@ -2733,13 +2735,18 @@ export class ChatManager {
 
   /** 지금 일하는 대화 수: 답하는 중이거나 서브에이전트·백그라운드 명령이 도는 것 (작업자는 따로 센다) */
   workingCount(): number {
+    return this.working().length
+  }
+
+  /** 지금 일하는 대화들. 끝난 작업자가 남긴 서브에이전트처럼 열려 있지 않은 것은 info가 없다 */
+  working(): (ChatInfo | undefined)[] {
     const busy = new Set<string>()
     for (const { info } of this.sessions.values()) {
       if (info.status === 'running') busy.add(info.id)
       if (info.parentId) continue
       for (const x of [...this.subagents.list(info.id), ...this.subagents.commands(info.id)]) if (x.status === 'running') busy.add(x.ownerId)
     }
-    return busy.size
+    return [...busy].map((id) => this.sessions.get(id)?.info)
   }
 
   history(id: string): ChatEvent[] {
@@ -2802,7 +2809,40 @@ export class ChatManager {
     for (const b of this.bodies.values()) b.flushPart()
   }
 
+  /** 다시 시작하는 동안 대기 메시지를 맡는 곳 (waiting-store.ts). index.ts가 넣는다 */
+  waiting: Pick<WaitingStore, 'save' | 'take'> | null = null
+  /** 다시 시작하려고 끄는 중이다: 대기 메시지를 남긴다 */
+  keepWaiting = false
+
+  waitingCount(): number {
+    return [...this.sessions.keys()].reduce((n, id) => n + this.queues.list(id).length, 0)
+  }
+
+  /** 대기 메시지를 적어 둔다. 끼워 넣는 중이던 것도 받았는지 알 수 없으므로 남긴다 */
+  saveWaiting(): void {
+    if (!this.sessions.size) return // 이미 모두 닫으며 저장했다
+    this.waiting?.save(new Map([...this.sessions.values()].flatMap((s) => (s.info.thread ? [[s.info.thread, this.queues.list(s.info.id)] as const] : []))))
+  }
+
+  /** 맡아 둔 대기 메시지를 돌려 놓는다. 저절로 보내지 않는다: 누르거나 다음 말을 하면 순서대로 나간다 */
+  private bringWaiting(i: ChatInfo): void {
+    try {
+      const items = (i.thread && this.waiting?.take(i.thread)) || []
+      for (const x of items) this.queues.add(i.id, x.text, x.attachments, x.mode, x.source, x.id, x.by)
+      if (items.length) this.pushQueue(i.id)
+    } catch (e) {
+      console.error('[waiting]', (e as Error).message)
+    }
+  }
+
   disposeAll(): void {
+    if (this.keepWaiting) {
+      try {
+        this.saveWaiting()
+      } catch (e) {
+        console.error('[waiting]', (e as Error).message)
+      }
+    }
     // 종료 직전에 실행 중이던 오케스트레이션을 interrupted로 저장한다
     for (const rid of new Set(this.recordIds.values())) this.flushRecord(rid, true)
     for (const t of this.saveTimers.values()) clearTimeout(t)

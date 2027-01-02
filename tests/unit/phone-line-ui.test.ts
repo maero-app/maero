@@ -45,6 +45,21 @@ test('맥이 받은 뒤 답이 오기 전에 끊겨도 글은 한 번만 가고 
   } finally { await p.close() }
 })
 
+test('앞서 나간 상태 요청이 답을 못 받고 있어도 새로 연 화면은 기다리지 않는다', { skip, timeout: 60_000 }, async () => {
+  const p = await openPhone(ASSETS as Assets)
+  try {
+    // 떠나는 페이지가 낸 요청처럼, 새로고침해도 살아 있으면서 답이 오지 않는다. Chrome은 같은 주소의 다음 요청을 캐시 잠금 때문에 20초 세워 둔다
+    p.set({ statusMs: 40_000 })
+    await p.js(`void fetch('/api/status', { credentials: 'same-origin', keepalive: true }).catch(() => {})`)
+    await sleep(200)
+    p.set({ statusMs: 0 })
+    const loads = await p.js('+sessionStorage.__loads')
+    await p.js('location.reload()').catch(() => {})
+    await p.until(`+sessionStorage.__loads > ${loads}`)
+    await p.until(p.has('대화 하나'), 10_000)
+  } finally { await p.close() }
+})
+
 test('새 WebSocket만 멈추면 쓰던 글을 지킨 채 한 번 새로고침해 되살아난다', { skip, timeout: 60_000 }, async () => {
   const p = await openPhone(ASSETS as Assets)
   try {

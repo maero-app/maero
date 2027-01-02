@@ -259,7 +259,8 @@ process.env.MAERO_DICTATION_BIN = script('mic', `
     say({ type: 'ready', engine: 'vad' })
     for (const s of JSON.parse(process.env.FAKE_SEGS)) { const path = dir + '/' + s.name + '.wav'; fs.writeFileSync(path, s.name); say({ type: 'segment', path, ms: 900, at: Date.now(), voicedMs: s.voicedMs ?? 900 }) }
   }
-  process.stdin.on('data', () => (say({ type: 'stopped' }), process.exit(0))).on('end', () => process.exit(0))`)
+  const lag = +process.env.FAKE_LAG || 0
+  process.stdin.on('data', () => (say({ type: 'stopped' }), setTimeout(() => process.exit(0), lag))).on('end', () => lag || process.exit(0))`)
 const mac = { skip: process.platform !== 'darwin' && '맥이 아님' }
 
 interface Fake extends Recognizer { used: string[]; down: number }
@@ -305,6 +306,20 @@ test('설정을 바꾸면 앱을 다시 켜지 않아도 다음 받아쓰기부�
     const r = t.events.find((x) => x.type === 'ready')
     assert.equal(r?.type === 'ready' && r.engine, e === 'apple' ? 'analyzer' : e)
     for (const o of DICTATION_ENGINES) if (o !== e) assert.ok(t.engines[o].down > 0 || e === 'whisper', `${e}를 쓸 때 ${o}`)
+  }
+})
+
+test('멈췄다고 알린 뒤 바로 다시 켜면, 앞 도우미가 아직 끝나지 않았어도 새로 받아쓴다', mac, async () => {
+  process.env.FAKE_LAG = '1500'
+  try {
+    const t = service()
+    for (const name of ['하나', '둘', '셋']) {
+      assert.equal(t.s.active, false)
+      assert.deepEqual(await t.talk({ name }), [`W:${name}`])
+    }
+    assert.deepEqual(errors(t.events), [])
+  } finally {
+    delete process.env.FAKE_LAG
   }
 })
 

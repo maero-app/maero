@@ -7,6 +7,8 @@ import { toast } from './toast'
 const CONTROLS = 'label, button, input, textarea, select, a[href], [role="menuitem"]'
 /** 가려진 창은 그리기를 미루므로 이만큼만 기다린다 */
 const DRAW_MS = 300
+/** 비밀값이 숨기를 이만큼 기다린다. 그래도 안 되면 답하지 않는다 (메인은 1.5초 뒤 조작을 거부한다) */
+const HIDE_MS = 1200
 
 let locked = false
 const held = new Set<HTMLElement>()
@@ -23,6 +25,9 @@ function sweep(): void {
       if (!el.inert) {
         el.inert = true
         held.add(el)
+        // inert는 이미 있던 포커스를 다음 그리기 때에야 뺀다. 그사이(가려진 창이면 계속) Enter가 그 부품을 누르므로 여기서 바로 뺀다.
+        // 메뉴는 열리면서 첫 항목에 포커스를 주므로, 여는 키와 고르는 키가 이어 오면 이 틈에 들어간다
+        if (el.contains(document.activeElement)) (document.activeElement as HTMLElement).blur()
       }
 }
 
@@ -48,12 +53,35 @@ const drawn = (): Promise<boolean> =>
     requestAnimationFrame(() => requestAnimationFrame(() => (clearTimeout(t), res(true))))
   })
 
+/** 화면에 있는 비밀값 부품 가운데 아직 보이는 것이 있는가. 없으면 null */
+function secrets(): 'hidden' | 'visible' | null {
+  const all = [...document.querySelectorAll('[data-secret], [data-secret] *')]
+  if (!all.length) return null
+  return all.every((el) => getComputedStyle(el).visibility === 'hidden') ? 'hidden' : 'visible'
+}
+
+/**
+ * 잠갔다고 답해도 되는가. 비밀값이 있으면 모두 숨은 것을 확인하고 그 화면을 실제로 그린 뒤에만 답한다.
+ * 끝내 그러지 못하면 null: 답하지 않아 메인이 조작을 거부한다. 비밀값이 없으면 그리지 못했다는 것만 알린다 (스크린샷을 뺀다)
+ */
+async function ready(): Promise<boolean | null> {
+  for (const end = performance.now() + HIDE_MS; locked; ) {
+    const before = secrets()
+    const ok = await drawn()
+    const now = secrets()
+    if (now === null && (before === null || ok)) return ok
+    if (ok && before === 'hidden' && now === 'hidden') return true
+    if (performance.now() > end) return null
+  }
+  return null
+}
+
 /** 앱이 뜰 때 한 번 부른다 */
 export function startAiControl(): void {
   const { guard } = window.api
   guard.onLock((id) => {
     set(true)
-    void drawn().then((ok) => guard.ack(id, ok))
+    void ready().then((ok) => ok !== null && guard.ack(id, ok))
   })
   guard.onSettle((id) => void setTimeout(() => guard.ack(id, true)))
   guard.onUnlock(() => set(false))

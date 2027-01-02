@@ -120,7 +120,7 @@ test('GeminiSession(agy 백엔드): 가짜 agy로 이벤트·--conversation 이�
 
     cm.send(info.id, '둘째')
     await until(() => events.filter((e) => e.type === 'turn-done').length === 2)
-    const calls = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    const calls = readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l))
     assert.ok(calls[0].args.includes('젬 규칙') === false && calls[0].args[1].includes('젬 규칙'))
     assert.ok(!calls[0].args.includes('--conversation'))
     assert.equal(calls[1].args[calls[1].args.indexOf('--conversation') + 1], 'conv-1')

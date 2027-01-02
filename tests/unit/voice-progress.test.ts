@@ -341,7 +341,7 @@ async function service(o: { progress?: boolean; phoneBarge?: boolean } = {}) {
     svc, audio, events, logs, sent, cbs, replies,
     results: () => events.filter((e): e is Extract<ConvEvent, { type: 'result' }> => e.type === 'result'),
     setLive: (p: SessionProgress | null) => (live = p),
-    lines: (f: 'front' | 'summary') => (existsSync(join(dir, `${f}.jsonl`)) ? readFileSync(join(dir, `${f}.jsonl`), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string) : []),
+    lines: (f: 'front' | 'summary') => (existsSync(join(dir, `${f}.jsonl`)) ? readFileSync(join(dir, `${f}.jsonl`), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as string) : []),
     say: async (t: string) => {
       const n = replies().length
       heard = t

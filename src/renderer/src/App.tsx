@@ -1,7 +1,7 @@
 import { ACP_AGENTS, acpAgent, enabledAcp, isAcpAgent } from '@shared/acp-agents'
 import { AcpNotice } from './components/AcpAgents'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Columns2, AudioLines, FoldHorizontal, UnfoldHorizontal, ChevronDown, FolderOpen, Globe, Mic, MicOff, FileText, Network, Plus, Search, SquareTerminal, MonitorCog, History, CircleCheck, LogIn, PanelLeft, Settings, X } from 'lucide-react'
+import { Columns2, AudioLines, FoldHorizontal, UnfoldHorizontal, ChevronDown, FolderOpen, Globe, Mic, MicOff, FileText, Network, Plus, Search, SquareTerminal, MonitorCog, History, CircleCheck, LogIn, PanelLeft, RotateCw, Settings, X } from 'lucide-react'
 import { Toaster } from 'sonner'
 import { toast } from './lib/toast'
 import { localizeTitles } from '@shared/i18n/view'
@@ -41,6 +41,7 @@ import { pickWorkerTab } from './lib/workerTab'
 import PaneShell, { ChatStrip, MacStrip, MacToolStrip, TerminalStrip } from './components/PaneShell'
 import Workspace from './components/Workspace'
 import CloseConfirm from './components/CloseConfirm'
+import RestartDialog from './components/RestartDialog'
 import { macKey, parseMacKey, threadOf as macThread } from '@shared/mac-remote'
 import { shownStatus } from '@shared/background'
 import { approvalsOf } from './lib/pendingPerms'
@@ -183,6 +184,7 @@ export default function App() {
     dropDrafts(keys)
   }, [macIds])
   /** 도는 일이 있어 끝낼지 묻고 있는 대화나 터미널 */
+  const [restarting, setRestarting] = useState(false)
   const [ending, setEnding] = useState<{ work: ClosingWork; action: string; run(): void } | null>(null)
   /** 끝낼지 묻는 상대 맥의 터미널 */
   const [macEnd, setMacEnd] = useState<{ mac: string; run(): void } | null>(null)
@@ -756,6 +758,7 @@ export default function App() {
       : []),
     ...(folded.length ? [{ id: 'unfold-panes', group: tr('command'), label: tr('unfoldAllPanes'), icon: UnfoldHorizontal, keywords: ['expand', 'unfold', 'pane'], run: () => panes.unfoldAll() }] : []),
     { id: 'close-finished', group: tr('command'), label: tr('closeAllFinishedWork'), icon: CircleCheck, keywords: ['close', 'worker', tr('worker'), tr('cleanUp'), tr('close')], run: async () => { const n = await window.api.chat.closeFinished(); toast(n ? tr('closedFinished2', { n }) : tr('noFinishedWorkToClose')) } },
+    { id: 'restart-app', group: tr('command'), label: tr('restartMaero'), icon: RotateCw, keywords: ['restart', 'relaunch', 'reopen', tr('updateRestart')], run: () => setRestarting(true) },
     { id: 'zoom-in', group: tr('view'), label: tr('zoomInCmd'), icon: Search, shortcut: <ShortcutKeys id="zoomIn" />, keywords: ['zoom', tr('enlarge'), tr('textSize')], run: async () => updateSettings({ zoomFactor: (await window.api.settings.get()).zoomFactor + 0.1 }) },
     { id: 'zoom-out', group: tr('view'), label: tr('zoomOutCmd'), icon: Search, shortcut: <ShortcutKeys id="zoomOut" />, keywords: ['zoom', tr('shrink'), tr('textSize')], run: async () => updateSettings({ zoomFactor: (await window.api.settings.get()).zoomFactor - 0.1 }) },
     { id: 'zoom-reset', group: tr('view'), label: tr('resetZoomTo100Cmd'), icon: Search, shortcut: <ShortcutKeys id="zoomReset" />, keywords: ['zoom', tr('defaultWord'), tr('textSize')], run: () => updateSettings({ zoomFactor: 1 }) },
@@ -1165,6 +1168,7 @@ export default function App() {
           />
         )}
         {modal === 'guide' && <GuideDialog onClose={closeGuide} />}
+        {restarting && <RestartDialog onClose={() => setRestarting(false)} />}
         {ending && <CloseConfirm work={ending.work} action={ending.action} onCancel={() => setEnding(null)} onConfirm={() => (setEnding(null), ending.run())} />}
         <Dialog
           open={!!macEnd}

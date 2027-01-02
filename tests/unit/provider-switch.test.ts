@@ -67,7 +67,7 @@ const orchs: Orchestrator[] = []
 after(() => (live.forEach((c) => c.disposeAll()), orchs.forEach((o) => o.stop())))
 
 type Row = { me: string; args: string[]; input?: string; sid?: string; got?: string; params?: any; tools?: string[]; spawn?: any; perm?: string; picked?: string; mode?: string }
-const log = (): Row[] => (existsSync(join(CLI, 'log.jsonl')) ? readFileSync(join(CLI, 'log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
+const log = (): Row[] => (existsSync(join(CLI, 'log.jsonl')) ? readFileSync(join(CLI, 'log.jsonl'), 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : [])
 const inputs = (): Row[] => log().filter((l) => l.input !== undefined)
 const last = () => inputs().at(-1)!
 

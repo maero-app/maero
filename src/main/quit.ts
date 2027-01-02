@@ -87,6 +87,7 @@ export class QuitSequence {
     } catch {
       /* 자식 정리 실패가 종료를 막지 않는다 */
     }
+    this.done = true // 강제 종료가 새 버전 설치를 거치면 will-quit이 한 번 더 온다: 막지 않는다
     this.d.forceExit()
   }
 }

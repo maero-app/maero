@@ -8,7 +8,7 @@ import { buildAgentModels } from '../../../src/shared/models'
 import { DEFAULT_REMOTE_CONFIG } from '../../../src/shared/remote-config'
 import { loadState } from '../../../src/main/state'
 import type { MacEvent } from '../../../src/shared/mac-remote'
-import { launchChrome, type Chrome } from './cdp-chrome'
+import { launchChrome, resize, type Chrome } from './cdp-chrome'
 import type { MacWork } from '../../../src/shared/mac-work'
 import { client, type Client } from './fake-mac'
 import { Sender } from './fake-work'
@@ -54,6 +54,8 @@ export interface MacApp {
   shot(name: string): Promise<void>
   size(w: number, h: number): Promise<void>
   key(key: string, mods?: number): Promise<void>
+  /** 맥의 "동작 줄이기"를 켜고 끈다 */
+  reduceMotion(on: boolean): Promise<void>
   type(text: string): Promise<void>
   /** 그 부품 위에서 진짜 휠을 굴린다 */
   wheel(sel: string, dy: number): Promise<void>
@@ -185,7 +187,8 @@ export async function openApp(bin: string, o: { shots?: string; confirm?: () => 
       mkdirSync(o.shots, { recursive: true })
       writeFileSync(join(o.shots, `${name}.png`), Buffer.from(r.data, 'base64'))
     },
-    size: async (width, height) => void (await chrome.tab.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: false })),
+    size: (width, height) => resize(chrome.tab, width, height, false),
+    reduceMotion: async (on) => void (await chrome.tab.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : 'no-preference' }] })),
     async key(key, modifiers = 0) {
       const code: Record<string, number> = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40, ArrowUp: 38, ' ': 32, Backspace: 8, End: 35, Home: 36 }
       const p = { key, code: key, windowsVirtualKeyCode: code[key], modifiers, ...(key === 'Enter' ? { text: '\r' } : key === ' ' ? { text: ' ' } : {}) }

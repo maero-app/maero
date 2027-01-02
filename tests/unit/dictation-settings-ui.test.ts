@@ -80,7 +80,7 @@ test('Whisper 프로그램이 없으면 설치 방법을 알리고, 좁은 창�
   assert.ok(!(await app.js(`!!${button('whisper', '내려받기')}`)))
   await app.size(420, 800)
   await app.shot('받아쓰기-좁은창')
-  for (const e of ['whisper', 'koasr', 'tinyasr', 'apple']) assert.ok(await app.js(`(() => { const r = ${row(e)}.getBoundingClientRect(); return r.right <= innerWidth && [...${row(e)}.querySelectorAll('*')].every((x) => x.getBoundingClientRect().right <= r.right + 1) })()`), e)
+  for (const e of ['whisper', 'koasr', 'tinyasr', 'apple']) await app.until(`(() => { const r = ${row(e)}.getBoundingClientRect(); return r.right <= innerWidth && [...${row(e)}.querySelectorAll('*')].every((x) => x.getBoundingClientRect().right <= r.right + 1) })()`)
   await app.size(1200, 800)
 })
 

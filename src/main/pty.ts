@@ -169,6 +169,17 @@ export async function foregroundProgram(id: string): Promise<string | null> {
   return basename((await ps(['-o', 'comm=', '-p', String(group)])).trim()) || null
 }
 
+/** 도는 일이 있는 터미널의 이름 ("vim · maero"). AI나 로그인 명령으로 연 것은 늘 도는 것으로 본다 */
+export async function busyTerminals(): Promise<string[]> {
+  const names = await Promise.all(
+    [...screens.values()].map(async ({ info }) => {
+      const program = info.agent === 'shell' ? await foregroundProgram(info.id) : info.agent
+      return program ? [`${program} · ${basename(info.cwd)}`] : []
+    })
+  )
+  return names.flat()
+}
+
 export function killSession(id: string): void {
   const s = sessions.get(id)
   if (s) {

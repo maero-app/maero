@@ -161,7 +161,7 @@ function executor(over: { bin?: string; need?: string | null; claude?: string | 
     const result = new Promise<{ text: string; ok: boolean }>((r) => (job = ex.run(text, { done: (t, ok) => r({ text: t, ok }), progress: (t) => tools.push(t) })))
     return { tools, result, job }
   }
-  const seen = () => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { args?: string[]; text?: string; interrupt?: boolean })
+  const seen = () => readFileSync(file, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as { args?: string[]; text?: string; interrupt?: boolean })
   return { ex, run, calls, seen }
 }
 

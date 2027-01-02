@@ -107,6 +107,8 @@ Open the remote panel, turn on remote access, and scan the QR code. Remote acces
 
 The default port is 4787.
 
+If Maero misbehaves, tap **Settings › Restart maero on the Mac** on your phone. It shows what will be interrupted and asks once. If Maero on the Mac is closed or completely frozen, you have to open it on the Mac. On the Mac, choose **Restart maero** in the command palette.
+
 Only iPhone has been tried.
 
 ## Connecting another Mac

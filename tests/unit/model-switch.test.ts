@@ -79,7 +79,7 @@ const fakeBin = (name: string, src: string) => {
   chmodSync(bin, 0o755)
   return { dir, bin, log: join(dir, 'log.jsonl') }
 }
-const launches = (log: string): string[][] => readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+const launches = (log: string): string[][] => readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l))
 
 test('Claude: 모델을 바꾸면 다음 턴에 같은 세션 id로 --resume --model --effort 재시작, 시스템 줄 하나', async () => {
   const f = fakeBin('claude', FAKE)

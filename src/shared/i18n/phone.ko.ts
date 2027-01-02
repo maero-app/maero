@@ -920,4 +920,12 @@ export const phoneKo = {
   widgetsAndConnection: '위젯과 연결',
   couldntOpenIt: '열지 못했어요: {message}',
   enterAPinYourself: '웹에서 숫자 비밀번호 직접 누르기',
+  restartTheMac: '맥의 마에로 다시 시작',
+  restartNoLink: '맥과 연결되지 않아 여기서는 다시 시작할 수 없어요. 맥에서 마에로를 직접 켜 주세요.',
+  restartNoAnswer: '맥의 마에로가 답하지 않아요. 맥에서 직접 끄고 다시 켜 주세요.',
+  restartWait: '맥의 마에로를 다시 시작하는 중이에요. 켜지면 저절로 연결돼요',
+  restartLate: '아직 켜지지 않았어요. 맥에서 마에로를 직접 켜 주세요',
+  restartBack: '맥의 마에로가 다시 켜졌어요',
+  restartNot: '다시 시작하지 못했어요. {message}',
+  restartPressAgain: '다시 눌러 주세요.',
 } as const

@@ -1,4 +1,5 @@
 // 메인 ↔ 렌더러가 공유하는 타입. preload가 노출하는 API의 계약이다.
+import type { RestartAnswer, RestartPlan } from './restart'
 import type { UpdateRestart, UpdateState } from './update'
 import type { FirstRunStep, OptionalState, SetupState, SetupTool } from './first-run'
 import type { ApprovalMode, ApprovalModeState, AskToggle } from './approval-mode'
@@ -1375,6 +1376,11 @@ export interface IdeApi {
     cancelLogin(tool: SetupTool): Promise<void>
     /** 도움말 메뉴의 "사용법 보기" */
     onGuide(cb: () => void): () => void
+  }
+  /** 마에로 다시 시작 (명령 팔레트) */
+  restart: {
+    plan(): Promise<RestartPlan>
+    run(): Promise<RestartAnswer>
   }
   /** 앱 업데이트. 앱 창에서만 된다 (폰·에이전트 경로는 없음) */
   update: {

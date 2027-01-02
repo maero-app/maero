@@ -221,7 +221,7 @@ test('가져온 채팅 이어 쓰기: 세션이 남아 있으면 --resume, 만�
   let sessionFileExists = true
   cm.restoreEnv = () => ({ profileExists: () => true, profileDir: () => null, dirExists: () => true, fileExists: () => sessionFileExists })
   const mk = (sid: string): ChatLogRecord => ({ version: 1, id: importedRecordId('claude', sid), agent: 'claude', profile: 'default', cwd: dir, title: '예전 대화', createdAt: 1, updatedAt: 2, sessionId: sid, imported: true, messages: [{ role: 'user', text: '예전 질문', at: 1 }, { role: 'assistant', text: '예전 답', at: 2 }] })
-  const lines = () => readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { argv?: string[]; stdin?: string })
+  const lines = () => readFileSync(log, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l) as { argv?: string[]; stdin?: string })
 
   // 1) 세션 파일이 있으면 --resume으로 이어 간다
   const ok = mk('old-ok')

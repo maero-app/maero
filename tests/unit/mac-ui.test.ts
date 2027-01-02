@@ -218,17 +218,18 @@ step('앱을 다시 켜도 상대 맥 칸이 그대로 열린다', async () => {
 })
 
 step('좁은 창과 영어에서도 어느 맥인지 보이고 넘치지 않는다', async () => {
-  const fits = () => app.js(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('${PANE} [data-mac-target], ${PANE} textarea, [data-pane-place]')].every((e) => { const r = e.getBoundingClientRect(); return r.width > 20 && r.right <= innerWidth + 1 })`)
+  // 크기를 바꾼 뒤 배치가 끝나기를 기다린다. 정말 넘치면 끝내 참이 되지 않아 실패한다
+  const fits = () => app.until(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('${PANE} [data-mac-target], ${PANE} textarea, [data-pane-place]')].every((e) => { const r = e.getBoundingClientRect(); return r.width > 20 && r.right <= innerWidth + 1 })`)
   await app.size(820, 720)
   await app.until(`innerWidth === 820`)
+  await fits()
   await app.shot('06-좁은-창')
-  assert.ok(await fits())
   await app.size(1440, 900)
   await app.reload('en')
   await app.until(has(PANE, '끊긴 사이에 끝낸 답'))
   assert.match(await text('[data-mac-target]'), /맥미니/)
   assert.doesNotMatch(await text('[data-mac-target]'), /보내/)
-  assert.ok(await fits())
+  await fits()
   await app.shot('07-영어')
   await app.reload('ko')
 })

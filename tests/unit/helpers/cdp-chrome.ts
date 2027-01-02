@@ -32,6 +32,14 @@ export interface Chrome {
   close: () => Promise<void>
 }
 
+/** 열려 있는 페이지의 크기를 바꾼다. 새 크기로 배치하고, 그것을 보고 다시 맞춘 것까지 화면에 나온 뒤에 돌아간다 */
+export async function resize(tab: Pick<AgentTab, 'cdp'>, width: number, height: number, mobile = true): Promise<void> {
+  await tab.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile })
+  const expression = `new Promise((ok, no) => { const end = Date.now() + 10000; let n = 4; const f = () => { if (Date.now() > end) return no(new Error('크기가 바뀌지 않는다: ' + innerWidth)); if ((innerWidth !== ${width} && screen.width !== ${width}) || n-- > 0) requestAnimationFrame(f); else ok(1) }; f() })`
+  const r = await tab.cdp<{ exceptionDetails?: { exception?: { description?: string } } }>('Runtime.evaluate', { expression, awaitPromise: true })
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? '크기를 바꾸지 못했다')
+}
+
 export async function launchChrome(bin: string, args: string[] = []): Promise<Chrome> {
   const dir = mkdtempSync(join(tmpdir(), 'ide-chrome-'))
   const proc: ChildProcess = spawn(
@@ -86,6 +94,9 @@ export async function launchChrome(bin: string, args: string[] = []): Promise<Ch
   })
   const { sessionId: page } = await send('Target.attachToTarget', { targetId, flatten: true })
   await send('Target.setAutoAttach', auto, page)
+  // 새 헤드리스 Chrome은 열린 지 1초쯤 뒤 페이지를 가려진 것(hidden)으로 바꿔 그리기·ResizeObserver를 멈추고, 함께 뜬 다른 Chrome에 포커스를 빼앗기면
+  // 메뉴가 저절로 닫힌다. 사용자가 보고 있는 창처럼 늘 보이고 포커스가 있게 둔다
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true }, page)
   const evalTop = async (expr: string) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, page)).result.value
   const tab: AgentTab = {
     key: 'chrome:' + targetId,
