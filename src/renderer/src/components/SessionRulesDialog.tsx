@@ -58,16 +58,16 @@ export default function SessionRulesDialog({ info, open, onClose }: { info: Chat
       footer={
         <>
           <span className={cn('mr-auto text-xs', over ? 'text-danger' : 'text-fg-faint')}>{tr('nSESSIONRULESMAXText', { n: text.length, SESSIONRULESMAX: SESSION_RULES_MAX })}</span>
-          <Button disabled={busy || !saved} onClick={() => void save('')}>
+          <Button data-guard disabled={busy || !saved} onClick={() => void save('')}>
             {tr('clear')}
           </Button>
-          <Button variant="primary" disabled={busy || over || text.trim() === saved} onClick={() => void save(text)}>
+          <Button data-guard variant="primary" disabled={busy || over || text.trim() === saved} onClick={() => void save(text)}>
             {tr('save')}
           </Button>
         </>
       }
     >
-      <div className="mb-2 flex flex-wrap items-center justify-end gap-1">
+      <div data-guard className="mb-2 flex flex-wrap items-center justify-end gap-1">
         <Button size="sm" variant="ghost" icon={FilePlus2} className="mr-auto" disabled={busy} onClick={() => (setAway(true), openSettings('defaultPrompt', () => setAway(false)))}>
           {tr('defaultPromptForNewSessions')}
         </Button>
@@ -85,7 +85,7 @@ export default function SessionRulesDialog({ info, open, onClose }: { info: Chat
         onPickRule={store === 'pick' ? pick : undefined}
         draft={store === 'save' ? { kind: 'rule', name: defaultSnippetName(text), text: text.trim() } : undefined}
       />
-      <textarea aria-label={tr('sessionRules')} className={editor} value={text} placeholder={tr('exampleAlwaysSummarizeAnswersIn')} onChange={(e) => setText(e.target.value)} />
+      <textarea data-guard aria-label={tr('sessionRules')} className={editor} value={text} placeholder={tr('exampleAlwaysSummarizeAnswersIn')} onChange={(e) => setText(e.target.value)} />
     </Dialog>
   )
 }

@@ -16,6 +16,7 @@ import { MODE_CSS, MODE_JS } from './mode-client'
 import { RESOURCE_CSS, RESOURCE_JS } from './resource-client'
 import { RULES_CSS, RULES_JS } from './rules-client'
 import { ENTER_JS } from './enter-client'
+import { SLASH_CSS, SLASH_JS } from './slash-client'
 import { CHAT_TITLE_MAX } from '@shared/chat-title'
 import { SNIPPETS_CSS, SNIPPETS_JS } from './snippets-client'
 import { LOCK_CSS, LOCK_JS } from './lock-client'
@@ -103,6 +104,7 @@ ${spriteSvg()}
     <button id="acctbar" type="button" hidden></button>
     <div id="moremenu" role="menu" aria-label="{{chatMenu}}" hidden></div>
     <main id="msgs" tabindex="-1" aria-live="off"></main>
+    <div id="movebar" role="status" hidden></div>
     <section id="bgbar" aria-label="{{activityBar}}" hidden></section>
     <div id="strip" class="none" role="status"></div>
     <div id="progbar" hidden></div>
@@ -139,6 +141,7 @@ ${spriteSvg()}
 <div id="secsheet" hidden></div>
 <div id="lockview" role="dialog" aria-modal="true" aria-label="{{appLock}}" hidden></div>
 <script src="/enter.js"></script>
+<script src="/slash.js"></script>
 <script src="/voice.js"></script>
 <script src="/attach.js"></script>
 <script src="/lock.js"></script>
@@ -481,12 +484,16 @@ progress.hit::-webkit-progress-value{background:var(--bad)}progress.hit::-moz-pr
 .genimg figcaption.miss{justify-content:flex-start;padding:8px 12px;border:1px dashed var(--line);border-radius:var(--r-s)}
 .genimg .btn{display:inline-flex;align-items:center;gap:6px;min-height:var(--tap);padding:0 14px;text-decoration:none}
 /* 진행 줄 (맥의 ProgressLine): 대화 맨 아래, 위로 올려 읽는 중이면 입력란 위(#progbar) */
+/* 새로 시작·요약한 자리: 얇은 선 사이의 작은 글 */
+.msg.divider{align-self:stretch;max-width:none;display:flex;align-items:center;gap:var(--s3);padding:var(--s1) 0;background:transparent;color:var(--ink-2);font-size:var(--fs-foot);line-height:1.4;text-align:center}
+.msg.divider::before,.msg.divider::after{content:"";flex:1;min-width:var(--s4);height:1px;background:var(--line-strong)}
 .prog{align-self:stretch;font-size:var(--fs-foot);color:var(--ink-2);font-variant-numeric:tabular-nums}
 .prog .pl{display:flex;align-items:center;gap:var(--s2);min-height:28px}
 .prog .icw{flex:none;color:var(--run)}.prog.off .icw{color:var(--bad)}
 .prog .ic{width:16px;height:16px}
 .prog b{flex:none;font-weight:600;color:var(--run)}.prog.off b{color:var(--bad)}
 .prog .pd{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono)}
+.prog.cmp b{flex:0 1 auto;min-width:0}
 .prog .pt{flex:none}
 .prog .pn{padding-left:calc(16px + var(--s2))}
 #progsay{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -497,6 +504,10 @@ progress.hit::-webkit-progress-value{background:var(--bad)}progress.hit::-moz-pr
 .hint .btn{margin-top:14px}
 .syncline{align-self:center;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:var(--s2);color:var(--ink-2);font-size:var(--fs-sub);text-align:center;min-height:44px}
 /* 답과 따로 도는 일: 한 줄 요약, 누르면 제목과 경과 시간 (맥의 ActivityBar) */
+#movebar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s3);margin:0 10px var(--s2);padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:var(--r-m);background:var(--surface);font-size:var(--fs-foot);color:var(--ink-2)}
+#movebar[hidden],.kb #movebar{display:none}
+#movebar .t{flex:1 1 12em;min-width:0;overflow-wrap:anywhere}
+#movebar .btn{flex:none;min-height:var(--tap)}
 #bgbar{flex:none;margin:0 10px var(--s2);border:1px solid var(--line);border-radius:var(--r-m);background:var(--surface);font-size:var(--fs-foot);color:var(--ink-2)}
 #bgbar[hidden],.kb #bgbar{display:none}
 #bgbar .bghead{width:100%;min-height:var(--tap);display:flex;align-items:center;gap:var(--s2);padding:0 var(--s3);border:0;background:none;color:inherit;font:inherit;font-weight:600;text-align:left}
@@ -711,7 +722,7 @@ details.raw pre{margin:0;font:var(--fs-code)/1.5 var(--mono);white-space:pre-wra
 .sheet .note.left{color:var(--warn)}
 .hend{text-align:center;font-size:var(--fs-foot);color:var(--ink-2);padding:var(--s1) 0 var(--s2)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-`+VOICE_CSS+CONVERSATION_CSS+ATTACH_CSS+TOOLGROUP_CSS+COPY_CSS+MSGSOURCE_CSS+SNIPPETS_CSS+LOCK_CSS+PUSH_CSS+MODE_CSS+RESOURCE_CSS+RULES_CSS+VIEWER_CSS+MARKDOWN_CSS+ARTIFACT_CSS+SECRET_CSS+PIN_CSS+SHOW_CSS+LINEAR_CSS
+`+VOICE_CSS+CONVERSATION_CSS+ATTACH_CSS+TOOLGROUP_CSS+COPY_CSS+MSGSOURCE_CSS+SNIPPETS_CSS+LOCK_CSS+PUSH_CSS+MODE_CSS+SLASH_CSS+RESOURCE_CSS+RULES_CSS+VIEWER_CSS+MARKDOWN_CSS+ARTIFACT_CSS+SECRET_CSS+PIN_CSS+SHOW_CSS+LINEAR_CSS
 
 const JS = phoneText(String.raw`(function () {
   'use strict'
@@ -770,7 +781,7 @@ const JS = phoneText(String.raw`(function () {
   function placeToast() {
     var box = $('#toast'), app = $('#app')
     if (!st.sel || $('#v-chat').hidden) { box.style.bottom = ''; return }
-    var top = ($('#bgbar').offsetHeight ? $('#bgbar') : $('#strip')).getBoundingClientRect().top
+    var top = ($('#movebar').offsetHeight ? $('#movebar') : $('#bgbar').offsetHeight ? $('#bgbar') : $('#strip')).getBoundingClientRect().top
     box.style.bottom = Math.max(8, app.getBoundingClientRect().bottom - top + 8) + 'px'
   }
   // ── 앱 확인 시트: 네이티브 confirm() 대신. o = { title, name, list, body, ok, danger, onOk } (취소는 앞, 동작은 뒤) ──
@@ -1594,6 +1605,7 @@ const JS = phoneText(String.raw`(function () {
       loadProfiles().catch(function () {})
     } else if (ch === 'rules:changed') {
       RideRules.changed()
+      if (st.defBox && st.defBox.isConnected) loadDefaults()
       if (!$('#newsheet').hidden) loadDp()
       if (st.tab === 'perms' && !st.sel) loadHistory()
     } else if (ch === 'perm:resolved') {
@@ -1636,7 +1648,7 @@ const JS = phoneText(String.raw`(function () {
         var MS = window.RideMsgSource
         var src = MS ? MS.source(ev) : ev.source
         if (src === 'auto-delivery') items.push({ kind: 'delivery', text: ev.text, at: ev.at || 0 })
-        else items.push({ kind: 'user', text: MS ? MS.display(ev) : ev.text, voice: src === 'voice-handoff', steered: !!ev.steered, atts: ev.attachments || [], at: ev.at || 0 })
+        else items.push({ kind: 'user', text: MS ? MS.display(ev) : ev.text, voice: src === 'voice-handoff', mac: src === 'mac-work', ai: src === 'ai-typed', steered: !!ev.steered, atts: ev.attachments || [], at: ev.at || 0 })
         break
       case 'text-delta':
         i = items.findIndex(function (x) { return x.kind === 'assistant' && x.key === ev.key })
@@ -1655,7 +1667,7 @@ const JS = phoneText(String.raw`(function () {
         break
       case 'image': items.push({ kind: 'image', id: ev.id, name: ev.name, url: ev.url || '' }); break
       case 'error': items.push({ kind: 'error', text: ev.message }); break
-      case 'notice': items.push({ kind: 'notice', text: ev.text }); break
+      case 'notice': items.push({ kind: 'notice', text: ev.text, mark: ev.mark || '' }); break
       case 'turn-done': items.forEach(function (x) { if (x.kind === 'assistant') x.streaming = false }); break
     }
   }
@@ -2130,6 +2142,8 @@ const JS = phoneText(String.raw`(function () {
   var BANNER_KEY = 'maero.pushBannerDismissed'
   var pushState = 'unknown'
   function bannerHidden() { try { return localStorage.getItem(BANNER_KEY) === '1' } catch (_) { return false } }
+  // 아이폰 앱 안에서는 맥이 앱 알림을 보낼 수 있을 때만(애플 푸시 키가 있을 때만) 알림 화면이 있다
+  function hasPush() { return !!window.RidePush && !(window.MaeroApp && (pushState === 'unknown' || pushState === 'mac')) }
   function refreshPush() {
     if (!window.RidePush) return
     RidePush.state().then(function (s) { if (s !== pushState) { pushState = s; renderList(); paintPush() } })
@@ -2150,12 +2164,13 @@ const JS = phoneText(String.raw`(function () {
     if (st.tab !== 'settings' || st.sel) return
     box.textContent = ''
     var g = el('div', 'set-list')
-    if (window.RidePush) g.appendChild(setRow('set-push', 'bell', T('notifications'), PUSH_WORD[pushState] || '', function () { openSettings('push') }))
+    if (hasPush()) g.appendChild(setRow('set-push', 'bell', T('notifications'), PUSH_WORD[pushState] || '', function () { openSettings('push') }))
     var am = setRow('set-mode', MODE.of(null) === 'bypass' ? 'shield-alert' : 'shield-check', T('approvals'), MODE.name(null), function () { openSettings('mode') })
     if (MODE.of(null) === 'bypass') am.classList.add('apm-on')
     g.appendChild(am)
     g.appendChild(setRow('set-rules', 'list', T('ui.setTabRules'), RideRules.unsaved() ? T('ui.setUnsaved') : '', openAbsRules))
     g.appendChild(setRow('set-account', 'user', T('ui.accounts'), '', function () { openSettings('account') }))
+    g.appendChild(setRow('set-models', 'sliders', T('ui.newChatDefaults'), '', function () { openSettings('models') }))
     g.appendChild(setRow('set-lock', 'lock', T('appLock'), LK.status(), function () { openSettings('lock') }))
     if (window.RideVoice && RideVoice.card) g.appendChild(setRow('set-voice', 'mic', T('voiceInput'), RideVoice.autoSend() ? T('sendRightAway') : T('sendManually'), function () { openSettings('voice') }))
     g.appendChild(setRow('set-resource', 'gauge', T('ui.resTitle'), '', function () { openSettings('resource') }))
@@ -2318,6 +2333,73 @@ const JS = phoneText(String.raw`(function () {
       if (!LK.locked()) setProfiles(r)
     }).catch(function (err) { st.acctBusy = false; toast(T('couldntChangeTheAccount', { message: err.message }), true) })
   }
+  // ── 새 대화 기본값: 세 AI와 지금 값 → 누르면 그 AI의 모델과 추론 수준. 맥의 설정 › 계정·AI(AiSection.tsx)와 같은 말이다 ──
+  function defCard() {
+    st.defBox = el('div', 'acct-card')
+    st.defAgent = null
+    fillDefaults()
+    loadDefaults()
+    return st.defBox
+  }
+  function loadDefaults() {
+    return Promise.all([rpc('ui.modelDefaults'), rpc('models.list')]).then(function (r) { st.defs = r[0] || {}; st.models = r[1]; renderDefaults() }).catch(function (err) { toast(T('couldntLoadModels') + '. ' + err.message, true) })
+  }
+  // 다시 그려도 초점은 같은 자리에 둔다
+  function renderDefaults(to) {
+    var box = st.defBox, a = document.activeElement
+    if (!box || !box.isConnected) return
+    var f = to || (box.contains(a) ? a.getAttribute('data-def') : null)
+    fillDefaults()
+    if (f) [].forEach.call(box.querySelectorAll('[data-def]'), function (b) { if (b.getAttribute('data-def') === f) b.focus({ preventScroll: true }) })
+  }
+  // 목록에서 사라진 값이 있으면 쓰이지 않는다 (shared/models.ts modelDefaultOf와 같은 규칙)
+  function defOf(k, cat) {
+    var d = st.defs[k] || {}
+    function has(l, v) { return !v || (l || []).some(function (o) { return o.value === v }) }
+    return has(cat.models.concat(cat.legacy || []), d.model) && has(cat.efforts, d.effort) ? { model: d.model || '', effort: d.effort || '' } : { model: '', effort: '' }
+  }
+  function defName(cat, v) { return (cat.models.concat(cat.legacy || []).filter(function (o) { return o.value === v })[0] || { label: v }).label }
+  function defNone(cat) { return cat.defaultModel ? T('ui.builtinDefaultIs', { v: defName(cat, cat.defaultModel) }) : T('ui.defaultWord2') }
+  function fillDefaults() {
+    var box = st.defBox
+    box.textContent = ''
+    if (!st.defs || !st.models) { box.appendChild(el('p', 'note', T('loadingModels'))); return }
+    var k = st.defAgent, g
+    if (k) {
+      var cat = st.models[k], d = defOf(k, cat), hd = el('div', 'acct-hd'), bk = el('button', 'icon-btn')
+      bk.type = 'button'; bk.setAttribute('aria-label', T('back')); bk.setAttribute('data-def', 'back'); bk.appendChild(ic('chevron-left'))
+      bk.onclick = function () { st.defAgent = null; renderDefaults('ai:' + k) }
+      hd.appendChild(bk); hd.appendChild(mark(k, false)); hd.appendChild(el('h3', '', agentInfo(k).n))
+      box.appendChild(hd)
+      var real = function (o) { return o.value }
+      defGroup(box, 'm:', T('model2'), withCur([{ value: '', label: defNone(cat) }].concat(cat.models.filter(real)), d.model, defName(cat, d.model)), d.model, function (v) { saveDefault(k, v, d.effort) })
+      if (cat.efforts.length) defGroup(box, 'e:', T('reasoningEffort'), [{ value: '', label: T('ui.defaultEffort') }].concat(cat.efforts.filter(real)), d.effort, function (v) { saveDefault(k, d.model, v) })
+    } else {
+      g = el('div', 'mgrp acct-list')
+      LEADS.forEach(function (a) {
+        var cat = st.models[a], d = defOf(a, cat), r = el('button', 'mopt acct-row'), b = el('span', 'b'), l = el('span', 'u')
+        r.type = 'button'; r.setAttribute('data-def', 'ai:' + a)
+        r.appendChild(mark(a, false))
+        b.appendChild(el('span', 'n', agentInfo(a).n))
+        l.appendChild(el('span', '', d.model ? defName(cat, d.model) : defNone(cat)))
+        if (d.effort) l.appendChild(el('span', '', T('effort', { v: d.effort })))
+        b.appendChild(l); r.appendChild(b); r.appendChild(ic('chevron-right', 'go'))
+        r.onclick = function () { st.defAgent = a; renderDefaults('back') }
+        g.appendChild(r)
+      })
+      box.appendChild(g)
+    }
+    box.appendChild(el('p', 'note', T('ui.newChatDefaultsNote')))
+  }
+  function defGroup(box, key, title, opts, cur, pick) {
+    optGroup(box, title, opts, cur, pick)
+    ;[].forEach.call(box.lastChild.children, function (r, i) { r.setAttribute('data-def', key + opts[i].value) })
+  }
+  function saveDefault(agent, model, effort) {
+    if (st.defBusy) return
+    st.defBusy = true
+    rpc('ui.setModelDefault', [agent, model, effort]).then(function (r) { st.defBusy = false; st.defs = r || {}; renderDefaults() }).catch(function (err) { st.defBusy = false; toast(T('couldntChangeTheModel', { message: err.message }), true) })
+  }
   // 고른 AI가 아직 바뀌지 않은 까닭 (shared/provider-switch.ts aiWait와 같다)
   function aiWaitText(c) { return !c.nextAgent ? '' : c.status === 'running' ? T('ui.accountAfterTurn') : c.background && c.background.length ? T('ui.accountAfterBackground') : T('ui.aiSoon') }
   // 채팅 머리 밑의 한 줄: 이 대화가 지금 쓰는 계정, 바뀔 예정이면 A → B. 여기서는 바꾸지 않고 누르면 설정의 계정 화면이 열린다
@@ -2342,8 +2424,22 @@ const JS = phoneText(String.raw`(function () {
     b.appendChild(t); b.appendChild(ic('chevron-right', 'go'))
     b.setAttribute('aria-label', T('ui.accountOpenSettings', { agent: agentInfo(c.agent).n, name: name + (wait ? ', ' + wait : '') }))
   }
+  // /status: 이 대화의 AI·모델·계정·승인 등급·자리. 맥의 폴더 경로는 폰에 오지 않으므로 프로젝트 이름을 보인다
+  function statusCard() {
+    var c = chatInfo()
+    if (!c) return null
+    var cat = st.models && st.models[c.agent]
+    return RideSlash.statusCard([
+      [T('ui.statusState'), statusEl(shown(c))],
+      [T('ui.statusAi'), agentInfo(c.agent).n],
+      [T('ui.statusModel'), cat ? modelLabel(c, cat) + (cat.efforts.length && c.effort ? ', ' + effortLabel(cat, c.effort) : '') : c.model || c.cliModel || T('defaultModel')],
+      [T('account'), acctName(c.profile)],
+      [T('ui.statusApproval'), MODE.name(c.id) || '…'],
+      [T('project'), projName(c.projectId)]
+    ])
+  }
   function openSettings(what, agent) {
-    var CARD = { push: [T('notifications'), function () { return window.RidePush && RidePush.card() }], lock: [T('appLock'), LK.card], mode: [T('approvals'), MODE.settingsCard], resource: [T('ui.resTitle'), RideResource.card], chatMode: [T('approvalModeOfChat'), function () { var c = chatInfo(); return c && MODE.chatCard(c.id, !!c.parentId, closeSettings) }], voice: [T('voiceInput'), function () { return RideVoice.card() }], lang: [T('language'), langCard], account: [T('ui.accounts'), function () { return acctCard(agent) }] }[what]
+    var CARD = { push: [T('notifications'), function () { return hasPush() && RidePush.card() }], lock: [T('appLock'), LK.card], mode: [T('approvals'), MODE.settingsCard], resource: [T('ui.resTitle'), RideResource.card], chatMode: [T('approvalModeOfChat'), function () { var c = chatInfo(); return c && MODE.chatCard(c.id, !!c.parentId, closeSettings) }], status: [T('ui.statusTitle'), statusCard], usage: [T('usageLeft'), function () { var b = el('div', 'usheet'); b.id = 'usageSheet'; usageCards(b); return b }], voice: [T('voiceInput'), function () { return RideVoice.card() }], lang: [T('language'), langCard], models: [T('ui.newChatDefaults'), function () { return defCard() }], account: [T('ui.accounts'), function () { return acctCard(agent) }] }[what]
     var c = CARD && CARD[1]()
     if (!c) return
     var b = $('#setsheet')
@@ -2373,9 +2469,11 @@ const JS = phoneText(String.raw`(function () {
     document.addEventListener('maero:push-open', function () { openSettings('push') })
     RidePush.onChange(refreshPush)
     refreshPush()
+    // 아이폰 설정에서 허용하거나 맥에 키를 넣고 돌아왔을 때 다시 본다
+    if (window.MaeroApp) document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshPush() })
   }
   function pushBanner() {
-    if (!window.RidePush || bannerHidden() || pushState === 'on' || pushState === 'unknown' || pushState === 'unsupported') return null
+    if (!hasPush() || bannerHidden() || pushState === 'on' || pushState === 'unknown' || pushState === 'unsupported') return null
     var d = el('div', 'pushbanner')
     d.setAttribute('role', 'region')
     d.setAttribute('aria-label', T('notificationTip'))
@@ -2427,20 +2525,25 @@ const JS = phoneText(String.raw`(function () {
   }
   function renderUsage() {
     renderList()
-    var box = $('#usagePane')
-    box.textContent = ''
+    ;[$('#usagePane'), $('#usageSheet')].forEach(function (b) { if (b) usageCards(b) })
     var u = st.usage
     var sub = $('#usageSub')
     sub.textContent = ''
-    if (!u) {
-      box.appendChild(st.usageErr ? emptyBox('error', T('couldntLoadUsageLimits'), T('itWillReloadAutomaticallyOnce')) : loading(T('loadingUsageLimits')))
-      return
-    }
+    if (!u) return
     var hit = Object.keys(AG).filter(function (k) { return u[k] && u[k].limitReached })
     // 목록 머리에 빨갛게 보이는 AI가 있으면(90% 넘게 씀) 여유가 있다고 하지 않는다
     var low = Object.keys(AG).filter(function (k) { return u[k] && u[k].state === 'ok' && u[k].windows.some(function (w) { return level(w.usedPercent) === 'hit' }) })
     sub.appendChild(ic(hit.length || low.length ? 'alert' : 'check-circle'))
     sub.appendChild(el('span', '', hit.length ? T('limitReached2', { v: hit.map(function (k) { return AG[k].n }).join(', ') }) : low.length ? T('almostOut', { v: low.map(function (k) { return AG[k].n }).join(', ') }) : T('plentyLeftEverywhere')))
+  }
+  /** AI마다 남은 한도. 한도 화면과, 대화에서 /usage로 여는 시트가 같이 쓴다 */
+  function usageCards(box) {
+    var u = st.usage
+    box.textContent = ''
+    if (!u) {
+      box.appendChild(st.usageErr ? emptyBox('error', T('couldntLoadUsageLimits'), T('itWillReloadAutomaticallyOnce')) : loading(T('loadingUsageLimits')))
+      return
+    }
     Object.keys(AG).forEach(function (k) {
       var a = u[k]
       if (!a) return
@@ -2562,8 +2665,34 @@ const JS = phoneText(String.raw`(function () {
     var w = n('worker'), s = n('subagent'), c = n('command'), at = Math.min.apply(null, l.map(function (b) { return b.startedAt || Infinity }))
     return [w ? T('workersRunning', { n: w }) : '', s ? T('subagentsRunning', { n: s }) : '', c ? T('commandsRunning', { n: c }) : '', isFinite(at) ? took(at) : ''].filter(Boolean).join(' · ')
   }
+  // 뒤에서 도는 명령 때문에 고른 계정으로 아직 못 옮긴 대화: 안내 한 줄과 "명령을 멈추고 지금 바꾸기" (맥 AccountMoveBar.tsx와 같다)
+  var moveSig = ''
+  function renderMove() {
+    var box = $('#movebar'), c = !LK.locked() && chatInfo()
+    var on = !!c && c.agent === 'claude' && !!c.nextAccount && !c.nextAgent && c.status !== 'running' && !!(c.background && c.background.length)
+    var sig = on ? JSON.stringify([c.id, c.nextAccount, !!c.accountHold]) : ''
+    if (sig === moveSig) return
+    moveSig = sig
+    box.textContent = ''
+    box.hidden = !on
+    if (!on) return
+    box.appendChild(el('span', 't', T('ui.moveWaiting', { name: acctName(c.nextAccount) }) + (c.accountHold ? ' ' + T('ui.moveHolding') : '')))
+    var b = el('button', 'btn', T('ui.moveStopNow')); b.type = 'button'
+    b.onclick = function () { askMoveNow(c.id) }
+    box.appendChild(b)
+  }
+  // 앱 잠금을 켠 폰은 Face ID로 확인한다. 보여 준 것만 보내므로 그사이 다른 명령이 돌기 시작했으면 맥이 거절한다
+  function askMoveNow(id) {
+    var c = st.chats.find(function (x) { return x.id === id }), l = (c && c.background) || []
+    if (!l.length || !c.nextAccount) return
+    confirmSheet({ title: T('ui.moveStopTitle', { name: acctName(c.nextAccount) }), list: l.map(function (b) { return b.title || T('backgroundCommand') }), body: [T('ui.moveStopNote')], ok: T('ui.moveStopNow'), danger: true, onOk: function () {
+      var ids = l.map(function (b) { return b.id })
+      LK.prove('move:' + id, true, function (proof) { return rpc('chat.moveNow', [id, ids].concat(proof ? [proof] : [])) }).catch(function (err) { toast(T('couldntChangeTheAccount', { message: err.message }), true) })
+    } })
+  }
   var bgOpen = '', bgSig = ''
   function renderBg() {
+    renderMove()
     var box = $('#bgbar'), c = !LK.locked() && chatInfo(), l = c ? bgWork(c) : [], open = !!c && bgOpen === c.id
     var sig = l.length ? JSON.stringify([c.id, open, l]) : ''
     if (sig !== bgSig) {
@@ -2614,6 +2743,8 @@ const JS = phoneText(String.raw`(function () {
   window.RideWho = whoNow
   function sec(title, n) { var h = el('h2', 'hsec', title); if (n) h.appendChild(el('span', 'n', String(n))); return h }
   // 줄의 작은 글: 기본 계정이 아니면 계정, 모두 볼 때는 프로젝트 이름
+  // 맥 이름이 길어도 맡긴 일이라는 말은 잘리지 않게 이름만 줄인다
+  function fromMac(c, max) { max = max || 10; return T('macWorkFrom', { name: c.from.length > max ? c.from.slice(0, max - 1).trim() + '…' : c.from }) }
   function whereBits(m, c, child) {
     if (c.profile && c.profile !== 'default') { m.appendChild(el('span', 'dotsep')); m.appendChild(el('span', 'cut', acctName(c.profile))) }
     if (!st.proj && !child && projById(c.projectId)) { m.appendChild(el('span', 'dotsep')); m.appendChild(el('span', 'cut', projName(c.projectId))) }
@@ -2962,6 +3093,7 @@ const JS = phoneText(String.raw`(function () {
       if (c.lastText) tx.appendChild(el('span', 'lt', (c.lastRole === 'user' ? T('me') : '') + c.lastText.replace(/\*\*|__|\x60/g, '').replace(/\s+/g, ' ')))
       var m = el('span', 'm')
       if (c.favorite) m.appendChild(favMark())
+      if (c.from) { m.appendChild(el('span', '', fromMac(c))); m.appendChild(el('span', 'dotsep')) }
       m.appendChild(el('span', '', agentInfo(c.agent).n))
       whereBits(m, c)
       m.appendChild(el('span', 'dotsep'))
@@ -3289,6 +3421,7 @@ const JS = phoneText(String.raw`(function () {
     var sub = $('#chatSub')
     sub.textContent = ''
     sub.appendChild(statusEl(shown(c)))
+    if (c.from) { sub.appendChild(el('span', 'dotsep')); sub.appendChild(el('span', '', fromMac(c, 6))) }
     renderBg()
     sub.appendChild(el('span', 'dotsep'))
     sub.appendChild(el('span', 'agt', agentInfo(c.agent).n))
@@ -3552,6 +3685,7 @@ const JS = phoneText(String.raw`(function () {
     if (moved) flushDrafts()
     var id = st.draftOf, inp = $('#input')
     if (id && !inp.value && draftFor(id)) { inp.value = draftFor(id); growInput(); updateSend() }
+    if (slash) slash.sync()
   }
   function swapDraft(id) {
     var inp = $('#input')
@@ -3569,6 +3703,7 @@ const JS = phoneText(String.raw`(function () {
     if (fresh) { st.mode = ''; setBig(false) }
     swapDraft(id)
     st.sel = id
+    if (slash) slash.sync()
     if (att) att.refresh()
     if (!keep) { st.items = []; st.queue = []; st.histErr = false; st.histLoaded = false; st.cursor = null; st.older = ''; st.win = WIN }
     showTab(st.tab)
@@ -3897,7 +4032,7 @@ const JS = phoneText(String.raw`(function () {
     var id = st.sel
     rpc('chat.queueRemove', [id, q.id]).then(function () {
       if (st.sel === id) { st.queue = st.queue.filter(function (x) { return x.id !== q.id }); renderStrip(); renderMsgs(); renderQueueSheet() }
-      toast(T('canceledTheWaitingMessage'), false, 5000, { label: T('putBackInTheMessage2'), fn: function () { reuseText(q.text || '') } })
+      toast(T('canceledTheWaitingMessage'), false, 5000, { label: T('putBackInTheMessage2'), fn: function () { reuseText(queueText(q)) } })
     }, function (err) { if (btn) btn.disabled = false; toast(T('couldntCancel2', { message: err.message }), true) })
   }
   // 한 번에 그리는 말풍선 수 (위로 올리면 늘어난다)
@@ -3995,6 +4130,8 @@ const JS = phoneText(String.raw`(function () {
             var u = el('div', 'msg user'); u.textContent = x.text
             uw.appendChild(u)
             if (x.voice) { var vt = el('span', 'vtag'); vt.appendChild(ic('mic')); vt.appendChild(el('span', '', T('sentByVoiceChat'))); uw.appendChild(vt) }
+            if (x.mac) { var mt = el('span', 'vtag'); mt.appendChild(ic('monitor')); mt.appendChild(el('span', '', T('sentByMacAi'))); uw.appendChild(mt) }
+            if (x.ai) { var at = el('span', 'vtag'); at.appendChild(ic('monitor')); at.appendChild(el('span', '', T('sentByAiHere'))); uw.appendChild(at) }
             if (x.steered) { var sv = el('span', 'vtag'); sv.appendChild(ic('check-circle')); sv.appendChild(el('span', '', T('sentDuringWork'))); uw.appendChild(sv) }
             var ua = CP ? CP.actions(x, { key: 'u' + (x.at || idx), onReuse: reuseText, onFail: copyFail }) : null
             withTime(uw, ua, x.at, true)
@@ -4002,7 +4139,7 @@ const JS = phoneText(String.raw`(function () {
           }
           return
         }
-        if (x.kind === 'notice') { inAgent = false; box.appendChild(el('div', 'msg notice', x.text)); return }
+        if (x.kind === 'notice') { inAgent = false; var nt = el('div', x.mark ? 'msg divider' : 'msg notice', x.text); if (x.mark) nt.setAttribute('data-mark', x.mark); box.appendChild(nt); return }
         if (x.kind === 'delivery') { if (st.delivery === 'collapsed') box.appendChild(deliveryLine(x, idx)); return }
         if (!inAgent && x.kind !== 'error') {
           inAgent = true
@@ -4107,10 +4244,10 @@ const JS = phoneText(String.raw`(function () {
   }
   function progText(a) {
     var q = a.quietSince ? Math.floor((Date.now() - a.quietSince) / 60000) : 0
-    var L = { working: T('ui.progressWorking'), thinking: T('ui.progressThinking'), writing: T('ui.progressWriting'), tool: T('ui.progressTool'), worker: T('ui.progressWorker'), subagent: T('ui.progressSubagent'), approval: T('ui.progressApproval'), switching: T('ui.progressSwitching'), sending: T('sendingMessage') }
+    var L = { working: T('ui.progressWorking'), thinking: T('ui.progressThinking'), writing: T('ui.progressWriting'), tool: T('ui.progressTool'), worker: T('ui.progressWorker'), subagent: T('ui.progressSubagent'), approval: T('ui.progressApproval'), switching: T('ui.progressSwitching'), compacting: T('ui.progressCompacting'), sending: T('sendingMessage') }
     return {
       label: L[a.kind] || L.working, detail: [a.tool, a.detail].filter(Boolean).join(' '), time: a.startedAt ? took(a.startedAt) : '',
-      note: q > 0 ? T('ui.progressQuiet', { n: q }) : a.kind === 'tool' && a.since && Date.now() - a.since >= 10000 ? T('ui.progressToolTime', { time: took(a.since) }) : ''
+      note: q > 0 ? T('ui.progressQuiet', { n: q }) : a.kind === 'tool' && a.since && Date.now() - a.since >= 10000 ? T('ui.progressToolTime', { time: took(a.since) }) : a.kind === 'compacting' && a.since && Date.now() - a.since >= 10000 ? T('ui.progressCompactTime', { time: took(a.since) }) : ''
     }
   }
   function progView(box) {
@@ -4130,6 +4267,7 @@ const JS = phoneText(String.raw`(function () {
     var grew = prog.note.hidden === !!p.note
     ;[prog, progUp].forEach(function (v) {
       if (off !== progOff) { v.icon.textContent = ''; v.icon.appendChild(ic(off ? 'wifi-off' : 'spinner')); v.el.classList.toggle('off', off) }
+      v.el.classList.toggle('cmp', a.kind === 'compacting' && !off)
       put(v.label, p.label); put(v.detail, p.detail); put(v.time, p.time); put(v.note, p.note)
     })
     progOff = off
@@ -4188,6 +4326,7 @@ const JS = phoneText(String.raw`(function () {
     var ul = el('ol', 'q-list')
     st.queue.forEach(function (q) {
       var li = el('li', 'q-item')
+      if (window.RideMsgSource && window.RideMsgSource.source(q) === 'ai-typed') { var qa = ic('monitor'); qa.setAttribute('aria-label', T('sentByAiHere')); li.appendChild(qa) }
       li.appendChild(el('span', 'q-t', queueText(q) || T('attachment')))
       var now = st.now[q.id], on = sendingNow(q), what = String(q.text || '').slice(0, 40)
       if (now && now.err) { var er = el('p', 'q-err'); er.setAttribute('role', 'alert'); er.appendChild(ic('alert')); er.appendChild(el('span', '', now.err)); li.appendChild(er) }
@@ -4228,20 +4367,36 @@ const JS = phoneText(String.raw`(function () {
   function sent() { st.sending = ''; syncProg() }
   $('#composer').onsubmit = function (e) {
     e.preventDefault()
-    var t = $('#input').value.trim()
-    var ids = att ? att.ids() : []
-    if ((!t && !ids.length) || !st.sel) return
-    if (att && att.busy()) { toast(T('uploadingPhotosYouCanSend')); return }
-    if (st.conn !== 'on') { toast(T('notSentBecauseTheConnection'), true); return }
-    var c = chatInfo()
-    var id = st.sel
+    submitText($('#input').value.trim())
+  }
+  // "/model"처럼 마에로에 이미 화면이 있는 명령은 보내지 않고 그 화면을 연다
+  function openScreen(s) {
+    clearInput(st.sel)
+    if (s === 'model') openModelSheet()
+    else openSettings(s) // 대화를 떠나지 않게 시트로 연다
+  }
+  function clearInput(id) {
     $('#input').value = ''
     keepDraft(id, '')
-    var mode = st.mode
-    if (mode) { st.mode = ''; updateHead() }
     setBig(false)
     growInput()
     updateSend()
+    if (slash) slash.sync()
+  }
+  function submitText(t) {
+    var sc = st.sel ? RideSlash.screen(t) : ''
+    if (sc) { openScreen(sc); return }
+    // CLI가 스스로 처리하는 명령이면 붙여 둔 첨부와 모드는 다음 말에 쓰도록 남긴다
+    var cmd = (chatInfo() || {}).agent === 'claude' && RideSlash.isLocal(t)
+    var ids = att && !cmd ? att.ids() : []
+    if ((!t && !ids.length) || !st.sel) return
+    if (att && att.busy() && !cmd) { toast(T('uploadingPhotosYouCanSend')); return }
+    if (st.conn !== 'on') { toast(T('notSentBecauseTheConnection'), true); return }
+    var c = chatInfo()
+    var id = st.sel
+    var mode = cmd ? '' : st.mode
+    if (mode) { st.mode = ''; updateHead() }
+    clearInput(id)
     if (ids.length) att.clear()
     st.sending = id
     stuck = true // 보내면 맨 아래로 간다 (맥과 같다)
@@ -4403,6 +4558,8 @@ const JS = phoneText(String.raw`(function () {
     if (!$('#input').value) keepDraft(st.draftOf, '')
     else draftTimer = setTimeout(saveDrafts, 400)
   }
+  // "/" 명령 목록 (slash-client.ts의 /slash.js)
+  var slash = RideSlash.init({ form: $('#composer'), input: $('#input'), rpc: rpc, chat: chatInfo, screen: openScreen, run: submitText, fill: reuseText })
   // 외부 키보드 Enter = 보내기 버튼과 같은 경로, 화면 키보드 Enter = 줄바꿈 (enter-client.ts)
   if (window.RideEnter) window.RideEnter.bind($('#input'), function () { $('#composer').onsubmit({ preventDefault: function () {} }) })
 
@@ -5073,13 +5230,14 @@ const finishApp = (js: string) => js.replace('__BUILD__', ASSET_VERSION)
 /** 경로별 응답. 모두 비밀이 없는 정적 파일이다 */
 type Asset = { body: string | Buffer; type: string }
 /** 언어별 문구까지 넣어 센다: 영어만 고쳐도 폰이 새 화면을 받는다 */
-export const ASSET_VERSION = createHash('sha256').update(JSON.stringify(phoneEn)).update(INDEX).update(JS).update(CSS).update(ENTER_JS).update(VOICE_JS).update(CONVERSATION_JS).update(CONVERSATION_WORKLET_JS).update(ATTACH_JS).update(TOOLGROUP_JS).update(COPY_JS).update(MSGSOURCE_JS).update(SNIPPETS_JS).update(LOCK_JS).update(PUSH_JS).update(MODE_JS).update(RESOURCE_JS).update(RULES_JS).update(inLang(RULES_JS, 'en')).update(VIEWER_JS).update(MARKDOWN_JS).update(ARTIFACT_JS).update(PERMSUM_JS).update(SECRET_JS).update(PIN_JS).update(SHOW_JS).digest('hex').slice(0, 12)
+export const ASSET_VERSION = createHash('sha256').update(JSON.stringify(phoneEn)).update(INDEX).update(JS).update(CSS).update(ENTER_JS).update(SLASH_JS).update(VOICE_JS).update(CONVERSATION_JS).update(CONVERSATION_WORKLET_JS).update(ATTACH_JS).update(TOOLGROUP_JS).update(COPY_JS).update(MSGSOURCE_JS).update(SNIPPETS_JS).update(LOCK_JS).update(PUSH_JS).update(MODE_JS).update(RESOURCE_JS).update(RULES_JS).update(inLang(RULES_JS, 'en')).update(VIEWER_JS).update(MARKDOWN_JS).update(ARTIFACT_JS).update(PERMSUM_JS).update(SECRET_JS).update(PIN_JS).update(SHOW_JS).digest('hex').slice(0, 12)
 export const ASSETS: Record<string, Asset> = {
   '/index.html': { body: INDEX, type: 'text/html; charset=utf-8' },
   '/app.js': { body: finishApp(JS), type: 'text/javascript; charset=utf-8' },
   '/enter.js': { body: ENTER_JS, type: 'text/javascript; charset=utf-8' },
   '/conversation.js': { body: CONVERSATION_JS, type: 'text/javascript; charset=utf-8' },
   '/conversation-worklet.js': { body: CONVERSATION_WORKLET_JS, type: 'text/javascript; charset=utf-8' },
+  '/slash.js': { body: SLASH_JS, type: 'text/javascript; charset=utf-8' },
   '/voice.js': { body: VOICE_JS, type: 'text/javascript; charset=utf-8' },
   '/attach.js': { body: ATTACH_JS, type: 'text/javascript; charset=utf-8' },
   '/toolgroup.js': { body: TOOLGROUP_JS, type: 'text/javascript; charset=utf-8' },

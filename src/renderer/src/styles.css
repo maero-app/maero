@@ -226,6 +226,15 @@
   @apply my-3 border-line;
 }
 
+/* AI가 마에로를 조작하는 동안 (lib/aiControl.ts): 비밀값은 접근성 트리와 스크린샷에서 빠지게 숨기고, 잠근 부품은 흐리게 한다 */
+[data-ai-holding] [data-secret],
+[data-ai-holding] [data-secret] * {
+  visibility: hidden !important;
+}
+[data-ai-holding] [inert] {
+  @apply cursor-not-allowed opacity-50;
+}
+
 /* xterm 여백 */
 .xterm .xterm-viewport {
   background-color: transparent !important;

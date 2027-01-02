@@ -6,6 +6,7 @@ import { Button } from '../../ui/button'
 import { Switch } from '../../ui/form'
 import { RemoteAccessLogSection, RemoteCaSection, RemoteModeSection, RemotePairSection } from '../RemoteSelfHost'
 import { tr, tw } from '../../lib/i18n'
+import MacSection from './MacSection'
 import { Hint, Setting, useInlineConfirm } from './parts'
 
 const KIND = { tailscale: 'Tailscale', get lan() { return tr('sameWiFiLan') }, get mdns() { return tr('sameWiFiLocal') }, get any() { return tr('allAddresses') } } as const
@@ -17,11 +18,12 @@ export default function RemoteSection() {
   const [busy, setBusy] = useState(false)
   const [tokenAsk, askToken] = useInlineConfirm()
 
-  const loadLinks = useCallback(async (s: RemoteStatus) => setLinks(s.running ? await window.api.remote.links() : []), [])
+  const loadLinks = useCallback(async (s: RemoteStatus) => setLinks(s.running ? await window.api.remote.links().catch(() => []) : []), [])
 
   useEffect(() => {
     void window.api.remote.status().then((s) => (setSt(s), loadLinks(s)))
-    return window.api.remote.onStatus((s) => (setSt(s), void loadLinks(s)))
+    const off = [window.api.remote.onStatus((s) => (setSt(s), void loadLinks(s))), window.api.guard.onFree(() => void window.api.remote.status().then(loadLinks))]
+    return () => off.forEach((f) => f())
   }, [loadLinks])
 
   async function toggle(on: boolean) {
@@ -79,7 +81,7 @@ export default function RemoteSection() {
           <p className="text-sm text-warning">{tr('couldntFindATailscaleAddress')}</p>
         )}
         {links.map((l) => (
-          <section key={l.address} className="flex gap-4 rounded-lg border border-line-subtle bg-elevated p-3">
+          <section key={l.address} data-secret className="flex gap-4 rounded-lg border border-line-subtle bg-elevated p-3">
             <img alt={tr('connectionQrCode', { v: KIND[l.kind] })} className="size-36 shrink-0 rounded-md bg-fg" src={`data:image/svg+xml;base64,${btoa(l.qrSvg)}`} />
             <div className="min-w-0 flex-1 space-y-2">
               <h3 className="text-sm font-semibold">{l.url.startsWith('https:') ? `${KIND[l.kind]} HTTPS` : KIND[l.kind]}</h3>
@@ -121,6 +123,7 @@ export default function RemoteSection() {
         </p>
         </div>
       </Setting>
+      <MacSection st={st} />
     </>
   )
 }

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { isUntrusted, readSealed, writeSealed } from '../sealed'
-import type { RemoteDevice } from '@shared/types'
+import type { DeviceKind, MacGrant, RemoteDevice } from '@shared/types'
 
 /** none=등록된 폰이 없음이 확실함, registered=있음, unknown=등록 기록을 읽지 못하거나 믿을 수 없음 */
 export type PhoneRegistration = 'none' | 'registered' | 'unknown'
@@ -27,13 +27,14 @@ export const formatPairCode = (c: string): string => c.replace(/(.{4})(?=.)/g, '
 
 /** 1회용 짝 코드. 한 번에 하나만 살아 있고(새로 만들면 이전 것은 무효), 한 번 쓰면 사라진다 */
 export class PairingCodes {
-  private cur: { hash: Buffer; expiresAt: number } | null = null
+  private cur: { hash: Buffer; expiresAt: number; kind: DeviceKind } | null = null
   constructor(private now = () => Date.now(), private ttl = PAIR_TTL_MS) {}
 
-  create(): { code: string; expiresAt: number } {
+  /** kind: 폰을 연결할 코드인가, 다른 맥을 연결할 코드인가 */
+  create(kind: DeviceKind = 'phone'): { code: string; expiresAt: number } {
     let code = ''
     for (let i = 0; i < 12; i++) code += ALPHA[randomInt(ALPHA.length)]
-    this.cur = { hash: sha(code), expiresAt: this.now() + this.ttl }
+    this.cur = { hash: sha(code), expiresAt: this.now() + this.ttl, kind }
     return { code, expiresAt: this.cur.expiresAt }
   }
 
@@ -55,8 +56,8 @@ export class PairingCodes {
     this.cur = null
   }
 
-  active(): { expiresAt: number } | null {
-    return this.cur && this.cur.expiresAt > this.now() ? { expiresAt: this.cur.expiresAt } : null
+  active(): { expiresAt: number; kind: DeviceKind } | null {
+    return this.cur && this.cur.expiresAt > this.now() ? { expiresAt: this.cur.expiresAt, kind: this.cur.kind } : null
   }
 }
 
@@ -136,11 +137,11 @@ export class DeviceStore {
   }
 
   /** 새 기기 토큰을 만든다. 원문은 이 반환값에만 있고 저장하지 않는다 */
-  add(name: unknown, ip: string): { device: RemoteDevice; token: string } {
+  add(name: unknown, ip: string, kind: DeviceKind = 'phone'): { device: RemoteDevice; token: string } {
     const id = randomBytes(8).toString('hex')
     const secret = randomBytes(32).toString('hex')
     const t = this.now()
-    const d: Stored = { id, name: cleanDeviceName(name), createdAt: t, lastSeenAt: t, lastIp: ip, hash: sha(secret).toString('hex') }
+    const d: Stored = { id, name: cleanDeviceName(name), createdAt: t, lastSeenAt: t, lastIp: ip, ...(kind === 'mac' ? { kind } : {}), hash: sha(secret).toString('hex') }
     this.items.push(d)
     // 상한을 넘으면 가장 오래 안 쓴 기기부터 해지
     if (this.items.length > MAX_DEVICES) this.items = this.items.sort((a, b) => b.lastSeenAt - a.lastSeenAt).slice(0, MAX_DEVICES)
@@ -157,6 +158,24 @@ export class DeviceStore {
     const d = this.items.find((x) => x.id === m[1])
     if (!d) return null
     return timingSafeEqual(sha(m[2]), Buffer.from(d.hash, 'hex')) ? d.id : null
+  }
+
+  isMac(id: string | undefined): boolean {
+    return !!id && this.items.some((d) => d.id === id && d.kind === 'mac')
+  }
+
+  can(id: string | undefined, what: MacGrant): boolean {
+    return !!id && this.items.some((d) => d.id === id && d.kind === 'mac' && d[what] === true)
+  }
+
+  /** 맥에만 켤 수 있다. 바뀌었으면 true */
+  grant(id: string, what: MacGrant, on: boolean): boolean {
+    const d = this.items.find((x) => x.id === id && x.kind === 'mac')
+    if (!d || (d[what] === true) === on) return false
+    if (on) d[what] = true
+    else delete d[what]
+    this.save()
+    return true
   }
 
   /** 마지막 접속 시각·IP (파일 쓰기는 1분에 한 번까지) */

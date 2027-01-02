@@ -9,7 +9,7 @@ import { WebSocket } from 'ws'
 import { appPath, cleanName, cpuPercent, cpuTimes, parsePs, parseSysctl, parseTime, parseTop, parseVmStat, procCpu } from '../../src/main/resource/parse'
 import { share, type Proc } from '../../src/main/resource/share'
 import { BAR_MS, OPEN_MS, PHONE_LEASE_MS, ResourceService, type ResourceDeps } from '../../src/main/resource/service'
-import { macProbe } from '../../src/main/resource/probe'
+import { macProbe, topReader } from '../../src/main/resource/probe'
 import { procTags, tagProc } from '../../src/main/proc-tags'
 import { formatCpu, formatDisk, formatMem, type ResourceSnapshot } from '../../src/shared/resource'
 import { LockGate } from '../../src/main/remote/lock'
@@ -239,6 +239,43 @@ test('측정이 실패하면 그 값만 비고, top이 죽어도 이어 간다',
   bad.stop()
 })
 
+test('바쁜 맥: top이 늦으면 모름이 아니라 재는 중이고, 온 뒤에 채운다. 끝내 안 오면 그만 기다린다', async (t) => {
+  let give = () => {}
+  const { s, n, go } = rig(t, { top: (rows) => { give = () => rows(parseTop(top('100 10M M\n200 20M x'))!); return () => {} } })
+  s.watch('open')
+  await go(6000)
+  let d = s.get()!.detail!
+  assert.deepEqual([d.maero.mem, d.measuring], [null, true])
+  assert.notEqual(d.maero.cpu, null)
+  give()
+  await go(1500)
+  d = s.get()!.detail!
+  assert.deepEqual([d.maero.mem, d.measuring], [30 * 1024 ** 2, false])
+  s.watch('off')
+  s.watch('open')
+  await go(40_000)
+  assert.equal(s.get()!.detail!.measuring, false)
+  const was = n.ps
+  await go(30_000)
+  assert.ok(n.ps - was <= 11, '포기한 뒤에는 보통 간격이다')
+  s.stop()
+})
+
+test('top 출력이 여러 조각으로 갈라져 와도 다 온 뒤에 한 번만 넘긴다', () => {
+  const one = top('1 10M a\n2 20M b\n3 30M c')
+  for (const size of [1, 7, 60, 10_000]) {
+    const got: number[][] = []
+    const feed = topReader((r) => got.push([...r.keys()]))
+    const all = one + one.replace('Processes: 3', 'Processes: 9') + one
+    for (let i = 0; i < all.length; i += size) feed(all.slice(i, i + size))
+    assert.deepEqual(got, [[1, 2, 3], [1, 2, 3], [1, 2, 3]], `조각 ${size}`)
+  }
+  const got: unknown[] = []
+  const feed = topReader((r) => got.push(r))
+  feed(one.slice(0, one.indexOf('3 30M')))
+  assert.equal(got.length, 0, '덜 온 것은 넘기지 않는다')
+})
+
 test('값에는 이름과 숫자뿐이다: 인자·경로·폴더·프로세스 번호가 없다', async (t) => {
   const { s, go } = rig(t)
   s.watch('open')
@@ -251,16 +288,16 @@ test('값에는 이름과 숫자뿐이다: 인자·경로·폴더·프로세스 
   assert.equal(x.detail!.chats[0].title, '작업자')
 })
 
-test('진짜 명령: 인자에 든 비밀값은 결과에 나오지 않는다', { skip: process.platform !== 'darwin' }, async () => {
+test('진짜 명령: 인자에 든 비밀값은 결과에 나오지 않는다', { skip: process.platform !== 'darwin', timeout: 40_000 }, async () => {
   const secret = 'zq9secret' + Date.now()
   const kid = spawn('/bin/bash', ['-c', `exec -a "fake --token=${secret}" /bin/sleep 20`], { env: { ...process.env, ZQ9: secret }, stdio: 'ignore' })
   const s = new ResourceService({ ...macProbe(), shown: () => false, self: process.pid, chats: () => CHATS, chatPids: () => [{ id: 'w', pid: kid.pid! }], tags: () => new Map(), emit() {} })
   try {
     await new Promise((r) => setTimeout(r, 300))
+    // 맥이 바쁘면 top의 첫 값이 늦다: 다 쟀다고 할 때까지 묻는다
     let x = await s.phone()
-    // 바쁜 맥에서는 top의 첫 줄이 늦어 메모리가 잠시 비어 있다
-    for (let i = 0; i < 20 && !x.detail?.maero.mem; i++) {
-      await new Promise((r) => setTimeout(r, 500))
+    while (!x.detail || x.detail.measuring) {
+      await new Promise((r) => setTimeout(r, 100))
       x = await s.phone()
     }
     assert.ok(x.mem.used! > GB && x.mem.used! <= x.mem.total)

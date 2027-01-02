@@ -9,6 +9,7 @@ import { parseModelSpec } from '@shared/models'
 import { stripApprovalLine } from '@shared/approval-mode'
 import { importedUserMessage } from '@shared/message-source'
 import type { ChatAgent, ChatLogMessage, ChatLogRecord } from '@shared/types'
+import { canWrite } from './write-guard'
 
 // 이 기능 이전의 일반 채팅을 CLI 자체 대화 기록에서 가져온다 (폰 "채팅" 탭 백필).
 // - 읽는 것: Claude `<설정 폴더>/projects/*/*.jsonl`, Codex `<CODEX_HOME>/sessions/**/rollout-*.jsonl`,
@@ -277,6 +278,14 @@ function saveImportState(file: string, s: ImportState): void {
   writeFileSync(tmp, JSON.stringify(s), { mode: 0o600 })
   chmodSync(tmp, 0o600)
   renameSync(tmp, file)
+}
+
+/** 이 CLI 세션은 채팅으로 가져오지 않는다 (이미 있는 대화가 /clear로 떠난 옛 세션) */
+export function skipImport(file: string, agent: ChatAgent, sessionId: string): void {
+  if (!canWrite()) return
+  const s = loadImportState(file)
+  const key = `${agent}:${sessionId}`
+  if (!s.imported.includes(key)) saveImportState(file, { ...s, imported: [...s.imported, key] })
 }
 
 export interface ImportSource {

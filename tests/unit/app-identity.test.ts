@@ -12,7 +12,7 @@ const caller = { id: 'c1', title: '작업자' }
 
 test('실행 중인 앱 목록 해석', () => {
   const out = ` 1) "터미널" ASN:0x0-0x1: \n    bundleID="com.apple.Terminal"\n    bundle path="/System/Applications/Utilities/Terminal.app"\n 2) "x" ASN:0x0-0x2: \n    bundleID=[ NULL ] \n`
-  assert.deepEqual(parseRunning(out), [{ name: '터미널', bundle: 'com.apple.Terminal', path: '/System/Applications/Utilities/Terminal.app' }])
+  assert.deepEqual(parseRunning(out), [{ name: '터미널', bundle: 'com.apple.Terminal', path: '/System/Applications/Utilities/Terminal.app', pid: 0 }])
 })
 
 test('경로: Info.plist의 번들 ID를 읽고, 이름을 바꾼 사본과 심볼릭 링크도 알아본다', { skip: process.platform !== 'darwin' }, async () => {

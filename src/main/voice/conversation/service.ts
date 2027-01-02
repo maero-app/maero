@@ -2,8 +2,9 @@
  * 음성 대화 모드 서비스 (main 전용). 마이크가 계속 듣고, 말이 끝나면 바로 음성으로 대답한다.
  *
  *   rvaudio(에코 제거 입력·TTS) → silero VAD → Apple SpeechAnalyzer → 응답 → 조각 TTS     (engine.ts)
- *   응답: "멈춰"·마이크 확인은 모델 없이 즉답(route.preRoute), 나머지는 앞단(설정 voiceFrontModel, 기본 Opus 5.6 effort low 상주 세션)
+ *   응답: "멈춰"·마이크 확인·핸즈프리 단순 명령은 모델 없이 즉답(route.preRoute), 나머지는 앞단(설정 voiceFrontModel, 기본 Opus 5.6 effort low 상주 세션)
  *   길: chat=앞단 S로 끝 / task=활성 세션에 ASR 원문 그대로 넘기고 답이 오면 요약 모델이 두 문장 안팎으로 요약해 읽음
+ *       / act=핸즈프리(꺼져 있으면 켜는 방법만 말함, 켜져 있으면 실행 담당이 맥 앱을 조작)
  * 세션이 일하는 중: 진행 상황(progress.ts)을 앞단 메시지에 데이터로 붙여 진행만 묻는 말은 바로 답하고, 지시·승인·거절은 세션에 원문 그대로 넘긴다.
  *   길어지면 세션이 쓴 중간 글을 한 문장씩 읽는다(ProgressTalk). 결과가 오면 아직 소리 나지 않은 중간 안내는 버린다.
  * 앞단은 상주 세션 2개(FrontPool): 말하는 도중 만드는 초안(engine.ts)이 끊긴 앞 턴 뒤에 줄 서지 않게 쉬는 쪽에 보낸다.
@@ -15,13 +16,16 @@
 import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import type { ConvChat, ConvSource, ConvEndReason, ConvEnded, ConvEvent, ConvPhase, ConvRoute, ConvStartResult, ConvState } from '@shared/types'
-import { ARRIVED_SAY, EMPTY_REPLY, EMPTY_SAY, MERGED_SAY, RETRY_SAY, voiceSummaryModel } from '@shared/voice'
+import { APP_BLOCKED_SAY, ARRIVED_SAY, EMPTY_REPLY, EMPTY_SAY, HANDS_FREE_DONE_SAY, HANDS_FREE_FAILED_SAY, HANDS_FREE_OFF_SAY, HANDS_FREE_START_FAIL_SAY, MERGED_SAY, RETRY_SAY, SIMPLE_FAILED_SAY, voiceSummaryModel } from '@shared/voice'
 import { ClaudeStream, type Turn } from './claude-stream'
 import { DEFAULTS, Engine, type Announcement, type CutTurn, type EngineConfig, type ReplyStream } from './engine'
+import { isUiCommand, type UiCommand } from './hands-free'
+import type { HandsFreeTiming, QuickResult } from './hands-free-quick'
+import { runSimple } from './hands-free-simple'
 import { VoiceHistory } from './history'
 import { AppleAsr, AudioIO, Vad, type AudioPort, type Recognizer, type VoiceDetector, type VoicePaths } from './native'
 import { askIn, progressBlock, ProgressTalk, type RunningJob, type SessionProgress, type TalkTimes } from './progress'
-import { buildFrontMessage, buildSessionHandoff, buildSummaryMessage, canJoin, FRONT_SYSTEM, FrontParser, guardRoute, isProgressQuestion, isTurnComplete, openerFor, PASS_SAY, planFor, PRELOAD_PHRASES, preRoute, SUMMARY_SYSTEM, TASK_SAY, type Plan } from './route'
+import { buildFrontMessage, buildHandsFreeHandoff, buildSessionHandoff, buildSummaryMessage, canJoin, FRONT_SYSTEM, FrontParser, guardRoute, isProgressQuestion, isTurnComplete, openerFor, PASS_SAY, planFor, PRELOAD_PHRASES, preRoute, SUMMARY_SYSTEM, TASK_SAY, type Plan } from './route'
 import { DATA_DIR } from '../../paths'
 import { loadPronunciations } from './reading'
 import { SupertonicTts, TtsRouter, type SupertonicOptions } from './supertonic'
@@ -39,13 +43,34 @@ export interface SessionPort {
   interrupt(id: string): void
 }
 
+export interface HandsFreePort {
+  /** 실행 담당에게 넘긴다. 끝나면 사용자에게 읽어 줄 짧은 보고. interrupt 뒤에는 done을 부르지 않는다 */
+  run(handoff: string, cb: { done(text: string, ok: boolean): void; progress?(tool: string): void }): { interrupt(): void; /** 단계별 시각 (기록용) */ timing?: HandsFreeTiming }
+  /** 모델 없이 하는 화면 명령(스크롤·탭·누르기). fallback이면 아무것도 하지 않았으니 run으로 넘긴다. interrupt 뒤에는 done을 부르지 않는다 */
+  quick?(c: UiCommand, done: (r: QuickResult & { /** 못 한 까닭 안내 */ say?: string }) => void): { interrupt(): void }
+  /** 사용자가 말하기 시작했다·끝냈다: 맨 앞 앱의 화면을 미리 읽어 둔다 */
+  peek?(at: 'start' | 'end'): void
+  /** 조작 요청이 아니었다: 읽어 둔 화면을 버린다 */
+  dropPeek?(): void
+  /** 앱 조작에 필요한데 없는 것의 안내. 다 있으면 null */
+  need?(): Promise<string | null>
+  /** 켤 때 미리 띄워 첫 요청 지연을 줄인다 */
+  prewarm?(): void
+  stop?(): void
+}
+
 export interface ConvDeps {
   emit(ev: ConvEvent): void
   paths: VoicePaths
+  /** 실행 파일 자리 (세션을 띄울 때마다 읽는다: 앱을 켜 둔 채 설치해도 된다) */
   claudeBin: string
   claudeEnv(): Record<string, string>
   models(): { front: string }
   session: SessionPort
+  /** 핸즈프리 실행 담당. 없으면 앱 조작을 하지 못한다고 말한다 */
+  handsFree: HandsFreePort | null
+  /** 대화를 시작하지 못했을 때: Claude CLI 설치·로그인 안내. 까닭을 모르면 null */
+  claudeNeed?(): Promise<string | null>
   log(rec: Record<string, unknown>): void
   /** 켜고 끄는 설정 (쓸 때마다 읽는다). 없으면 둘 다 켬 */
   talk?(): { progress: boolean; phoneBarge: boolean }
@@ -55,6 +80,8 @@ export interface ConvDeps {
   tts?(): TtsSetup
   /** 넘길 세션 고정이 바뀌었다: 재시작 뒤에도 쓰게 저장한다 */
   savePin?(pin: ConvChat | null): void
+  /** 단순 명령을 실제로 실행하지 않는다 (테스트) */
+  simpleDryRun?: boolean
   /** 테스트용 바꿔 끼우기 */
   makeRecognizer?: () => Recognizer
   makeDetector?: () => VoiceDetector
@@ -111,6 +138,8 @@ export class ConversationService extends EventEmitter {
   private jobs = new Set<Job>()
   private phase: ConvPhase = 'off'
   private enginePhase: 'idle' | 'listening' | 'thinking' | 'speaking' = 'idle'
+  private handsFree = false
+  private handsFreeNeed: string | null = null
   /** 맥: 켤 때 보던 대화나 그 뒤 넘기기로 고른 대화. 폰: 폰이 연 채팅 */
   private target: string | null = null
   /** 맥에서 지금 보고 있는 창의 대화 */
@@ -171,7 +200,7 @@ export class ConversationService extends EventEmitter {
 
   state(): ConvState {
     const ask = this.switchAsk()
-    return { phase: this.phase, ...(this.phase !== 'off' && this.src === 'phone' ? { source: this.src } : {}), targetChatId: this.onPhone ? this.target : (this.destination()?.id ?? null), ...(this.pin ? { pin: { ...this.pin } } : {}), ...(this.pinLost ? { pinLost: this.pinLost } : {}), ...(ask ? { switchAsk: ask } : {}), running: this.jobs.size, message: this.message, ...(this.phase === 'off' && this.ended ? { ended: this.ended } : {}) }
+    return { phase: this.phase, ...(this.phase !== 'off' && this.src === 'phone' ? { source: this.src } : {}), handsFree: this.handsFree, ...(this.handsFree && this.handsFreeNeed ? { handsFreeNeed: this.handsFreeNeed } : {}), targetChatId: this.onPhone ? this.target : (this.destination()?.id ?? null), ...(this.pin ? { pin: { ...this.pin } } : {}), ...(this.pinLost ? { pinLost: this.pinLost } : {}), ...(ask ? { switchAsk: ask } : {}), running: this.jobs.size, message: this.message, ...(this.phase === 'off' && this.ended ? { ended: this.ended } : {}) }
   }
 
   private pushState(): void {
@@ -305,6 +334,37 @@ export class ConversationService extends EventEmitter {
     return true
   }
 
+  /** 핸즈프리 켜기·끄기. 끄면 하던 앱 조작도 멈춘다 */
+  setHandsFree(on: boolean): ConvState {
+    if (on !== this.handsFree) {
+      this.handsFree = on
+      this.handsFreeNeed = null
+      this.log({ t: 'hands_free', on })
+      if (on) void this.readyHandsFree(true)
+      else {
+        this.cancelJobs('hands_free_off', [...this.jobs].filter((j) => j.kind === 'hands-free'))
+        this.deps.handsFree?.stop?.()
+      }
+    }
+    this.pushState()
+    return this.state()
+  }
+
+  /** 필요한 것이 있는지 보고, 없으면 무엇이 필요한지 알린다. 다 있고 대화 중이면 실행 담당을 미리 띄운다 */
+  private async readyHandsFree(tell: boolean): Promise<void> {
+    const port = this.deps.handsFree
+    const need = (await port?.need?.().catch((e: Error) => (this.log({ t: 'hands_free_need_failed', message: e.message }), null))) ?? null
+    if (!this.handsFree) return
+    if (need !== this.handsFreeNeed) {
+      this.handsFreeNeed = need
+      this.pushState()
+    }
+    if (need && tell && this.active) {
+      this.deps.emit({ type: 'notice', message: need })
+      this.say(need)
+    } else if (!need && this.engine) port?.prewarm?.()
+  }
+
   private log(m: Record<string, unknown>): void {
     this.deps.log({ ts: Date.now(), ...m })
   }
@@ -377,8 +437,8 @@ export class ConversationService extends EventEmitter {
       engine.openerFor = openerFor
       engine.turnComplete = isTurnComplete
       engine.joinable = canJoin
-      // 말로만 답한 턴은 다시 보내도 두 번 실행되는 일이 없다. 세션에 넘긴 일은 합치지 않는다
-      engine.retakable = (m) => (m as FrontMeta | null)?.plan.kind === 'speak'
+      // 말로만 답한 턴은 다시 보내도 두 번 실행되는 일이 없다. 세션·핸즈프리·단순 명령은 합치지 않는다
+      engine.retakable = (m) => ['speak', 'blocked'].includes((m as FrontMeta | null)?.plan.kind ?? '')
       this.engine = engine
       if (ttsFail) this.ttsSilent(ttsFail)
       engine.on('log', (m: Record<string, unknown>) => this.deps.log(m))
@@ -392,7 +452,10 @@ export class ConversationService extends EventEmitter {
         this.emit('user', u)
       })
       engine.on('cut', (c: CutTurn) => this.recordCut(c))
-      engine.on('routed', (r: { id: number; user: string; merged: number[]; meta: FrontMeta; t: Record<string, number> }) => this.execute(r))
+      engine.on('speech', (on: boolean) => {
+        if (this.handsFree && !this.handsFreeNeed) this.deps.handsFree?.peek?.(on ? 'start' : 'end')
+      })
+      engine.on('routed', (r: { id: number; user: string; merged: number[]; meta: FrontMeta; t: Record<string, number> }) => void this.execute(r))
       engine.on('echo-drop', () => this.deps.emit({ type: 'notice', message: '읽던 소리가 되울린 것 같아 방금 들린 말은 넘기지 않았어요. 하신 말이면 다시 말해 주세요.' }))
       engine.on('echo-off', () => {
         this.bargeBlocked = true
@@ -402,14 +465,15 @@ export class ConversationService extends EventEmitter {
       engine.on('turn', (rec: Record<string, unknown>) => this.emit('turn', rec))
       engine.on('barge', (id: number) => this.emit('barge', id))
       engine.on('announce-start', (a: { id: number; tag: string; ts: number }) => this.emit('announce-start', { ...a, turnId: this.annTurn.get(a.id) }))
+      if (this.handsFree) void this.readyHandsFree(true)
       this.talkTimer = setInterval(() => this.talkTick(), this.deps.talkTimes?.tickMs ?? TALK_TICK_MS)
       this.setPhase('listening')
       this.log({ t: 'conv_start', source: this.src, mic: o.mic, mute: !!o.mute, models: this.models, tts: tts.engine })
       return { ok: true }
     } catch (e) {
-      const message = (e as Error).message
-      this.log({ t: 'conv_start_failed', message })
+      this.log({ t: 'conv_start_failed', message: (e as Error).message })
       this.teardown()
+      const message = (await this.deps.claudeNeed?.().catch(() => null)) ?? (e as Error).message
       this.ended = { reason: /준비되지 않았습니다|시간 초과|timed? ?out/i.test(message) ? 'timeout' : 'error', at: Date.now(), message, continuing: this.jobs.size }
       this.setPhase('off', message)
       return { ok: false, message }
@@ -439,7 +503,7 @@ export class ConversationService extends EventEmitter {
   }
 
   /**
-   * 대화 모드를 끈다. 말하던 소리·앞단은 바로 멈추지만, 세션에 넘긴 작업은 끊지 않는다:
+   * 대화 모드를 끈다. 말하던 소리·앞단·핸즈프리(맥 조작)는 바로 멈추지만, 세션에 넘긴 작업은 끊지 않는다:
    * 세션 턴은 계속 돌고 답은 채팅 화면과 대화 기록(result)에 남는다(요약해 읽지만 않는다). 작업까지 멈추려면 "멈춰".
    */
   stop(reason: ConvEndReason = 'user', message?: string): void {
@@ -471,6 +535,7 @@ export class ConversationService extends EventEmitter {
     this.fronts = []
     this.summarizer?.stop()
     this.summarizer = null
+    this.deps.handsFree?.stop?.()
     this.enginePhase = 'idle'
   }
 
@@ -484,7 +549,7 @@ export class ConversationService extends EventEmitter {
   private respond(user: string, o: { correction: boolean; speculative: boolean; merged: number[] }): ReplyStream {
     const correction = o.correction
     const out = Object.assign(new EventEmitter(), { sentAt: Date.now(), interrupt: () => {} }) as ReplyStream
-    const pre = preRoute(user)
+    const pre = preRoute(user, this.handsFree, this.src === 'phone')
     if (pre) {
       setImmediate(() => {
         out.emit('first', Date.now())
@@ -509,11 +574,15 @@ export class ConversationService extends EventEmitter {
     let plan: Plan | null = null
     const parser = new FrontParser(
       (raw) => {
-        // 앞단이 chat으로 잘못 고른 작업 이야기는 task로 돌리고, 앞단 S를 세션 접수 말로 바꾼다
+        // 앞단이 chat으로 잘못 고른 작업 이야기와 조작을 분명히 시키지 않은 act는 task로 돌리고, 앞단 S를 세션 접수 말로 바꾼다
         const route = guardRoute(raw, user, live)
-        plan = planFor(route)
+        plan = planFor(route, this.handsFree)
         if (route !== raw && !override) {
           override = live.running || live.asked ? PASS_SAY : TASK_SAY
+          out.emit('say', override)
+        }
+        if (plan.kind === 'blocked' && !override) {
+          override = HANDS_FREE_OFF_SAY
           out.emit('say', override)
         }
       },
@@ -529,7 +598,7 @@ export class ConversationService extends EventEmitter {
         return
       }
       const route = guardRoute(parser.end(), user, live)
-      plan ??= planFor(route)
+      plan ??= planFor(route, this.handsFree)
       let say = override ?? parser.say
       if (d.isError && !say) {
         say = RETRY_SAY
@@ -550,7 +619,7 @@ export class ConversationService extends EventEmitter {
     this.history.add({ id: c.id, at: Date.now(), asr: c.user, route: c.answered ? '답하던 중 끊김(실행 안 함)' : '답하기 전에 끊김(실행 안 함)', said: c.spoken.join(' '), cut: true })
   }
 
-  private execute(r: { id: number; user: string; merged: number[]; meta: FrontMeta; t: Record<string, number> }): void {
+  private async execute(r: { id: number; user: string; merged: number[]; meta: FrontMeta; t: Record<string, number> }): Promise<void> {
     const m = r.meta
     if (!m || m.interrupted) return
     const plan = m.plan
@@ -558,7 +627,7 @@ export class ConversationService extends EventEmitter {
       type: 'reply',
       id: r.id,
       text: m.say,
-      route: plan.kind === 'stop' ? 'stop' : (m.route ?? 'chat')
+      route: plan.kind === 'stop' ? 'stop' : plan.kind === 'simple' || plan.kind === 'mode' ? 'simple' : plan.kind === 'blocked' ? 'blocked' : (m.route ?? 'chat')
     }
     this.deps.emit(routeLabel)
     this.history.remove(r.merged)
@@ -566,12 +635,34 @@ export class ConversationService extends EventEmitter {
     this.log({ t: 'route', id: r.id, asr: r.user, route: m.route, plan: plan.kind, say: m.say, understood: m.understood, speechEnd: r.t.speechEnd ?? null })
     this.emit('routed', { id: r.id, user: r.user, plan, t: r.t })
     this.maybeRotateFront()
+    if (plan.kind !== 'hands-free') this.deps.handsFree?.dropPeek?.()
     switch (plan.kind) {
       case 'stop':
         this.stopWork('voice_stop')
         return
       case 'session':
         return this.toSession(r.id, r.user, m)
+      case 'hands-free':
+        return this.toHandsFree(r.id, r.user, m, r.t.speechEnd)
+      case 'simple': {
+        if (isUiCommand(plan.cmd) && !this.deps.simpleDryRun) return this.toQuick(r.id, r.user, m, plan.cmd, r.t.speechEnd)
+        const t0 = Date.now()
+        const res = await runSimple(plan.cmd, { dryRun: this.deps.simpleDryRun })
+        this.log({ t: 'simple', id: r.id, cmd: plan.cmd, ok: res.ok, ms: res.ms, argv: res.argv, detail: res.detail })
+        this.logTiming(r.id, res.ok ? 'done' : 'failed', r.t.speechEnd, t0, { reads: 0, acts: 1, peek: 'none', peekChars: 0, waitMs: 0, firstAct: t0, firstActDone: Date.now(), end: Date.now() }, true)
+        this.emit('simple-done', { id: r.id, res })
+        this.history.setResult(r.id, res.ok ? '실행함' : '실패')
+        if (res.ok) return
+        this.deps.emit({ type: 'result', id: r.id, source: 'simple', ok: false, full: res.detail || SIMPLE_FAILED_SAY, summary: SIMPLE_FAILED_SAY })
+        this.say(SIMPLE_FAILED_SAY, r.id)
+        return
+      }
+      case 'mode':
+        // 폰은 켤 때 화면 확인을 받는다. 확인하면 폰이 conv.handsFree를 보낸다
+        if (plan.ask) this.deps.emit({ type: 'hands-free-ask' })
+        else this.setHandsFree(plan.on)
+        this.history.setResult(r.id, plan.ask ? '핸즈프리 켜기 확인 요청' : plan.on ? '핸즈프리 켬' : '핸즈프리 끔')
+        return
       default:
         // 진행을 물어 답했으면 같은 내용을 중간 안내로 곧바로 되풀이하지 않는다
         if (this.jobs.size && isProgressQuestion(r.user)) this.talk.told(Date.now(), this.liveWork()?.mid)
@@ -589,7 +680,7 @@ export class ConversationService extends EventEmitter {
   /** 일이 길어지면 세션이 쓴 중간 글을 한 문장 읽는다. 사용자가 말하는 중이거나 다른 답을 읽는 중이면 건너뛴다 */
   private talkTick(): void {
     const engine = this.engine
-    const jobs = [...this.jobs].filter((j) => j.deliveredAt)
+    const jobs = [...this.jobs].filter((j) => j.kind === 'session' && j.deliveredAt)
     if (!engine || !jobs.length || this.deps.talk?.().progress === false) return
     const quiet = !engine.busy && !this.summarizer?.busy
     if (!quiet) return
@@ -642,7 +733,7 @@ export class ConversationService extends EventEmitter {
       return
     }
     const handoff = buildSessionHandoff({ asr, understood: m.understood, said: m.say, history: this.history.lines(3, id) })
-    const job: Job = { turnId: id, asr, startedAt: Date.now(), sessionId: target.id, cancel: () => {} }
+    const job: Job = { turnId: id, kind: 'session', asr, startedAt: Date.now(), sessionId: target.id, cancel: () => {} }
     this.askedAt = 0
     this.log({ t: 'session_send', id, session: target.id, title: target.title, handoff })
     this.emit('session-send', { id, session: target.id, handoff })
@@ -687,10 +778,10 @@ export class ConversationService extends EventEmitter {
   }
 
   /** 결과 원문을 요약 모델로 짧게 요약해 읽는다 (화면에는 원문 전체). 빈 답이면 요약을 만들지 않고 고정 문장만 읽는다 */
-  private summarize(id: number, asr: string, full: string, source: 'session'): void {
+  private summarize(id: number, asr: string, full: string, source: 'session' | 'hands-free'): void {
     const text = full.trim() || EMPTY_REPLY
     const ask = askIn(full)
-    this.askedAt = ask ? Date.now() : 0
+    if (source === 'session') this.askedAt = ask ? Date.now() : 0
     const engine = this.engine
     const summarizer = this.summarizer
     if (!engine || !summarizer) {
@@ -729,20 +820,97 @@ export class ConversationService extends EventEmitter {
     })
   }
 
-  /** "멈춰": 읽던 안내를 멈추고 진행 중인 세션 턴을 중단한다. keepSessions면 세션 작업은 그대로 둔다(대화 모드 끄기) */
+  /** 핸즈프리 일 하나의 시간을 남긴다: 말 끝(speechEnd)부터의 ms와 횟수만. 말과 화면 글은 적지 않는다 */
+  private logTiming(id: number, how: 'done' | 'failed' | 'stopped' | 'fallback', speechEnd: number | undefined, routed: number, t: HandsFreeTiming | undefined, instant: boolean): void {
+    if (!t) return
+    const base = speechEnd || routed
+    const at = (v?: number) => (v ? Math.round(v - base) : null)
+    this.log({
+      t: 'hands_free_timing', id, how, instant, speechEnd: Math.round(base),
+      routed: at(routed), sent: at(t.sent), firstToken: at(t.firstToken), firstTool: at(t.firstTool), firstAct: at(t.firstAct), firstActDone: at(t.firstActDone), end: at(t.end),
+      reads: t.reads, acts: t.acts, peek: t.peek === 'used' || t.peek === 'reread', peekReread: t.peek === 'reread', peekLate: t.peek === 'late', peekSize: t.peekChars, waitMs: t.waitMs,
+      ...(t.tokens ? { tokens: t.tokens } : {})
+    })
+  }
+
+  /** 모델 없이 하는 화면 명령. 화면에서 하나로 정해지지 않으면 실행 담당에게 그대로 넘긴다 */
+  private toQuick(id: number, asr: string, m: FrontMeta, cmd: UiCommand, speechEnd: number | undefined): void {
+    const port = this.deps.handsFree
+    if (!port?.quick) return this.toHandsFree(id, asr, m, speechEnd)
+    const t0 = Date.now()
+    const job: Job = { turnId: id, kind: 'hands-free', asr, startedAt: t0, cancel: () => {} }
+    const time = (how: 'done' | 'failed' | 'stopped' | 'fallback'): void => this.logTiming(id, how, speechEnd, t0, { reads: 0, acts: how === 'done' ? 1 : 0, peek: 'none', peekChars: 0, waitMs: 0, firstAct: how === 'done' ? t0 : undefined, firstActDone: how === 'done' ? Date.now() : undefined, end: Date.now() }, true)
+    this.addJob(job)
+    const h = port.quick(cmd, (r) => {
+      if (!this.endJob(job)) return
+      time(r.ok ? 'done' : r.fallback ? 'fallback' : 'failed')
+      this.log({ t: 'simple', id, kind: cmd.kind, ok: r.ok, ms: Date.now() - t0, ...(r.fallback ? { fallback: true } : {}) })
+      if (r.fallback) return this.toHandsFree(id, asr, m, speechEnd)
+      this.emit('simple-done', { id, res: r })
+      this.history.setResult(id, r.ok ? '실행함' : '실패')
+      if (r.ok) return
+      const why = r.say ?? (r.blocked ? APP_BLOCKED_SAY : SIMPLE_FAILED_SAY)
+      this.deps.emit({ type: 'result', id, source: 'simple', ok: false, full: why, summary: why })
+      this.say(why, id)
+    })
+    job.cancel = () => {
+      h.interrupt()
+      time('stopped')
+    }
+  }
+
+  private toHandsFree(id: number, asr: string, m: FrontMeta, speechEnd?: number): void {
+    const port = this.deps.handsFree
+    const report = (text: string, ok: boolean): void => {
+      this.say(text, id)
+      this.history.setResult(id, text)
+      this.deps.emit({ type: 'result', id, source: 'hands-free', ok, full: text, summary: text })
+    }
+    // 앞단이 답하는 사이에 껐다
+    if (!this.handsFree) return report(HANDS_FREE_OFF_SAY, false)
+    if (!port) return report(HANDS_FREE_START_FAIL_SAY, false)
+    const handoff = buildHandsFreeHandoff({ asr, understood: m.understood, said: m.say, history: this.history.lines(3, id) })
+    const job: Job = { turnId: id, kind: 'hands-free', asr, startedAt: Date.now(), cancel: () => {} }
+    this.log({ t: 'hands_free_send', id, handoff })
+    this.addJob(job)
+    const h = port.run(handoff, {
+      progress: (tool) => {
+        job.tool = tool
+        this.log({ t: 'hands_free_tool', id, tool })
+      },
+      done: (text, ok) => {
+        if (!this.endJob(job)) return
+        this.logTiming(id, ok ? 'done' : 'failed', speechEnd, job.startedAt, h.timing, false)
+        this.log({ t: 'hands_free_done', id, ok, text })
+        const body = text.trim() || (ok ? HANDS_FREE_DONE_SAY : HANDS_FREE_FAILED_SAY)
+        // 실행 담당의 보고는 이미 짧은 한국어다: 길 때만 요약한다
+        if (ok && body.length > 220) return this.summarize(id, asr, body, 'hands-free')
+        report(body, ok)
+      }
+    })
+    job.cancel = () => {
+      h.interrupt()
+      this.logTiming(id, 'stopped', speechEnd, job.startedAt, h.timing, false)
+    }
+  }
+
+  /** "멈춰": 읽던 안내를 멈추고 진행 중인 세션 턴·핸즈프리를 중단한다. keepSessions면 세션 작업은 그대로 둔다(대화 모드 끄기) */
   private stopWork(why: string, keepSessions = false): void {
     this.engine?.hush()
-    const jobs = keepSessions ? [] : [...this.jobs]
-    for (const j of jobs) this.jobs.delete(j)
     this.interim = null
+    this.cancelJobs(why, [...this.jobs].filter((j) => !(keepSessions && j.kind === 'session')))
+    if (this.summarizer?.busy) this.summarizer.interrupt()
+    this.syncPhase()
+  }
+
+  private cancelJobs(why: string, jobs: Job[]): void {
+    for (const j of jobs) this.jobs.delete(j)
     if (!this.jobs.size) this.talk.reset()
     for (const j of jobs) {
       if (j.sessionId) this.deps.session.interrupt(j.sessionId)
       j.cancel()
     }
-    if (this.summarizer?.busy) this.summarizer.interrupt()
-    if (jobs.length) this.log({ t: 'stop_work', why, jobs: jobs.map((j) => ({ id: j.turnId })) })
-    this.syncPhase()
+    if (jobs.length) this.log({ t: 'stop_work', why, jobs: jobs.map((j) => ({ id: j.turnId, kind: j.kind })) })
   }
 
   /** 앞단 세션이 길어지면 새로 띄워 바꾼다 (기록은 코드가 붙이므로 잃는 것이 없다). 초안도 턴으로 센다 */

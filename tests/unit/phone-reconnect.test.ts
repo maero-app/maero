@@ -358,9 +358,11 @@ function sender(ls = new Map<string, string>()) {
   const drafts: string[] = []
   let kept = ''
   const st: Any = { sel: 'a', draftOf: 'a', conn: 'on', mode: '' }
-  const api: Any = new Function('$', 'st', 'att', 'toast', 'chatInfo', 'growInput', 'updateSend', 'rpc', 'genOn', 'updateHead', 'keepDraft', 'setBig', 'addDraft', 'sent', 'syncProg', 'lateImage', 'renderMsgs', 'localStorage', 'crypto',
+  const win: Any = {}
+  new Function('window', String(ASSETS['/slash.js'].body))(win)
+  const api: Any = new Function('RideSlash', 'slash', '$', 'st', 'att', 'toast', 'chatInfo', 'growInput', 'updateSend', 'rpc', 'genOn', 'updateHead', 'keepDraft', 'setBig', 'addDraft', 'sent', 'syncProg', 'lateImage', 'renderMsgs', 'localStorage', 'crypto',
     cut("  $('#composer').onsubmit = function", '  function endSession()') + '\n;return { flushOut: flushOut, outbox: outbox }')(
-    (s: string) => (s === '#input' ? input : form), st, null, nop, () => ({ status: 'idle' }), nop, nop,
+    win.RideSlash, null, (s: string) => (s === '#input' ? input : form), st, null, nop, () => ({ status: 'idle' }), nop, nop,
     (m: string, a: Any[]) => new Promise((res, rej) => { calls.push({ m, a, res, rej }) }), () => false, nop, (_id: string, t: string) => { kept = t }, nop, (_id: string, t: string) => drafts.push(t), nop, nop, nop, nop,
     { getItem: (k: string) => ls.get(k) ?? null, setItem: (k: string, v: string) => void ls.set(k, v), removeItem: (k: string) => void ls.delete(k) }, globalThis.crypto)
   return { input, st, calls, ls, api, drafts, kept: () => kept, send: (t: string) => { input.value = t; form.onsubmit({ preventDefault: nop }) } }

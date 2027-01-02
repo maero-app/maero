@@ -12,9 +12,13 @@ import { modePolicy } from './modes'
 import type { ModePolicy } from './modes'
 import type { DeviceStore, PairingCodes } from './devices'
 import type { AccessLog } from './access-log'
-import type { RemoteAccessEntry, RemoteAddress, RemoteDevice, WidgetSummary, WidgetTokenInfo, WidgetTokenIssued } from '@shared/types'
+import type { MacGrant, PermissionRequest, RemoteAccessEntry, RemoteAddress, RemoteDevice, WidgetSummary, WidgetTokenInfo, WidgetTokenIssued } from '@shared/types'
+import type { ServerInfo } from '@shared/mac-remote'
 import type { LocalAddress } from './net'
 import { ASSETS_BY_LANG, ASSET_VERSION } from './mobile-ui'
+import { MacFileError } from './mac-files'
+import { MacApproveError, MacGrantError, MacScopeError, checkMacRpc, grantOf, macEvent, macHttp, macResult } from './mac-scope'
+import type { TermClient, TermPeer } from './mac-terminals'
 import { langCookie, localizeArgs, localizeHttp, localizeResult, phoneLang } from './phone-lang'
 import { isLanguageSetting } from '@shared/i18n/core'
 import type { Lang, LanguageSetting } from '@shared/i18n/core'
@@ -46,8 +50,8 @@ export interface RemoteServerOptions {
   /** 지금 유효한 접속 토큰 (없으면 모든 요청 거부) */
   token(): string | null
   /** 폰이 부르는 메서드. 허용 목록 검사는 여기서 한다 */
-  /** open: 이 연결의 잠금이 지금 풀려 있는가 */
-  call(method: string, args: unknown[], open?: () => boolean): Promise<unknown>
+  /** open: 이 연결의 잠금이 지금 풀려 있는가. mac: 부른 쪽이 연결한 맥이면 그 기기 id */
+  call(method: string, args: unknown[], open?: () => boolean, mac?: string): Promise<unknown>
   listAddrs?: () => LocalAddress[]
   /** Tailscale Serve(HTTPS)로 들어올 때 쓰는 이 기기의 MagicDNS 이름 */
   listNames?: () => Promise<string[]> | string[]
@@ -94,6 +98,14 @@ export interface RemoteServerOptions {
   bootstrap?: BootstrapPages
   /** 접속 로그 (짝 맺기·로그인 시도) */
   log?: AccessLog
+  /** 붙은 쪽에 알리는 이 맥의 이름·판·기능 (server.info). 없으면 unknown method */
+  info?: (device?: string) => ServerInfo
+  /** 연결한 다른 맥의 파일 보기와 터미널. 권한은 부르기 전후로 여기서 본다. 없으면 unknown method */
+  mac?: { handle(client: TermClient, peer: TermPeer, method: string, args: unknown[]): unknown; drop(client: TermClient): void }
+  /** 이 승인 요청이 위험한가 (mac-approval.ts). id로 물으면 지금 기다리는 카드에서 찾는다. 없으면 모두 위험으로 본다 */
+  macRisk?: (req: PermissionRequest | string) => boolean
+  /** 연결한 맥이 스스로 등록을 지운다 (device.leave). 그 기기의 연결은 부른 쪽이 끊는다 */
+  leave?: (device: string) => void
   /**
    * 폰 위젯(읽기 전용). w1. 토큰은 GET /api/widget/summary 하나만 받고 다른 모든 경로·WebSocket은 거부한다.
    * 토큰 발급·폐기(/api/widget/tokens*)는 기기 인증(쿠키·d1, Tailscale 모드의 공용 토큰)으로만 한다. 없으면 404
@@ -123,13 +135,16 @@ export interface RemoteServerStatus {
   addresses: RemoteAddress[]
   /** CA 받기 페이지 주소 (LAN 전용 HTTP) */
   bootstrap: string[]
+  /** 붙어 있는 폰 (연결한 다른 맥은 빼고) */
   devices: number
+  /** 붙어 있는 다른 맥 */
+  macs: number
   error?: string
 }
 
 type Srv = http.Server | https.Server
 /** _front: 앱이 앞에 있다고 알려 온 연결, _pong: 지난 핑에 답했는가. _missed: 답하지 않은 핑 수, _seen: 화면에 보인다고 알려 왔는가, _n·_at·_why: 기록용 순번·붙은 시각·맥이 끊은 이유. _k: 이 연결이 가진 잠금 풀림 키, _quit: 잠기면 이 연결의 보는 중 표시를 끝낸다 */
-type Client = WebSocket & { _srv?: Srv; _dev?: string; _k?: string; _quit?: () => void; _front?: boolean; _pong?: boolean; _lang?: Lang; _n?: number; _at?: number; _missed?: number; _seen?: boolean; _why?: 'dead' | 'full' | 'mac' }
+type Client = WebSocket & { _srv?: Srv; _dev?: string; /** 연결한 다른 맥이다 (mac-scope.ts) */ _mac?: boolean; _k?: string; _quit?: () => void; /** 이 연결의 터미널 구독을 끊는다 */ _ungrant?: () => void; _front?: boolean; _pong?: boolean; _lang?: Lang; _n?: number; _at?: number; _missed?: number; _seen?: boolean; _why?: 'dead' | 'full' | 'mac' }
 
 const LOOPBACK = '127.0.0.1'
 const COOKIE = 'ride_remote'
@@ -139,7 +154,7 @@ const DEV_MAX_AGE = 60 * 60 * 24 * 400
 /** 앱 잠금 풀림 키 쿠키 (HttpOnly). 유효한지는 맥의 메모리가 정한다: 맥이 다시 켜지거나 간격이 지나면 쓸모없다 */
 const LOCK_COOKIE = 'ride_lk'
 /** 잠겨 있어도 받는 HTTP 경로. 나머지(이미지·첨부·음성·승인 내역·알림 설정)는 423 */
-const LOCK_HTTP = new Set(['/api/push/pending', '/api/push/key', '/api/push/subscribe', '/api/logout'])
+const LOCK_HTTP = new Set(['/api/push/pending', '/api/push/key', '/api/push/subscribe', '/api/push/app', '/api/logout'])
 const MAX_BODY = 4096
 const MAX_CLIENTS = 8
 /** 이만큼 잇따라 핑에 답하지 않으면 죽은 연결로 본다 (30초마다이므로 2분) */
@@ -290,6 +305,25 @@ export class RemoteServer {
   disconnectDevice(id: string): void {
     for (const c of [...this.clients]) if (c._dev === id) this.cut(c, 'mac')
   }
+
+  /** 켜 준 것이 바뀌었다: 껐으면 붙어 있던 터미널을 바로 떼고, 지금 권한을 알린다 */
+  grantsChanged(id: string): void {
+    for (const c of this.clients) {
+      if (c._dev !== id || !c._mac) continue
+      if (!this.granted(id, 'terminal')) c._ungrant?.()
+      if (c.readyState === WebSocket.OPEN) c.send(JSON.stringify({ e: 'mac:grants', a: [this.o.info?.(id).grants ?? {}] }))
+    }
+  }
+
+  /** 연결한 맥 하나에만 알린다 */
+  tellMac(id: string, channel: string): void {
+    for (const c of this.clients) if (c._dev === id && c._mac && c.readyState === WebSocket.OPEN) c.send(JSON.stringify({ e: channel, a: [] }))
+  }
+
+  private risk = (req: PermissionRequest | string): boolean => this.o.macRisk?.(req) ?? true
+
+  /** 기기 파일이 앱 밖에서 바뀌었으면 켜져 있어도 믿지 않는다 */
+  private granted = (id: string | undefined, what: MacGrant): boolean => !!this.o.devices?.can(id, what) && !this.o.approvalBlock?.()
 
   /** 지금 연결이 하나라도 있는 기기 id */
   connectedDevices(): string[] {
@@ -461,7 +495,8 @@ export class RemoteServer {
         ...(open ? [...this.names].map((n) => ({ address: n, kind: 'tailscale' as const, url: `https://${n}` })) : [])
       ],
       bootstrap: [...this.boot.keys()].map((a) => `http://${a}:${port + 1}/`),
-      devices: this.clients.size,
+      devices: [...this.clients].filter((c) => !c._mac).length,
+      macs: [...this.clients].filter((c) => c._mac).length,
       error: this.error
     }
   }
@@ -477,6 +512,11 @@ export class RemoteServer {
     const same = new Map<Lang, string>()
     for (const c of this.clients) {
       if (c.readyState !== WebSocket.OPEN) continue
+      if (c._mac) {
+        const a = macEvent(channel, args, this.risk)
+        if (a) c.send(pack(localizeArgs(c._lang ?? 'ko', channel, a)))
+        continue
+      }
       const lk = this.o.lock
       if (lk?.store.enabled(c._dev ?? SHARED_KEY)) {
         const locked = this.locked(c._dev, c._k)
@@ -493,7 +533,7 @@ export class RemoteServer {
 
   /** 붙어 있고 잠기지 않은 폰 연결 수 */
   openClients(): number {
-    return [...this.clients].filter((c) => c.readyState === WebSocket.OPEN && !c._missed && !this.locked(c._dev, c._k)).length
+    return [...this.clients].filter((c) => c.readyState === WebSocket.OPEN && !c._mac && !c._missed && !this.locked(c._dev, c._k)).length
   }
 
   /** 이 기기의 연결이 지금 잠겨 있는가 */
@@ -710,6 +750,7 @@ export class RemoteServer {
       return this.reply(res, req, a.ok ? 200 : 401, shell.body, shell.type, l.chosen ? { 'Set-Cookie': langCookie(l.setting, this.secure(req)) } : {})
     }
     if (!a.ok) return this.json(res, req, 401, { error: 'unauthorized' })
+    if (this.o.devices?.isMac(a.device) && !macHttp(method, url.pathname)) return this.json(res, req, 403, { error: 'mac-scope' })
     if (method === 'GET' && url.pathname === '/api/status') {
       const d = a.device ? this.o.devices?.list().find((x) => x.id === a.device) : undefined
       return this.json(res, req, 200, { ok: true, devices: this.clients.size, v: ASSET_VERSION, lang: this.langOf(req).setting, mode: this.o.policy ? (this.policy.tls ? 'self' : 'tailscale') : 'tailscale', urls: this.status().addresses.map((x) => x.url), device: d ? { id: d.id, name: d.name } : null })
@@ -732,7 +773,7 @@ export class RemoteServer {
     if (method === 'GET' && url.pathname === '/api/perms/history' && this.o.permHistory) return this.json(res, req, 200, { items: this.o.permHistory() })
     if (locked && method === 'GET' && url.pathname === '/api/push/pending' && this.o.push) return this.json(res, req, 200, this.o.lock!.gate.push(this.o.push.pending()))
     if (method === 'POST' && url.pathname === '/api/voice' && this.o.voice) return this.onVoice(req, res, ip)
-    if (this.o.push && url.pathname.startsWith('/api/push/')) return this.onPush(req, res, url)
+    if (this.o.push && url.pathname.startsWith('/api/push/')) return this.onPush(req, res, url, a.device)
     if (this.o.widget && url.pathname.startsWith('/api/widget/')) return this.onWidgetDevice(req, res, url, a.device)
     if (url.pathname.startsWith('/api/image/')) return handleImage(media)
     if (this.o.attach && (url.pathname === '/api/attach' || url.pathname.startsWith('/api/attach/'))) return handleAttach(this.o.attach, { ...this.uploadCtx(req, res, ip, url), raw: media.raw })
@@ -822,10 +863,10 @@ export class RemoteServer {
   }
 
   /** 폰 승인 알림 경로: 인증은 위에서 통과했다. POST는 Origin·본문 크기를 여기서 검사한다 */
-  private onPush(req: IncomingMessage, res: ServerResponse, url: URL): void {
+  private onPush(req: IncomingMessage, res: ServerResponse, url: URL, device: string | undefined): void {
     const method = req.method ?? 'GET'
     const run = (body: unknown) =>
-      pushRoute(this.o.push!, method, url.pathname, body).then(
+      pushRoute(this.o.push!, method, url.pathname, body, { device, iphone: /iPhone/.test(req.headers['user-agent'] ?? '') }).then(
         (r) => this.json(res, req, 200, r),
         (e) => this.json(res, req, (e as Error).message === 'not found' ? 404 : (e as Error).message === 'too fast' ? 429 : 400, { error: String((e as Error).message).slice(0, 80) })
       )
@@ -943,19 +984,20 @@ export class RemoteServer {
     if (!this.checkOrigin(req)) return this.json(res, req, 403, { error: 'bad origin' })
     if (this.globalLocked(req, res, ctx)) return
     this.readJson(req, res, (j) => {
+      const made = this.o.pairing!.active()?.kind
       if (!this.o.pairing!.consume(j.code)) {
         this.fail(ip)
         ctx.note = 'bad pair code'
         return this.json(res, req, 401, { error: 'bad code', message: '짝 코드가 틀렸거나 만료됐어요. 맥의 마에로에서 새 코드를 만들어 주세요' })
       }
       this.passed(ip)
-      const { device, token } = this.o.devices!.add(j.name, ip)
+      const { device, token } = this.o.devices!.add(j.name, ip, made === 'mac' || j.kind === 'mac' ? 'mac' : 'phone')
       ctx.device = device.id
       ctx.note = 'paired'
       this.o.onPaired?.(device)
       this.o.onChange?.()
       // 토큰은 폰 앱도 받아 둔다: 주소가 바뀌면(.local ↔ IP) 쿠키가 따라가지 않으므로 #d= 조각으로 넘긴다
-      this.json(res, req, 200, { ok: true, device: { id: device.id, name: device.name }, token }, { 'Set-Cookie': this.devCookie(req, token, DEV_MAX_AGE) })
+      this.json(res, req, 200, { ok: true, device: { id: device.id, name: device.name }, token, ...(this.o.info ? { name: this.o.info().name } : {}) }, { 'Set-Cookie': this.devCookie(req, token, DEV_MAX_AGE) })
     })
   }
 
@@ -1080,6 +1122,7 @@ export class RemoteServer {
     ws._srv = srv
     ws._lang = lang
     ws._dev = device
+    ws._mac = this.o.devices?.isMac(device)
     ws._k = k
     ws._n = ++this.count
     ws._at = Date.now()
@@ -1104,9 +1147,11 @@ export class RemoteServer {
       quitting = true
       this.o.conv?.drop(viewer)
       this.o.views?.drop(viewer)
+      this.o.mac?.drop(viewer)
       quitting = false
     }
     ws._quit = quit
+    ws._ungrant = () => this.o.mac?.drop(viewer)
     ws.on('close', (code) => {
       this.o.linkLog?.write({ ev: 'close', c: ws._n!, why: ws._why ?? 'phone', code, secs: Math.round((Date.now() - ws._at!) / 1000), front: ws._seen ?? null, missed: ws._missed ?? 0 })
       quit()
@@ -1121,7 +1166,7 @@ export class RemoteServer {
     })
     ws.on('message', async (data, isBinary) => {
       ws._missed = 0 // 큰 파일 뒤에 핑의 답이 밀려도 말하는 폰은 살아 있다
-      if (isBinary) return shut() ? undefined : this.o.conv?.audio(viewer, data as Buffer)
+      if (isBinary) return shut() || ws._mac ? undefined : this.o.conv?.audio(viewer, data as Buffer)
       let id: unknown, m: unknown, a: unknown
       try {
         ;({ id, m, a } = JSON.parse(data.toString()))
@@ -1135,6 +1180,25 @@ export class RemoteServer {
       try {
         const no = (peer && (await peerBlock(peer, m, args))) || (isApproval(m, args) && this.o.approvalBlock?.())
         if (no) return send({ err: wire(lang, no), code: 'same-mac' })
+        if (ws._mac) {
+          checkMacRpc(m, args, (what) => this.granted(device, what))
+          // 위험한 허용은 켜 준 맥에서만. 거부는 언제나 된다. 여기서 call까지 기다리는 자리가 없어 카드가 바뀌지 않는다
+          if (m === 'perm.respond' && args[1] !== 'deny' && !this.granted(device, 'approve') && (typeof args[0] !== 'string' || this.risk(args[0]))) throw new MacApproveError()
+          const what = grantOf(m)
+          if (what && this.o.mac) {
+            const r = await this.o.mac.handle(viewer, { device: device!, name: this.o.devices?.list().find((d) => d.id === device)?.name ?? '' }, m, args)
+            // 읽는 사이 껐거나 끊었으면 주지 않는다
+            if (!this.granted(device, what) || ws.readyState !== WebSocket.OPEN) {
+              this.o.mac.drop(viewer)
+              throw new MacGrantError()
+            }
+            return send({ r: r ?? null })
+          }
+          if (m === 'device.leave' && this.o.leave) {
+            // 답이 나간 뒤에 끊는다. 그사이 끊겼어도 등록은 지운다
+            return ws.send(JSON.stringify({ id, r: true }), () => this.o.leave!(device!))
+          }
+        }
         if (m === 'ui.visible') ws._seen = args[0] === true
         // 끊긴 이유 기록은 잠겨 있어도 받는다 (숫자와 정해 둔 낱말뿐)
         if (m === 'ui.link') {
@@ -1151,18 +1215,20 @@ export class RemoteServer {
           return send({ r: null })
         }
         if (shut()) lk!.gate.check(m)
+        if (m === 'server.info' && this.o.info) return send({ r: this.o.info(ws._mac ? device : undefined) })
         if (m.startsWith('conv.') && this.o.conv) return send({ r: localizeResult(lang, m, this.o.conv.handle(viewer, m, args)) ?? null })
         if (m === 'ui.visible' && this.o.views) return send({ r: this.o.views.handle(viewer, args) })
         const key = device ?? SHARED_KEY
         if (lk?.store.enabled(key)) args = lk.gate.guard(m, args, shut(), (ref, proof) => lk.store.spend(key, ref, proof))
-        const r = await this.o.call(m, args, () => !shut())
+        const r = await this.o.call(m, args, () => !shut(), ws._mac ? device : undefined)
         // 기다리는 사이 잠겼을 수 있으니 보내기 직전에 다시 본다
         if (shut()) lk!.gate.check(m)
+        if (ws._mac) return send({ r: localizeResult(lang, m, macResult(m, r, this.risk)) ?? null })
         const masked = !!lk?.store.enabled(key) && shut()
         send({ r: localizeResult(lang, m, lk?.store.enabled(key) ? lk.gate.result(m, r, masked) : r, masked) ?? null })
       } catch (e) {
         const err = wire(lang, String((e as Error)?.message ?? e)).slice(0, 300)
-        send(e instanceof LockError || e instanceof SecretGone || e instanceof SendUnsure ? { err, code: e.code } : { err })
+        send(e instanceof LockError || e instanceof SecretGone || e instanceof SendUnsure || e instanceof MacScopeError || e instanceof MacGrantError || e instanceof MacApproveError || e instanceof MacFileError ? { err, code: e.code } : { err })
       }
     })
   }

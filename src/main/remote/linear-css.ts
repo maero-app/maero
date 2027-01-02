@@ -9,7 +9,7 @@ html,body{font-size:var(--fs-callout);letter-spacing:-.005em;-webkit-font-smooth
 symbol *{vector-effect:non-scaling-stroke}
 .gx{stroke-width:1.5}
 .g-acc{stroke:var(--acc)}
-/* 에이전트 글자(shared/agent-marks.ts): 바탕 없이 에이전트 색으로 채운다. 실행 중에는 글자를 돌리지 않고 바깥 링만 두른다 */
+/* 에이전트 로고·글자(shared/agent-marks.ts): 바탕 없이 에이전트 색으로 채운다. 실행 중에는 돌리지 않고 바깥 링만 두른다 */
 .logo{fill:currentColor;stroke:none}
 .mark.av,.row.child .mark.av,.who .mark.av{background:transparent;border:0;border-radius:50%}
 .mark.av .icw{width:100%;height:100%;align-items:center;justify-content:center}

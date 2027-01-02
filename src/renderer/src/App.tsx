@@ -21,6 +21,9 @@ import PinPrompt from './components/PinPrompt'
 import ShowCard from './components/ShowCard'
 import { RecentSessions, SessionHistoryDialog } from './components/SessionHistory'
 import StatusBar from './components/StatusBar'
+import MacChatPane from './components/MacChatPane'
+import MacFilesPane from './components/MacFilesPane'
+import MacTermPane from './components/MacTermPane'
 import ConversationBar from './components/ConversationBar'
 import VoiceSetupDialog from './components/VoiceSetupDialog'
 import { getConv, handleConvEvent, setConvState, useConversation } from './lib/conversation'
@@ -31,12 +34,16 @@ import { COMPACT_W } from './lib/pane'
 import type { DragItem } from './lib/paneDrag'
 import type { ConvRow } from './lib/projectRows'
 import { usePanes } from './lib/usePanes'
+import { findMacChat, findMacTool, macData, useMacs } from './lib/useMacs'
 import { answeredUnseen, markRead, markUnread, threadOf } from './lib/unread'
 import { dropDrafts } from './lib/drafts'
 import { pickWorkerTab } from './lib/workerTab'
-import PaneShell, { ChatStrip, TerminalStrip } from './components/PaneShell'
+import PaneShell, { ChatStrip, MacStrip, MacToolStrip, TerminalStrip } from './components/PaneShell'
 import Workspace from './components/Workspace'
 import CloseConfirm from './components/CloseConfirm'
+import { macKey, parseMacKey, threadOf as macThread } from '@shared/mac-remote'
+import { shownStatus } from '@shared/background'
+import { approvalsOf } from './lib/pendingPerms'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import { Button, IconButton } from './ui/button'
 import { cn } from './lib/cn'
@@ -64,6 +71,8 @@ import { TipProvider } from './ui/tooltip'
 import { AGENT_LOGO, AGENT_NAME, AGENT_TEXT, terminalTitle } from './ui/status'
 import { beginSession, endSession, getState as dictationState, handleVoiceEvent, markStopping, useDictation } from './lib/dictation'
 import type { VoiceErrorCode } from '@shared/types'
+import { DICTATION_ENGINES } from '@shared/dictation'
+import { engineName } from './lib/dictationEngines'
 import { tr, tw, appName, setLanguage, useLang } from './lib/i18n'
 
 type Modal = null | 'new' | 'history' | 'settings' | 'voice' | 'guide'
@@ -154,13 +163,29 @@ export default function App() {
     const ref = (key: string): SavedPane | null => {
       const at = folded.includes(key) ? { folded: true as const } : {}
       const info = rawChats[key]
+      if (parseMacKey(key)) return { kind: 'mac', id: key, ...at }
       if (info) return info.thread ? { kind: info.role === 'orchestrator' ? 'orchestrator' : 'chat', id: info.thread, ...at } : null
       return terms.some((t) => t.session.id === key) ? { kind: 'terminal', id: key, ...at } : null
     }
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(saveLayout(layout, ref, focusKey)))
   }, [restored, layout, folded, focusKey, rawChats, terms])
+  // 상대 맥들. 이 맥의 대화(chats)에 넣지 않는다: 기록, 음성 대화, 작업자, 완료 정리는 chats만 본다
+  const macs = useMacs()
+  const macIds = macs.views.map((v) => v.id).join(' ')
+  const hadMacs = useRef<string[]>([])
+  useEffect(() => {
+    const ids = macIds ? macIds.split(' ') : []
+    const gone = hadMacs.current.filter((id) => !ids.includes(id))
+    hadMacs.current = ids
+    const keys = [...panes.rects.keys()].filter((k) => gone.includes(parseMacKey(k)?.id ?? ''))
+    if (!keys.length) return
+    panes.remove(keys)
+    dropDrafts(keys)
+  }, [macIds])
   /** 도는 일이 있어 끝낼지 묻고 있는 대화나 터미널 */
   const [ending, setEnding] = useState<{ work: ClosingWork; action: string; run(): void } | null>(null)
+  /** 끝낼지 묻는 상대 맥의 터미널 */
+  const [macEnd, setMacEnd] = useState<{ mac: string; run(): void } | null>(null)
   const [modal, setModal] = useState<Modal>(null)
   // 처음 켠 사람에게만 띄우는 화면. 떠 있는 동안에는 앱 화면과 단축키를 열지 않는다
   const [firstRun, setFirstRun] = useState<FirstRunStep | null>(null)
@@ -224,6 +249,8 @@ export default function App() {
       setRestored(true)
     })()
     const offExit = window.api.pty.onExit((id, exit) => setTerms((t) => t.map((x) => (x.session.id === id ? { ...x, exit } : x))))
+    // 연결한 다른 맥이 이 맥에 연 터미널: 목록에만 넣는다 (보던 칸을 바꾸지 않는다)
+    const offOpened = window.api.pty.onOpened((session) => setTerms((t) => (t.some((x) => x.session.id === session.id) ? t : [...t, { session, exit: null }])))
     const last = new Map<string, ChatInfo>()
     const offInfo = window.api.chat.onInfo((info) => {
       if (answeredUnseen(last.get(info.id), info, seenRef.current.includes(info.id))) markUnread(threadOf(info))
@@ -269,7 +296,7 @@ export default function App() {
     const offVoice = window.api.voice.onEvent((ev) => {
       handleVoiceEvent(ev)
       if (ev.type === 'error') dictationError(ev.code, ev.message)
-      // Whisper 모델을 처음 받을 때 진행 토스트 (끝나면 닫는다)
+      // 받아쓰기 모델을 처음 받을 때 진행 토스트 (끝나면 닫는다)
       if (ev.type === 'status' && ev.download !== undefined)
         toast.loading(tr('downloadingTheDictationModel'), { id: 'dictation-model', description: tr('onlyNeededOnce', { message: tw(ev.message) }), duration: Infinity })
       if (ev.type === 'ready' || ev.type === 'stopped') toast.dismiss('dictation-model')
@@ -277,6 +304,7 @@ export default function App() {
     return () => {
       offInfo()
       offExit()
+      offOpened()
       offClosed()
       clearTimeout(closedTimer)
       offAgent()
@@ -359,7 +387,6 @@ export default function App() {
   useEffect(() => window.api.firstRun.onGuide(() => guideRef.current()), [])
   function endFirstRun() {
     setFirstRun(null)
-    // 확인하는 동안 ego lite를 설치했으면 브라우저 설정이 바뀌어 있다
     void window.api.firstRun.done().then(() => window.api.settings.get()).then(setSettings).finally(() => {
       toast(tr('frSeeAgain'), { duration: 10000, action: { label: tr('frGuideShow'), onClick: () => guideRef.current() } })
     })
@@ -472,12 +499,16 @@ export default function App() {
 
   /** 저장해 둔 배치를 되살린다. 닫혀 있는 대화는 다시 연다 (프로세스는 첫 메시지 때 뜬다). 저장한 적이 없으면 최근 대화 둘만 보인다 */
   async function restorePanes(s: AppSettings) {
-    const [live, open] = await Promise.all([window.api.chat.list(), window.api.pty.list()])
+    const [live, open, linked] = await Promise.all([window.api.chat.list(), window.api.pty.list(), window.api.macs.views().catch(() => [])])
     const infos = new Map(live.map((i) => [i.id, i]))
     const saved = parseLayout(localStorage.getItem(LAYOUT_KEY))
     const keys = new Map<string, string>(open.map((t) => [t.id, t.id]))
     for (const i of live) if (!i.parentId && i.thread) keys.set(i.thread, i.id)
     for (const p of savedPanes(saved?.layout ?? null)) {
+      if (p.kind === 'mac') {
+        if (linked.some((v) => v.id === parseMacKey(p.id)?.id)) keys.set(p.id, p.id)
+        continue
+      }
       if (keys.has(p.id) || p.kind === 'terminal') continue
       // 지난 오케스트레이션을 되살리지 않기로 한 설정은 지킨다
       if (p.kind === 'orchestrator' && !s.restore.restoreLastOrchestration) continue
@@ -521,6 +552,8 @@ export default function App() {
 
   /** 대화나 터미널을 정말 끝낸다: 도는 일이 있으면 한 번 묻는다. run은 끝낸 뒤 이어서 할 일까지 한다 */
   async function requestEnd(key: string, action?: string, run?: () => void) {
+    if (findMacTool(macs, key)) return endMacTool(key)
+    if (parseMacKey(key)) return endMacChat(key)
     const term = terms.find((t) => t.session.id === key)
     let work: ClosingWork | null = null
     const info = chats[key]
@@ -540,6 +573,39 @@ export default function App() {
     const go = run ?? (() => (term ? endTerminal(key) : window.api.chat.close(key)))
     if (work) setEnding({ work, action: action ?? tr(term ? 'endTerminal' : 'endChat'), run: go })
     else go()
+  }
+
+  /** 상대 맥의 터미널을 끝낸다. 안에서 무엇이 도는지 이 맥은 모르므로 늘 한 번 묻는다. 이미 끝났거나 파일이면 칸만 닫는다 */
+  async function endMacTool(key: string) {
+    const at = findMacTool(macs, key)
+    if (!at?.term) return panes.remove([key])
+    setMacEnd({
+      mac: at.mac.name,
+      run: () =>
+        void window.api.macs.termEnd(at.mac.id, at.ref).then(
+          () => panes.remove([key]),
+          (e) => toast.error(tw(ipcMessage(e)))
+        )
+    })
+  }
+
+  /** 상대 맥의 대화를 끝낸다 (상대 맥에서 닫힌다) */
+  async function endMacChat(key: string) {
+    const at = findMacChat(macs, key)
+    const chat = at?.chat
+    if (!at || !chat) return panes.remove([key])
+    const { chats: far } = macData(macs, at.mac.id)
+    const queued = await window.api.macs.queue(at.mac.id, chat.id).catch(() => [])
+    const run = () =>
+      void window.api.macs.close(at.mac.id, chat.id).then(
+        () => (panes.remove([key]), dropDrafts([key])),
+        (e) => toast.error(tw(ipcMessage(e)))
+      )
+    const workers = far.filter((c) => c.parentId === chat.id)
+    const under = [...(chat.background ?? []), ...workers.flatMap((w) => w.background ?? [])]
+    const work: ClosingWork = { replying: chat.status === 'running', workers: workers.filter((w) => w.status === 'running').length, subagents: under.filter((b) => b.kind === 'subagent').length, commands: under.filter((b) => b.kind === 'command').length, queued: queued.length }
+    if (shownStatus(chat, far) === 'running' || shownStatus(chat, far) === 'background' || queued.length) setEnding({ work, action: tr('endChat'), run })
+    else run()
   }
 
   /** 목록의 대화를 지운다 (휴지통으로 옮기고 실행 취소를 보인다). 열려 있으면 먼저 끝낸다 */
@@ -663,6 +729,11 @@ export default function App() {
       ...(h.terminal ? [{ id: `open-${h.key}`, group: tr('openNow'), label: h.title, icon: SquareTerminal, keywords: ['open', 'switch', 'terminal'], run: () => showPane(h.key) }] : []),
       ...(layout ? [{ id: `beside-${h.key}`, group: tr('openNow'), label: `${h.title} › ${tr('openBeside')}`, icon: Columns2, keywords: ['split', 'beside'], run: () => openBeside(h.key) }] : [])
     ]),
+    ...macs.views.flatMap((v) =>
+      macData(macs, v.id)
+        .chats.filter((c) => !c.parentId)
+        .map((c): PaletteItem => ({ id: `mac-${v.id}-${c.id}`, group: v.name, label: `${v.name} › ${c.title}`, icon: AGENT_LOGO[c.agent], iconClass: AGENT_TEXT[c.agent], keywords: ['mac', v.name], run: () => showPane(macKey(v.id, macThread(c))) }))
+    ),
     { id: 'n-claude', group: tr('newWord'), label: tr('newClaudeChat'), icon: AGENT_LOGO.claude, iconClass: 'text-claude', keywords: ['claude', 'chat'], run: () => openNewDialog('chat', 'claude') },
     { id: 'n-codex', group: tr('newWord'), label: tr('newCodexChat'), icon: AGENT_LOGO.codex, iconClass: 'text-codex', keywords: ['codex', 'gpt', 'chat'], run: () => openNewDialog('chat', 'codex') },
     { id: 'n-gemini', group: tr('newWord'), label: tr('newGeminiChat'), icon: AGENT_LOGO.gemini, iconClass: 'text-gemini', keywords: ['gemini', tr('geminiAi'), tr('googleAi'), 'chat'], run: () => openNewDialog('chat', 'gemini') },
@@ -716,7 +787,18 @@ export default function App() {
       shortcut: settings.voiceChat && !noVoice ? <ShortcutKeys id="voice" /> : undefined,
       run: () => talk()
     },
-    { id: 'dictation-words', group: tr('input'), label: tr('editDictationVocabularyWhisper'), icon: FileText, keywords: ['dictation', 'words', 'prompt', tr('vocabulary')], run: () => window.api.voice.openWords() },
+    {
+      id: 'hands-free',
+      group: tr('input'),
+      label: conv.state.handsFree ? tr('turnOffHandsFree') : tr('turnOnHandsFreeControl'),
+      icon: MonitorCog,
+      keywords: ['handsfree', 'hands-free', tr('handsFree'), 'computer', tr('control')],
+      run: () => void window.api.conversation.setHandsFree(!conv.state.handsFree)
+    },
+    ...DICTATION_ENGINES.filter((e) => e !== settings.dictationEngine).map(
+      (e): PaletteItem => ({ id: `dictation-${e}`, group: tr('input'), label: tr('dictSwitchTo', { name: engineName(e) }), icon: Mic, keywords: ['dictation', 'engine', e, tr('startDictation')], run: () => updateSettings({ dictationEngine: e }) })
+    ),
+    { id: 'dictation-words', group: tr('input'), label: tr('editDictationVocabulary'), icon: FileText, keywords: ['dictation', 'words', 'prompt', tr('vocabulary')], run: () => window.api.voice.openWords() },
     { id: 'chats', group: tr('view'), label: showProjects ? tr('hideProjectList') : tr('showProjectList'), icon: PanelLeft, keywords: ['project', 'chat', 'list', tr('project'), tr('chat'), tr('list')], run: () => setShowProjects((v) => !v) },
     { id: 'browser', group: tr('view'), label: showBrowser ? tr('hideBrowser') : tr('showBrowser'), icon: Globe, keywords: ['browser'], run: () => setShowBrowser((v) => !v) }
   ]
@@ -799,7 +881,7 @@ export default function App() {
           />
           <IconButton
             icon={Mic}
-            label={dictation.phase === 'idle' ? tr('startDictationKorean', { v: settings.dictationEngine === 'apple' ? tr('appleOnDevice') : tr('localWhisper') }) : tr('stopDictation')}
+            label={dictation.phase === 'idle' ? tr('startDictationKorean', { v: engineName(settings.dictationEngine) }) : tr('stopDictation')}
             shortcut={<ShortcutKeys id="dictation" />}
             tipSide="left"
             aria-pressed={dictation.phase !== 'idle'}
@@ -872,10 +954,30 @@ export default function App() {
               return (
                 <PaneShell key={key} rect={rect} folded={folded.includes(key)} slot={slotOf(key, rect, info.title)} onFocus={() => panes.focus(key)} strip={<ChatStrip info={info} all={allChats} flat={rect.w > STRIP} onOpen={() => panes.unfold(key)} />}>
                   {info.role === 'orchestrator' || info.bridge ? (
-                    <OrchestratorPane root={info} all={allChats} prependRules={settings.prependRules} onEnd={end} onOpenTerminal={terminalFromChat} />
+                    <OrchestratorPane root={info} all={allChats} prependRules={settings.prependRules} onEnd={end} onOpenTerminal={terminalFromChat} onShow={showPane} />
                   ) : (
                     <ChatPane info={info} prependRules={settings.prependRules} onEnd={end} onOpenTerminal={terminalFromChat} onGeminiLogin={() => void geminiLogin()} />
                   )}
+                </PaneShell>
+              )
+            })}
+            {[...panes.rects].map(([key, rect]) => {
+              const at = findMacChat(macs, key)
+              if (!at) return null
+              const far = macData(macs, at.mac.id)
+              return (
+                <PaneShell key={key} rect={rect} folded={folded.includes(key)} slot={slotOf(key, rect, at.chat ? `${at.mac.name} · ${at.chat.title}` : at.mac.name)} onFocus={() => panes.focus(key)} strip={<MacStrip mac={at.mac.name} info={at.chat} approvals={at.chat && at.mac.state === 'online' ? approvalsOf(at.chat.id, far.chats, far.perms) : 0} flat={rect.w > STRIP} onOpen={() => panes.unfold(key)} />}>
+                  <MacChatPane id={key} mac={at.mac} thread={at.thread} chat={at.chat} onShow={showPane} onEnd={() => void requestEnd(key)} />
+                </PaneShell>
+              )
+            })}
+            {[...panes.rects].map(([key, rect]) => {
+              const at = findMacTool(macs, key)
+              if (!at) return null
+              const title = [at.mac.name, tr(at.kind === 'files' ? 'macFiles' : 'terminal'), at.name].filter(Boolean).join(' · ')
+              return (
+                <PaneShell key={key} rect={rect} folded={folded.includes(key)} slot={slotOf(key, rect, title)} onFocus={() => panes.focus(key)} strip={<MacToolStrip agent={at.term?.agent ?? 'shell'} title={title} flat={rect.w > STRIP} onOpen={() => panes.unfold(key)} />}>
+                  {at.kind === 'files' ? <MacFilesPane mac={at.mac} project={at.ref} name={at.name} /> : <MacTermPane mac={at.mac} term={at.ref} info={at.term} name={at.name} focused={focusKey === key} onEnd={() => void requestEnd(key)} />}
                 </PaneShell>
               )
             })}
@@ -1064,6 +1166,19 @@ export default function App() {
         )}
         {modal === 'guide' && <GuideDialog onClose={closeGuide} />}
         {ending && <CloseConfirm work={ending.work} action={ending.action} onCancel={() => setEnding(null)} onConfirm={() => (setEnding(null), ending.run())} />}
+        <Dialog
+          open={!!macEnd}
+          onOpenChange={(v) => !v && setMacEnd(null)}
+          title={tr('macTermEndTitle')}
+          footer={
+            <>
+              <Button autoFocus onClick={() => setMacEnd(null)}>{tr('cancel')}</Button>
+              <Button variant="danger" onClick={() => (setMacEnd(null), macEnd?.run())}>{tr('endTerminal')}</Button>
+            </>
+          }
+        >
+          <p className="text-base text-fg-muted">{macEnd && tr('macTermEndAsk', { name: macEnd.mac })}</p>
+        </Dialog>
         <CommandPalette
           open={palette}
           onOpenChange={setPalette}

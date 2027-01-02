@@ -97,16 +97,19 @@ export function spanText(ms: number): string {
 export interface RunningJob {
   asr: string
   startedAt: number
+  kind: 'session' | 'hands-free'
   /** 세션 모델이 이 요청을 받았다 (아직이면 앞 일이 끝나기를 기다리는 중) */
   delivered?: boolean
+  /** 핸즈프리가 쓰는 도구 */
+  tool?: string
 }
 
 /** 앞단 메시지에 붙일 진행 상황. 진행 중인 것이 없으면 '' (메시지가 길어지지 않는다) */
 export function progressBlock(jobs: RunningJob[], p: SessionProgress | null, now: number): string {
   if (!jobs.length && !p) return ''
   const lines = jobs.slice(-3).map((j) => {
-    const wait = !j.delivered ? ', 세션이 아직 이 말을 받기 전' : ''
-    return `- 맡긴 말: ${dataLine(j.asr, 120)} (${spanText(now - j.startedAt)} 지남${wait})`
+    const wait = j.kind === 'session' && !j.delivered ? ', 세션이 아직 이 말을 받기 전' : ''
+    return `- 맡긴 말: ${dataLine(j.asr, 120)} (${spanText(now - j.startedAt)} 지남${wait}${j.kind === 'hands-free' ? `, 맥 앱 조작${j.tool ? ` ${dataLine(j.tool, 40)}` : ''}` : ''})`
   })
   if (!jobs.length) lines.push('- 음성으로 맡긴 일은 아니지만 세션이 작업 중')
   if (p) {

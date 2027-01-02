@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Columns2, Ellipsis, Folder, FolderInput, FolderOpen, FolderPlus, FolderX, ListX, MessagesSquare, Network, Pencil, Pin, PinOff, Plus, Search, Settings2, ShieldAlert, Square, SquareX, Star, StarOff, Trash2, X } from 'lucide-react'
+import { Laptop, ChevronDown, ChevronRight, Columns2, Ellipsis, Folder, FolderInput, FolderOpen, FolderPlus, FolderX, ListX, MessagesSquare, Network, Pencil, Pin, PinOff, Plus, Search, Settings2, ShieldAlert, Square, SquareX, Star, StarOff, Trash2, X } from 'lucide-react'
 import { toast } from '../lib/toast'
 import { GENERAL_NAME, GENERAL_PLACE, profileLabel, type MoveResult, type ProjectInfo, type ProjectPatch, type ProjectResult } from '@shared/projects'
 import type { ChatInfo, FavoriteResult, SessionSummary, SpawnResult } from '@shared/types'
@@ -10,12 +10,14 @@ import { approvalsOf, usePendingPerms } from '../lib/pendingPerms'
 import { convRows, groupRows, type ConvRow } from '../lib/projectRows'
 import { useUnread } from '../lib/unread'
 import { useChatLogs } from '../lib/useChatLogs'
+import { useMacs } from '../lib/useMacs'
 import { useProjects } from '../lib/useProjects'
 import { Button, IconButton } from '../ui/button'
 import { Input } from '../ui/form'
 import { Kbd, ShortcutKeys } from '../ui/kbd'
 import { ActionItems, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, RightClickMenu, type MenuAction } from '../ui/menu'
 import { AGENT_NAME, AgentMark, StatusBadge, terminalTitle } from '../ui/status'
+import MacList from './MacList'
 import { MoveDialog, NewProjectDialog, ProjectSettingsDialog } from './ProjectDialogs'
 import { RenameDialog } from './RenameDialog'
 import { tr, tw, locale } from '../lib/i18n'
@@ -98,6 +100,7 @@ const RowMenu = ({ groups }: { groups: MenuAction[][] }) => (
 export default function ChatListPanel({ chats, history, baseDir, terminals, currentId, shownIds, onOpen, onShow, onEnd, onDelete, onNew, onClose, reveal, onPalette }: Props) {
   const { projects, problem } = useProjects()
   const list = useChatLogs(projects)
+  const { views: macs } = useMacs()
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(loadOpen)
   const [more, setMore] = useState<Record<string, number>>({})
@@ -201,13 +204,14 @@ export default function ChatListPanel({ chats, history, baseDir, terminals, curr
             className={cn('min-w-0 flex-1 py-1.5 pr-2 text-left', where ? 'pl-2' : 'pl-6')}
           >
             <span className="flex items-center gap-2">
-              <AgentMark agent={r.agent} />
+              <AgentMark agent={r.agent} named />
               <span className={cn('min-w-0 flex-1 truncate text-base', fresh && 'font-semibold')}>{r.title}</span>
               <span className="shrink-0 text-xs text-fg-faint">{when(r.updatedAt)}</span>
             </span>
             <span className="mt-0.5 flex items-center gap-1.5 pl-5.5 text-sm text-fg-faint">
               {r.kind === 'orchestrator' && <Network size={14} strokeWidth={1.5} className="shrink-0" aria-label={tr('orchestration')} />}
               {where && <span className="max-w-28 shrink-0 truncate text-fg-muted">{where}</span>}
+              {r.from && <span data-work-from className="min-w-0 max-w-40 shrink-0 truncate text-fg-muted">{tr('macWorkFrom', { name: r.from })}</span>}
               <span className="min-w-0 flex-1 truncate">{sub}</span>
               {r.profile !== 'default' && <span className="max-w-20 shrink-0 truncate">{r.profile}</span>}
               {asking > 0 && <ApprovalMark n={asking} />}
@@ -363,6 +367,12 @@ export default function ChatListPanel({ chats, history, baseDir, terminals, curr
         </p>
       )}
       <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
+        {macs.length > 0 && (
+          <h3 data-this-mac className="flex h-8 items-center gap-1.5 px-2 text-base font-semibold">
+            <Laptop size={16} strokeWidth={1.5} className="shrink-0 text-fg-muted" aria-hidden />
+            {tr('macThis')}
+          </h3>
+        )}
         {terminals.length > 0 && !searching && (
           <section aria-label={tr('terminals')} className="pb-2">
             <h3 className="px-2 pt-1 pb-0.5 text-xs font-medium text-fg-faint">{tr('terminals')}</h3>
@@ -387,6 +397,7 @@ export default function ChatListPanel({ chats, history, baseDir, terminals, curr
           </section>
         )}
         {nothing && <p className="px-2 py-6 text-center text-sm text-fg-faint">{tr('noMatchingProjectsOrChats')}</p>}
+        <MacList query={query} currentId={currentId} shownIds={shownIds} onShow={onShow} onEnd={onEnd} />
       </div>
       {renaming && <RenameDialog name={renaming.title} onSave={(t) => rename(renaming, t)} onClose={() => setRenaming(null)} />}
       {moving && <MoveDialog title={moving.title} projects={projects} current={projects.some((p) => p.id === moving.projectId) ? moving.projectId! : GENERAL_PLACE} placed={!!moving.placed} onMove={(place) => move(moving, place)} onClose={() => setMoving(null)} />}

@@ -53,7 +53,7 @@ for (const f of files) {
   }
 }
 
-for (const p of ['helpers/Dictation.app/Contents/MacOS/dictation', 'helpers/Voice.app/Contents/MacOS/rvaudio', 'helpers/Voice.app/Contents/MacOS/appleasr', 'helpers/silero_vad.onnx', 'bin/maero-show', 'bin/maero-show.cjs', 'licenses/SUPERTONIC-3-LICENSE.txt', 'licenses/NPM-LICENSES.txt', 'ko.lproj/InfoPlist.strings', 'en.lproj/InfoPlist.strings'])
+for (const p of ['helpers/Dictation.app/Contents/MacOS/dictation', 'helpers/Voice.app/Contents/MacOS/rvaudio', 'helpers/Voice.app/Contents/MacOS/appleasr', 'helpers/silero_vad.onnx', 'helpers/koasr', 'helpers/tinyasr', 'bin/maero-show', 'bin/maero-show.cjs', 'licenses/SUPERTONIC-3-LICENSE.txt', 'licenses/TRANSCRIBE-CPP-LICENSE.txt', 'licenses/GGML-LICENSE.txt', 'licenses/MINIZ-LICENSE.txt', 'licenses/LOBE-ICONS-LICENSE.txt', 'licenses/NPM-LICENSES.txt', 'ko.lproj/InfoPlist.strings', 'en.lproj/InfoPlist.strings'])
   if (!existsSync(join(res, p))) bad(`빠진 파일: ${p}`)
 
 // 새 버전을 확인할 주소: 우리 저장소여야 하고 토큰이 있으면 안 된다
@@ -88,7 +88,7 @@ try {
 }
 
 // 서명 없는 판도 Apple Silicon에서는 실행 파일의 애드혹 서명이 맞아야 켜진다
-for (const p of [exe, join(res, 'helpers/Dictation.app'), join(res, 'helpers/Voice.app'), join(res, 'helpers/Voice.app/Contents/MacOS/appleasr')]) {
+for (const p of [exe, join(res, 'helpers/Dictation.app'), join(res, 'helpers/Voice.app'), join(res, 'helpers/Voice.app/Contents/MacOS/appleasr'), join(res, 'helpers/koasr'), join(res, 'helpers/tinyasr')]) {
   const r = spawnSync('codesign', ['--verify', '--strict', p], { encoding: 'utf8' })
   if (r.status !== 0) bad(`서명이 깨짐: ${r.stderr.trim()}`)
 }

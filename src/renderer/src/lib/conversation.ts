@@ -19,7 +19,7 @@ export interface ConvView {
 }
 
 const MAX = 40
-let view: ConvView = { state: { phase: 'off', targetChatId: null, running: 0 }, entries: [] }
+let view: ConvView = { state: { phase: 'off', handsFree: false, targetChatId: null, running: 0 }, entries: [] }
 const listeners = new Set<() => void>()
 
 function set(next: ConvView) {

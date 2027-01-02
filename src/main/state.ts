@@ -1,4 +1,3 @@
-import { egoBin } from './ego-bin'
 import { canWrite } from './write-guard'
 import { isUntrusted, readSealed, writeSealed } from './sealed'
 import { DATA_DIR, DEFAULT_CWD, STATE_FILE, ensureDir } from './paths'
@@ -9,8 +8,9 @@ import { normalizeShortcuts } from '@shared/shortcuts'
 import type { AppSettings, ChatAgent } from '@shared/types'
 import { acpMap, normalizeAcpAgents } from '@shared/acp-agents'
 import { parsePick, type AccountPick } from '@shared/account'
+import { loadModelDefaults } from '@shared/models'
 import { isLanguageSetting } from '@shared/i18n/core'
-import { DEFAULT_VOICE_FRONT_MODEL, DEFAULT_VOICE_HOTKEY, isHotkeyAccelerator, isVoiceModelName } from '@shared/voice'
+import { DEFAULT_VOICE_EXEC_MODEL, DEFAULT_VOICE_FRONT_MODEL, DEFAULT_VOICE_HOTKEY, isHotkeyAccelerator, isVoiceModelName } from '@shared/voice'
 import type { ModelConsent } from './voice/voice-model'
 import { parseFirstRun, type FirstRunState } from '@shared/first-run'
 
@@ -45,24 +45,21 @@ function parseConsent(v: unknown): ModelConsent | undefined {
 }
 
 const defaults: StateFile = {
-  settings: { language: 'system', phoneLanguage: 'system', prependRules: false, defaultCwd: DEFAULT_CWD, agentBrowser: true, agentComputer: false, browserEngine: 'builtin', dictationEngine: 'whisper', voiceChat: false, voiceFrontModel: DEFAULT_VOICE_FRONT_MODEL, voiceProgress: true, voicePhoneBarge: true, voiceHotkey: DEFAULT_VOICE_HOTKEY, shortcuts: {}, summonOn: true, autoSendQueue: true, macNotify: true, macNotifyKinds: DEFAULT_MAC_NOTIFY_KINDS, autoUpdateCheck: true, zoomFactor: 1, remoteEnabled: false, remote: DEFAULT_REMOTE_CONFIG, autoCloseWorkers: true, autoCloseGraceSec: 120, sessionRetentionDays: 30, graphSplit: 0.42, chatScale: 1, toolDisplay: 'group', autoDeliveryDisplay: 'hidden', settingsApproval: DEFAULT_SETTINGS_APPROVAL, restore: DEFAULT_RESTORE, workerDone: DEFAULT_WORKER_DONE, defaultPrompt: DEFAULT_DEFAULT_PROMPT, acpAgents: acpMap(() => false) },
+  settings: { language: 'system', phoneLanguage: 'system', prependRules: false, defaultCwd: DEFAULT_CWD, agentBrowser: true, agentComputer: false, browserEngine: 'builtin', dictationEngine: 'whisper', voiceChat: false, voiceFrontModel: DEFAULT_VOICE_FRONT_MODEL, voiceExecModel: DEFAULT_VOICE_EXEC_MODEL, voiceProgress: true, voicePhoneBarge: true, voiceHotkey: DEFAULT_VOICE_HOTKEY, shortcuts: {}, summonOn: true, autoSendQueue: true, macNotify: true, macNotifyKinds: DEFAULT_MAC_NOTIFY_KINDS, autoUpdateCheck: true, zoomFactor: 1, remoteEnabled: false, remote: DEFAULT_REMOTE_CONFIG, autoCloseWorkers: true, autoCloseGraceSec: 120, sessionRetentionDays: 30, graphSplit: 0.42, chatScale: 1, toolDisplay: 'group', autoDeliveryDisplay: 'hidden', settingsApproval: DEFAULT_SETTINGS_APPROVAL, restore: DEFAULT_RESTORE, workerDone: DEFAULT_WORKER_DONE, defaultPrompt: DEFAULT_DEFAULT_PROMPT, modelDefaults: {}, acpAgents: acpMap(() => false) },
   active: { claude: 'default', codex: 'default', gemini: 'default', ...acpMap(() => 'default') }
 }
-
-/** 브라우저 엔진의 기본값: ego lite가 설치돼 있으면 그것, 없으면 앱 안의 브라우저 */
-export const defaultBrowserEngine = (installed = !!egoBin()): AppSettings['browserEngine'] => (installed ? 'ego' : 'builtin')
 
 export function loadState(): StateFile {
   try {
     const raw = readSealed(STATE_FILE) as any
     if (raw) {
-      // 앱 밖에서 고친 파일이면 승인 알림 설정과 다른 회사 AI 켜기만 기본값으로 읽는다. 나머지 설정과 원격 접속은 그대로 둔다
-      if (isUntrusted(STATE_FILE) && raw.settings) raw.settings = { ...raw.settings, settingsApproval: undefined, acpAgents: undefined }
+      // 앱 밖에서 고친 파일이면 승인 알림 설정, 다른 회사 AI 켜기, 새 대화 기본 모델만 기본값으로 읽는다. 나머지 설정과 원격 접속은 그대로 둔다
+      if (isUntrusted(STATE_FILE) && raw.settings) raw.settings = { ...raw.settings, settingsApproval: undefined, acpAgents: undefined, modelDefaults: undefined }
       const settings = { ...defaults.settings, ...(raw.settings || {}) }
       if (!isLanguageSetting(raw.settings?.language)) settings.language = 'system'
       if (!isLanguageSetting(raw.settings?.phoneLanguage)) settings.phoneLanguage = 'system'
-      // 고른 적이 없으면 ego lite가 설치돼 있을 때만 그것을 쓴다
-      if (raw.settings?.browserEngine !== 'ego' && raw.settings?.browserEngine !== 'builtin') settings.browserEngine = defaultBrowserEngine()
+      // 저장된 값은 그대로 둔다. 0.1.3까지는 ego lite가 있으면 저절로 'ego'를 저장해서, 직접 고른 것과 가릴 수 없다
+      if (settings.browserEngine !== 'ego') settings.browserEngine = 'builtin'
       // 중첩 정책은 범위 검사를 거쳐 읽는다 (깨진·손댄 값은 안전한 쪽으로)
       settings.settingsApproval = normalizeSettingsApproval(raw.settings?.settingsApproval)
       // 시간 허용과 인증창 정책은 없어졌다: 예전에 저장한 값은 버린다
@@ -72,9 +69,11 @@ export function loadState(): StateFile {
       settings.workerDone = normalizeWorkerDone(raw.settings?.workerDone)
       settings.remote = normalizeRemoteConfig(raw.settings?.remote)
       settings.defaultPrompt = loadDefaultPrompt(raw.settings?.defaultPrompt)
+      settings.modelDefaults = loadModelDefaults(raw.settings?.modelDefaults)
       settings.acpAgents = normalizeAcpAgents(raw.settings?.acpAgents)
       for (const k of ['voiceChat', 'voiceProgress', 'voicePhoneBarge'] as const) if (typeof settings[k] !== 'boolean') settings[k] = defaults.settings[k]
       if (!isVoiceModelName(settings.voiceFrontModel)) settings.voiceFrontModel = DEFAULT_VOICE_FRONT_MODEL
+      if (!isVoiceModelName(settings.voiceExecModel)) settings.voiceExecModel = DEFAULT_VOICE_EXEC_MODEL
       if (!isHotkeyAccelerator(settings.voiceHotkey)) settings.voiceHotkey = DEFAULT_VOICE_HOTKEY
       settings.shortcuts = normalizeShortcuts(raw.settings?.shortcuts, settings.voiceHotkey)
       if (typeof settings.summonOn !== 'boolean') settings.summonOn = true
@@ -103,9 +102,7 @@ export function loadState(): StateFile {
   } catch {
     /* 깨진 파일이면 기본값 사용 */
   }
-  const fresh = structuredClone(defaults)
-  fresh.settings.browserEngine = defaultBrowserEngine()
-  return fresh
+  return structuredClone(defaults)
 }
 
 export function saveState(s: StateFile): void {

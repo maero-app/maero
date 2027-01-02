@@ -14,6 +14,8 @@ import type { AccountNames, ChatAccount } from './account'
 import type { AiChoice, AiState, SwitchAgentResult } from './provider-switch'
 import type { ResourceSnapshot, ResourceWatch } from './resource'
 import type { RendererShortcut, ShortcutOverrides } from './shortcuts'
+import type { SlashList } from './slash-commands'
+import type { DictationEngine, DictationEngineView } from './dictation'
 
 export type AgentKind = ChatAgent | 'shell'
 
@@ -67,8 +69,14 @@ export interface SpawnResult {
   rulesInjected: string
 }
 
-/** 받아쓰기 엔진. whisper=로컬 whisper.cpp(기본), apple=Apple 온디바이스 인식 */
-export type DictationEngine = 'whisper' | 'apple'
+/** 다른 맥이 함께 보는 터미널. size가 있으면 창 크기를 그 맥이 정하고 있다 */
+export interface TermShare {
+  id: string
+  macs: string[]
+  size?: { mac: string; cols: number; rows: number }
+}
+
+export type { DictationEngine, DictationEngineView } from './dictation'
 
 /** 에이전트 브라우저 도구의 엔진 */
 export type BrowserEngine = 'ego' | 'builtin'
@@ -82,7 +90,7 @@ export interface AppSettings {
   defaultCwd: string
   /** 에이전트(채팅·작업자)가 브라우저를 도구(browser_*)로 조작하도록 허용 */
   agentBrowser: boolean
-  /** 에이전트 브라우저 도구의 엔진. ego=ego lite 앱, builtin=내장 브라우저(Electron CDP). 고른 적이 없으면 ego lite가 설치돼 있을 때만 ego */
+  /** 에이전트 브라우저 도구의 엔진. ego=ego lite 앱, builtin=내장 브라우저(Electron CDP). 기본은 builtin이고, ego는 사용자가 고를 때만 쓴다 */
   browserEngine: BrowserEngine
   /** 에이전트가 Mac 네이티브 앱을 화면 제어 엔진(computer_* 도구)으로 조작하도록 허용 (기본 꺼짐) */
   agentComputer: boolean
@@ -92,6 +100,8 @@ export interface AppSettings {
   voiceChat: boolean
   /** 음성 대화 앞단 모델 (분류·즉답, claude CLI 모델 이름). 요약 모델은 shared/voice.ts voiceSummaryModel */
   voiceFrontModel: string
+  /** 핸즈프리로 맥 앱을 조작하는 모델 */
+  voiceExecModel: string
   /** 맡긴 일이 길어지면 세션이 쓴 중간 글을 한 문장씩 읽는다 */
   voiceProgress: boolean
   /** 폰에서 수화기로 들을 때 말로 끊기 (시험 기능) */
@@ -138,6 +148,8 @@ export interface AppSettings {
   workerDone: WorkerDoneSettings
   /** 새 세션의 세션 규칙 초기값 (shared/default-prompt.ts). 데스크톱 settings:set과 폰 ui.setDefaultPrompt로 바꾼다 */
   defaultPrompt: DefaultPromptSettings
+  /** 새 대화의 AI별 기본 모델·추론 수준 (shared/models.ts newChatSpec). 없는 AI는 내장 기본값. 맥 settings:set과 폰 ui.setModelDefault로 바꾼다 */
+  modelDefaults: ModelDefaults
   /** 다른 회사 AI(뮤즈, 그록 등 shared/acp-agents.ts) 켜기. 모두 기본 꺼짐이고 데스크톱 설정 화면에서만 바꾼다 */
   acpAgents: AcpAgentSettings
 }
@@ -197,16 +209,26 @@ export interface RemoteAddress {
   url: string
 }
 
-/** 짝 맺은 폰 (토큰 원문·해시는 없다) */
+export type DeviceKind = 'phone' | 'mac'
+/** 짝 맺은 폰이나 다른 맥 (토큰 원문·해시는 없다) */
 export interface RemoteDevice {
   id: string
   name: string
   createdAt: number
   lastSeenAt: number
   lastIp: string
+  /** 다른 맥의 마에로다. 없으면 폰 */
+  kind?: 'mac'
+  /** 이 맥의 사용자가 켜 준 것 (맥에만). 없으면 꺼져 있다 */
+  files?: true
+  terminal?: true
+  work?: true
+  approve?: true
   /** 지금 연결이 열려 있다 (목록 조회 때만 채운다) */
   connected?: boolean
 }
+/** 다른 맥에 따로 켜 주는 권한. approve: 위험한 승인도 그 맥에서 허용한다 */
+export type MacGrant = 'files' | 'terminal' | 'work' | 'approve'
 
 /** "폰 연결" 1회용 짝 코드 (5분). 데스크톱 화면에만 보인다 */
 export interface RemotePairing {
@@ -244,8 +266,10 @@ export interface RemoteStatus {
   running: boolean
   port: number
   addresses: RemoteAddress[]
-  /** 지금 연결된 기기 수 */
+  /** 지금 연결된 폰 수 */
   devices: number
+  /** 지금 연결된 다른 맥 수 */
+  macs: number
   error?: string
   /** 폰 승인 알림(Web Push) 상태 */
   push?: RemotePushStatus
@@ -261,10 +285,18 @@ export interface RemoteStatus {
   mdnsHost?: string
   /** CA 받기 페이지 주소 (LAN 전용 HTTP) */
   bootstrap: string[]
-  /** 살아 있는 짝 코드의 만료 시각 */
+  /** 살아 있는 폰 짝 코드의 만료 시각 */
   pairingExpiresAt: number | null
+  /** 살아 있는 "다른 맥 연결" 링크의 만료 시각 */
+  macLinkExpiresAt: number | null
   /** 실패가 많아 새 로그인·짝 맺기가 잠긴 상태 */
   locked: boolean
+}
+
+/** 아이폰 앱 알림 키의 상태와 등록 결과. id=키 ID나 팀 ID의 모양이 틀림, file=키 파일이 아님 */
+export interface AppPushKeyResult {
+  on: boolean
+  error?: 'id' | 'file' | 'keychain'
 }
 
 export interface RemotePushStatus {
@@ -374,6 +406,9 @@ export interface ChatOpenRequest {
   useDefaultPrompt?: boolean
 }
 
+/** 명령을 멈추고 지금 계정 바꾸기의 답 */
+export type MoveNowResult = { ok: true } | { ok: false; reason: string }
+
 export interface ChatInfo {
   id: string
   agent: ChatAgent
@@ -411,10 +446,22 @@ export interface ChatInfo {
   account?: ChatAccount
   /** 다음 메시지를 보낼 때 옮겨 갈 계정 (옮길 일이 없으면 칸이 없다). 저장하지 않고 고른 계정에서 셈한다 */
   nextAccount?: string
+  /** 지금 계정은 한도가 찼고 뒤에서 도는 명령 때문에 아직 못 옮긴다: 보낸 메시지는 대기열에서 기다린다. 저장하지 않는다 (chat.ts holding) */
+  accountHold?: true
   /** 사용자가 고른, 아직 바뀌지 않은 AI (하던 턴이나 백그라운드 명령이 끝나면 바뀐다. 없으면 칸이 없다). shared/provider-switch.ts */
   nextAgent?: ChatAgent
   /** AI를 바꾼 뒤 아직 메시지를 보내지 않았다: 화면에 대기로 보인다 (shared/background.ts shownStatus) */
   fresh?: true
+  /** 다른 맥의 AI가 맡긴 대화면 그 맥의 이름 (work-in.ts) */
+  from?: string
+  /** 다른 맥이 연 대화면 그 기기의 id. 그 기기에 위험한 승인을 켜 주지 않았으면 "자동"까지만 돈다. 사용자가 이 맥이나 폰에서 "권한 무시"를 고르면 지운다 */
+  via?: string
+  /**
+   * 지금 하는 일에 말을 보탠 다른 맥들의 기기 id. 위험한 승인을 켜 주지 않은 기기가 하나라도 있으면 "자동"까지만 돈다.
+   * 마에로를 조작한 AI가 보낸 글이면 'ai:<보낸 대화의 모드>'가 들어가고, 그 모드보다 높게 돌지 않는다.
+   * 이 맥이나 폰의 말로 새 턴이 시작되면 지운다 (chat.ts heard). 폰에는 보내지 않는다
+   */
+  said?: string[]
   /** 사용자가 정한 소속 (프로젝트 id나 'general'. 없으면 cwd로 계산). 목록에 보이는 자리만 정한다. 폰에는 보내지 않는다 */
   place?: string
   /** 속한 프로젝트. 폰에 보낼 때만 채운다 (폰에는 cwd를 보내지 않는다) */
@@ -429,13 +476,14 @@ export interface ChatInfo {
 
 /**
  * 도는 턴이 지금 하는 일. CLI의 실제 신호로만 정하고, 모르면 working이다. 시각은 모두 메인이 잰 값이고 초는 화면이 센다.
- * worker·subagent: 끝나기를 기다리는 중, switching: 계정을 옮기느라 메시지를 아직 보내지 않았다
+ * worker·subagent: 끝나기를 기다리는 중, switching: 계정을 옮기느라 메시지를 아직 보내지 않았다,
+ * compacting: 대화가 길어져 CLI가 앞 내용을 요약하고 있다 (since부터)
  */
 export interface TurnActivity {
-  kind: 'working' | 'thinking' | 'writing' | 'tool' | 'worker' | 'subagent' | 'approval' | 'switching'
+  kind: 'working' | 'thinking' | 'writing' | 'tool' | 'worker' | 'subagent' | 'approval' | 'switching' | 'compacting'
   /** 턴이 시작된 시각 */
   startedAt: number
-  /** 이 도구(기다리기 포함)가 시작된 시각 */
+  /** 이 도구(기다리기 포함)나 압축이 시작된 시각 */
   since?: number
   /** 도구의 짧은 이름과 한 줄 요약 (명령 전문은 담지 않는다) */
   tool?: string
@@ -573,9 +621,20 @@ export interface SecretUse {
   site: string
   /** 입력칸이 iframe 안이면 그 iframe의 출처 */
   frame?: string
-  /** filled=넣음, blocked=http 등이라 거부, changed=넣기 직전에 주소·칸이 바뀌어 안 넣음, error=오류 */
-  result: 'filled' | 'blocked' | 'changed' | 'error'
+  /** filled=넣음, blocked=http 등이라 거부, site=허용된 사이트가 아니라 거부, changed=넣기 직전에 주소·칸이 바뀌어 안 넣음, error=오류 */
+  result: 'filled' | 'blocked' | 'site' | 'changed' | 'error'
 }
+
+/** 비밀값마다 넣어도 되는 사이트 (설정 › 고급). 값은 없다 */
+export interface SecretSitesState {
+  /** 목록이 앱 밖에서 바뀌었거나 읽을 수 없다: 사용자가 확인할 때까지 어디에도 넣지 않는다 */
+  broken: boolean
+  /** sites가 비었으면 다음에 처음 넣는 사이트에 묶인다 */
+  items: { name: string; sites: string[] }[]
+}
+/** 더하지 못한 까닭. shared=여러 사람이 하위 주소를 나눠 쓰는 도메인 */
+export type SiteProblem = 'name' | 'site' | 'shared' | 'many' | 'broken'
+export type SecretSitesResult = SecretSitesState & { problem?: SiteProblem }
 
 /** 승인 요청: CLI가 스스로 물은 것이거나, 에이전트가 request_user_approval로 부른 것(approval) */
 export interface PermissionRequest {
@@ -663,6 +722,8 @@ export interface QueueItem {
   mode?: ChatMode
   /** 사용자가 직접 쓰지 않은 메시지의 출처 (음성 대화 전달 등). text는 화면에 보일 글이 아니라 모델에 갈 원문이다 */
   source?: MessageSource
+  /** 다른 맥이 보낸 말이면 그 기기의 id (ChatInfo.said). 이 맥과 폰의 말에는 없다 */
+  by?: string[]
   /** sending: 실행 중인 턴에 끼워 넣는 중 (CLI에 썼고 모델이 받았다는 확인을 기다린다). 확인되면 큐에서 빠지고, 못 받았으면 지워져 다시 대기한다 */
   state?: 'sending'
 }
@@ -671,9 +732,11 @@ export interface QueueItem {
  * 사용자 말풍선 자리에 오지만 사용자가 직접 쓰지 않은 메시지의 출처.
  * auto-delivery: 작업자·서브에이전트 완료 자동 전달(자동 깨움 포함) — 화면에서는 숨기거나 작은 시스템 줄로 접는다.
  * voice-handoff: 음성 대화 전달 — 화면에는 사용자 원문 문장만 보인다.
+ * mac-work: 연결한 다른 맥의 AI가 맡긴 일 — 화면에는 출처 표시와 맡긴 글만 보인다.
+ * ai-typed: 마에로를 조작하던 AI가 입력창에 써서 보낸 글 — 화면에는 출처 표시와 보낸 글만 보인다. 사용자의 말로 치지 않는다.
  * 모델 입력은 그대로다 (화면 표시만 바뀐다). 판별은 shared/message-source.ts.
  */
-export type MessageSource = 'auto-delivery' | 'voice-handoff'
+export type MessageSource = 'auto-delivery' | 'voice-handoff' | 'mac-work' | 'ai-typed'
 
 /** 대화 기록에 남는 첨부 정보 (본문 없음) */
 export interface AttachmentRef {
@@ -697,8 +760,8 @@ export interface AttachmentRef {
 export type ChatEvent =
   /** at: 보낸 시각 (epoch ms, ChatSession.emit이 찍는다. 옛 기록에는 없다) */
   /** source: 사용자가 직접 쓰지 않은 메시지의 출처. auto-delivery면 text는 전달 원문, voice-handoff면 text는 사용자 원문 문장(모델에는 전체 전달 글이 간다) */
-  /** sendId: 보낸 쪽이 자기 메시지를 알아보는 id (대기 큐 항목 id와 같다). steered: 돌고 있던 턴에 끼워 넣어 전달됨 */
-  | { type: 'user'; text: string; prepended: boolean; attachments?: AttachmentRef[]; at?: number; source?: MessageSource; sendId?: string; steered?: true }
+  /** sendId: 보낸 쪽이 자기 메시지를 알아보는 id (대기 큐 항목 id와 같다). steered: 돌고 있던 턴에 끼워 넣어 전달됨. command: CLI가 스스로 처리하는 명령(/compact 등)이라 뒤에 오는 글은 답이 아니다 */
+  | { type: 'user'; text: string; prepended: boolean; attachments?: AttachmentRef[]; at?: number; source?: MessageSource; sendId?: string; steered?: true; command?: true }
   | { type: 'text-delta'; msgId: string; key: string; text: string }
   /** at: 답이 끝난 시각 (epoch ms) */
   | { type: 'text'; msgId: string; key: string; text: string; at?: number }
@@ -708,7 +771,10 @@ export type ChatEvent =
   | { type: 'error'; message: string }
   /** cut: "지금 보내기"가 끊은 턴이다. 쓰다 만 글은 답이 아니다 */
   | { type: 'turn-done'; cut?: true }
-  | { type: 'notice'; text: string }
+  /** mark: 대화를 가르는 자리라 얇은 선으로 그린다. clear=여기서부터 새로 시작(AI는 앞 내용을 모른다), compact=앞 내용을 요약함 */
+  | { type: 'notice'; text: string; mark?: ChatMark; at?: number }
+
+export type ChatMark = 'clear' | 'compact'
 
 /** 대화 한 쪽 (오래된 것부터). cursor를 before로 주면 그 앞쪽을 받는다. null이면 대화의 처음이다 */
 export interface ChatPage {
@@ -730,10 +796,10 @@ export type VoiceErrorCode = 'mic-denied' | 'speech-denied' | 'unsupported' | 'f
 
 /** 받아쓰기 사건. partial은 현재 구간 전체(덮어쓰기), final은 확정된 구간 */
 export type VoiceEvent =
-  | { type: 'ready'; engine: 'whisper' | 'analyzer' | 'sfspeech' }
+  | { type: 'ready'; engine: 'whisper' | 'koasr' | 'tinyasr' | 'analyzer' | 'sfspeech' }
   /** 준비 중 안내. download가 있으면 모델 내려받기 진행률(0~1) */
   | { type: 'status'; message: string; download?: number }
-  /** whisper: 말하는 중인지, 인식 대기 조각 수 */
+  /** 조각으로 인식하는 엔진(Apple 말고 모두): 말하는 중인지, 인식 대기 조각 수 */
   | { type: 'activity'; speaking: boolean; pending: number }
   | { type: 'partial'; text: string }
   | { type: 'final'; text: string }
@@ -746,8 +812,8 @@ export type VoiceStartResult = { ok: true } | { ok: false; code: VoiceErrorCode;
 
 export type ConvPhase = 'off' | 'starting' | 'listening' | 'thinking' | 'speaking' | 'running'
 
-/** 앞단이 나눈 길: chat=바로 답, task=활성 세션에 넘김 */
-export type ConvRoute = 'chat' | 'task'
+/** 앞단이 나눈 길: chat=바로 답, task=활성 세션에 넘김, act=맥 앱 조작(핸즈프리) */
+export type ConvRoute = 'chat' | 'task' | 'act'
 
 /** 대화 모드를 쓰는 곳. 한 번에 한 곳만 쓴다 */
 export type ConvSource = 'mac' | 'phone'
@@ -761,6 +827,10 @@ export interface ConvState {
   phase: ConvPhase
   /** 폰에서 켠 대화일 때만 'phone' (맥이면 없음) */
   source?: ConvSource
+  /** 핸즈프리(말로 맥 조작). 저장하지 않는다: 앱을 켤 때마다 꺼진 상태로 시작한다 */
+  handsFree: boolean
+  /** 핸즈프리를 켰지만 앱 조작에 필요한 것이 없다: 무엇이 필요하고 어디서 켜는지 */
+  handsFreeNeed?: string
   /** 지금 맡기면 실제로 갈 세션: 고정한 대화 → 켤 때 보던(또는 넘기기로 고른) 대화 → 가장 최근 오케스트레이터. 없으면 null. 폰 대화면 폰이 연 채팅 */
   targetChatId: string | null
   /** 넘길 세션을 고정한 대화 (맥 대화에만 쓴다) */
@@ -769,7 +839,7 @@ export interface ConvState {
   pinLost?: { title: string; at: number }
   /** 맥 대화 중에 다른 대화를 보고 있다: 이 대화로 넘길지 묻는다. 답하기 전에는 넘기지 않는다 */
   switchAsk?: ConvChat
-  /** 진행 중인 세션 일 수 */
+  /** 진행 중인 세션·핸즈프리 일 수 */
   running: number
   /** 준비 중 안내나 오류 */
   message?: string
@@ -809,11 +879,13 @@ export type ConvEvent =
   /** 사용자 말 (음성 인식 원문 그대로) */
   | { type: 'user'; id: number; text: string }
   /** 앞단이 소리 내어 읽은 대답 */
-  | { type: 'reply'; id: number; text: string; route: ConvRoute | 'stop' }
-  /** 세션 결과: full은 화면에 보이는 원문 전체, summary는 읽어 준 요약 */
-  | { type: 'result'; id: number; source: 'session'; ok: boolean; full: string; summary: string }
+  | { type: 'reply'; id: number; text: string; route: ConvRoute | 'stop' | 'simple' | 'blocked' }
+  /** 세션·핸즈프리 결과: full은 화면에 보이는 원문 전체, summary는 읽어 준 요약 */
+  | { type: 'result'; id: number; source: 'session' | 'hands-free' | 'simple'; ok: boolean; full: string; summary: string }
   /** 오류는 아니지만 알릴 일 (예: 소리로 읽을 수 없어 글로만 답함) */
   | { type: 'notice'; message: string }
+  /** 폰 대화에서 말로 핸즈프리를 켜 달라고 했다: 폰 화면에 켜기 확인을 띄운다 */
+  | { type: 'hands-free-ask' }
   | { type: 'error'; message: string }
 
 export type ConvStartResult = { ok: true } | { ok: false; message: string }
@@ -889,6 +961,8 @@ export interface SessionWorkerRecord {
   sessionRules?: string
   /** 완료를 지휘자에게 전달한 시각. null이면 아직 전달 전(복원 때 다시 전달), 없으면 이 기능 이전 기록(전달한 것으로 본다) */
   notifiedAt?: number | null
+  /** 하던 일에 말을 보탠 다른 맥들 (ChatInfo.said) */
+  said?: string[]
 }
 
 /** Claude Code 내부 Agent(옛 Task) 도구가 띄운 서브에이전트 하나. */
@@ -959,6 +1033,10 @@ export interface SessionRecord {
   /** 즐겨찾기 */
   pinned: boolean
   /** 사용자가 정한 소속 (정한 적이 없으면 칸이 없다) */
+  /** 이 지휘자를 연 다른 맥의 기기 id (ChatInfo.via) */
+  via?: string
+  /** 하던 일에 말을 보탠 다른 맥들 (ChatInfo.said) */
+  said?: string[]
   place?: string
   cwd: string
   lastMessage: string
@@ -1023,6 +1101,12 @@ export interface ChatLogRecord {
   favorite?: true
   /** 사용자가 정한 소속 (정한 적이 없으면 칸이 없다) */
   place?: string
+  /** 다른 맥의 AI가 맡긴 대화면 그 맥의 이름 */
+  from?: string
+  /** 이 대화를 연 다른 맥의 기기 id (ChatInfo.via) */
+  via?: string
+  /** 하던 일에 말을 보탠 다른 맥들 (ChatInfo.said) */
+  said?: string[]
   createdAt: number
   updatedAt: number
   sessionId?: string
@@ -1035,6 +1119,8 @@ export interface ChatLogRecord {
   /** CLI 자체 대화 기록에서 가져온 채팅 (이 기능 이전 기록 백필, chat-import.ts) */
   imported?: boolean
   sessionRules?: string
+  /** 새로 시작·요약한 자리 (없으면 칸이 없다) */
+  marks?: { kind: ChatMark; text: string; at: number }[]
   messages: ChatLogMessage[]
 }
 
@@ -1048,6 +1134,8 @@ export interface ChatLogSummary {
   /** 직접 정한 소속이다 */
   placed?: true
   title: string
+  /** 이 일을 맡긴 다른 맥의 이름 */
+  from?: string
   /** 사용자가 직접 정한 이름이다 (자동 제목이 덮어쓰지 않는다) */
   named?: true
   /** 즐겨찾기 */
@@ -1149,6 +1237,9 @@ export interface AgentModels {
 
 export type AgentModelCatalog = Record<ChatAgent, AgentModels>
 
+/** AI별로 고른 새 대화 기본값. 고르지 않은 것은 칸이 없다 */
+export type ModelDefaults = Partial<Record<'claude' | 'codex' | 'gemini', { model?: string; effort?: string }>>
+
 export interface IdeApi {
   models: {
     /** 지금 쓰는 모델 선택지 (Gemini는 백엔드별: agy면 `agy models` 목록) */
@@ -1180,14 +1271,24 @@ export interface IdeApi {
     regenerate(): Promise<RemoteStatus>
     /** 등록된 폰에 테스트 알림을 보낸다 (내용 없는 알림) */
     pushTest(): Promise<RemoteStatus>
+    /** 아이폰 앱 알림 키(애플 푸시)가 키체인에 있는가. 키 내용은 화면으로 오지 않는다 */
+    appPushKey(): Promise<AppPushKeyResult>
+    /** .p8 파일을 고르게 해서 등록한다. 고르지 않으면 null. keyId를 비우면 파일 이름에서 읽는다 */
+    setAppPushKey(keyId: string, team: string): Promise<AppPushKeyResult | null>
+    removeAppPushKey(): Promise<AppPushKeyResult>
     /** 접속 모드·포트·이름 변경 (main이 형식을 검사하고, 켜져 있으면 다시 띄운다) */
     setConfig(patch: Partial<RemoteConfig>): Promise<RemoteStatus>
     /** "폰 연결": 1회용 짝 코드(5분)와 QR */
     pairStart(): Promise<RemotePairing>
     pairCancel(): Promise<RemoteStatus>
+    /** "다른 맥 연결" 링크를 만들어 클립보드에 넣는다. 링크는 돌려주지 않는다 */
+    macLinkCopy(): Promise<{ expiresAt: number }>
+    macLinkCancel(): Promise<RemoteStatus>
     devices(): Promise<RemoteDevice[]>
     /** 기기 해지 (그 기기 연결도 바로 끊는다) */
     revokeDevice(id: string): Promise<RemoteDevice[]>
+    /** 연결된 맥의 파일 보기·터미널을 켜고 끈다. 터미널을 켤 때는 메인이 Touch ID나 맥 암호를 받는다. 확인하지 못하면 ok가 false다 */
+    grantDevice(id: string, what: MacGrant, on: boolean): Promise<{ ok: boolean; devices: RemoteDevice[] }>
     /** 폰의 Face ID 잠금(채팅 목록)을 모두 해제한다 */
     clearPhoneLock(): Promise<RemoteStatus>
     /** 로컬 CA 지문과 CA 받기 페이지 QR */
@@ -1211,6 +1312,13 @@ export interface IdeApi {
     screen(id: string): Promise<{ tail: string; seq: number } | null>
     onData(cb: (id: string, data: string, seq: number) => void): () => void
     onExit(cb: (id: string, code: number) => void): () => void
+    /** 연결된 다른 맥이 이 맥에 새 터미널을 열었다 */
+    onOpened(cb: (s: SpawnResult) => void): () => void
+    /** 다른 맥이 함께 보는 터미널들 */
+    shared(): Promise<TermShare[]>
+    onShared(cb: (l: TermShare[]) => void): () => void
+    /** 창 크기를 다시 이 맥 화면이 정한다 */
+    takeSize(id: string): void
   }
   rules: {
     get(projectDir: string): Promise<RulesInfo>
@@ -1284,11 +1392,25 @@ export interface IdeApi {
     /** 설정에서 새 키를 받는 동안 전역 단축키와 메뉴 단축키를 멈춘다 */
     recording(on: boolean): void
   }
+  /** AI가 computer_*로 마에로를 조작하는 동안의 잠금 (main/self-guard.ts) */
+  guard: {
+    /** 보호된 부품을 잠그고 비밀값을 가린 뒤 ack로 답한다. drawn: 가린 화면이 그려졌다 */
+    onLock(cb: (id: number) => void): () => void
+    /** 밀린 입력을 다 처리했으면 ack로 답한다 */
+    onSettle(cb: (id: number) => void): () => void
+    onUnlock(cb: () => void): () => void
+    /** 막힌 일. text가 있으면 사용자에게 알린다 */
+    onRefused(cb: (what: string, text: string) => void): () => void
+    /** 막힌 것이 있었고 이제 다 풀렸다 */
+    onFree(cb: () => void): () => void
+    ack(id: number, drawn: boolean): void
+  }
   chat: {
     open(req: ChatOpenRequest): Promise<ChatInfo>
-    send(id: string, text: string, attachments?: AttachmentUpload[], mode?: ChatMode): Promise<void>
+    /** ai: AI가 마에로를 조작하며 쓴 글이 들어 있다 (출처를 더 엄하게 적을 때만 쓴다) */
+    send(id: string, text: string, attachments?: AttachmentUpload[], mode?: ChatMode, ai?: boolean): Promise<void>
     /** 대기 큐에 쌓는다 (실행 중일 때) */
-    enqueue(id: string, text: string, attachments?: AttachmentUpload[], mode?: ChatMode): Promise<void>
+    enqueue(id: string, text: string, attachments?: AttachmentUpload[], mode?: ChatMode, ai?: boolean): Promise<void>
     queue(id: string): Promise<QueueItem[]>
     queueRemove(id: string, itemId: string): void
     /** 에이전트가 만든 이미지를 data URL로 읽는다 (허용 폴더 밖이면 null) */
@@ -1335,10 +1457,14 @@ export interface IdeApi {
     presence(id: string, p: { viewing?: boolean; draft?: boolean; visible?: boolean }): void
     /** 맥 알림을 눌렀다: 이 대화를 화면에 연다 */
     onReveal(cb: (id: string) => void): () => void
+    /** 이 대화의 입력창에서 "/"로 고를 수 있는 명령 (shared/slash-commands.ts) */
+    slash(id: string): Promise<SlashList>
     /** 세션의 모델·추론 수준을 바꾼다 (다음 턴부터. 빈 값=기본) */
     setModel(id: string, model: string, effort: string): Promise<SetModelResult>
     /** 이 대화를 다른 AI로 이어 간다. pending=하던 턴이나 백그라운드 명령이 끝난 뒤 바뀐다 */
     switchAgent(id: string, agent: string, model: string, effort: string): Promise<SwitchAgentResult>
+    /** 뒤에서 도는 명령을 멈추고 고른 계정으로 지금 바꾼다. shown: 사용자에게 멈춘다고 보여 준 것의 id (그 밖의 것이 돌면 거절한다) */
+    moveNow(id: string, shown: string[]): Promise<MoveNowResult>
     /** 바꿔 갈 수 있는 AI와, 지금 고를 수 없는 까닭 */
     aiChoices(): Promise<AiChoice[]>
     /** 이 세션에만 적용되는 규칙을 바꾼다 (다음 턴부터. 빈 글=해제, 10000자 상한) */
@@ -1400,6 +1526,12 @@ export interface IdeApi {
     onModes(cb: (s: ApprovalModeState) => void): () => void
     /** 비밀값 최근 사용 기록 */
     secretUses(limit?: number): Promise<SecretUse[]>
+    /** 비밀값마다 넣어도 되는 사이트. 바꾸는 것은 이 창에서만 된다 */
+    secretSites(): Promise<SecretSitesResult>
+    addSecretSite(name: string, site: string): Promise<SecretSitesResult>
+    removeSecretSite(name: string, site: string): Promise<SecretSitesResult>
+    /** 앱 밖에서 바뀐 목록을 보고 그대로 쓰기로 했다 */
+    trustSecretSites(): Promise<SecretSitesResult>
     /** 처리 안 된 요청 목록 (창을 새로 고친 뒤 복원) */
     pending(): Promise<PermissionRequest[]>
     onRequest(cb: (req: PermissionRequest) => void): () => void
@@ -1445,6 +1577,13 @@ export interface IdeApi {
     onEvent(cb: (ev: VoiceEvent) => void): () => void
     /** 받아쓰기 용어 파일(Whisper initial prompt)을 기본 편집기로 연다 */
     openWords(): void
+    /** 엔진마다 쓸 수 있는지와 모델 내려받기 상태 */
+    engines(): Promise<DictationEngineView[]>
+    installModel(engine: DictationEngine): void
+    cancelModel(engine: DictationEngine): void
+    /** 내려받은 모델을 지운다. 못 지우면 까닭이 상태의 error로 온다 */
+    removeModel(engine: DictationEngine): void
+    onEngines(cb: (v: DictationEngineView[]) => void): () => void
   }
   conversation: {
     /** targetChatId: 일을 넘길 세션(포커스된 채팅). 없으면 main이 가장 최근 오케스트레이터를 고른다 */
@@ -1457,6 +1596,7 @@ export interface IdeApi {
     answerSwitch(chatId: string, move: boolean): Promise<ConvState>
     /** 넘길 세션을 이 대화에 고정한다. null이면 푼다. 열린 최상위 대화만 된다 */
     setPin(chatId: string | null): Promise<ConvState>
+    setHandsFree(on: boolean): Promise<ConvState>
     onEvent(cb: (ev: ConvEvent) => void): () => void
     /** 전역 단축키(기본 Option+Space)가 눌렸다 → 렌더러가 포커스된 채팅을 대상으로 켜고 끈다 */
     onHotkey(cb: () => void): () => void

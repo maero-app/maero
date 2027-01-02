@@ -26,14 +26,15 @@ try {
       // 화면 컴포넌트를 그리는 시험: 라이브러리의 "use client" 표시는 여기서 뜻이 없다
       onLog: (level, log, next) => log.code !== 'MODULE_LEVEL_DIRECTIVE' && next(level, log)
     })
-    await b.write({ file: join(out, f.replace(/\.ts$/, '.mjs')), format: 'esm' })
+    // 데이터 폴더는 파일마다 따로 둔다: 시험 파일은 동시에 돌아서, 함께 쓰면 한 시험이 바꾼 설정(자동 전송 끄기 등)이 다른 시험에 섞인다
+    const home = join(out, `h${files.indexOf(f)}`)
+    await b.write({ file: join(out, f.replace(/\.ts$/, '.mjs')), format: 'esm', banner: `process.env.MAERO_HOME = ${JSON.stringify(home)}` })
   }
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let f; (f = queue.shift()); ) await bundle(f)
   }))
   const r = spawnSync(process.execPath, ['--test', ...files.map((f) => join(out, f.replace(/\.ts$/, '.mjs')))], {
-    stdio: 'inherit',
-    env: { ...process.env, MAERO_HOME: join(out, 'home') }
+    stdio: 'inherit'
   })
   code = r.status ?? 1
 } finally {

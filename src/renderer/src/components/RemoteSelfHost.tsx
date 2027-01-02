@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { FileText, QrCode, ShieldCheck, Trash2, X } from 'lucide-react'
+import { FileText, Monitor, QrCode, ShieldCheck, Trash2, X } from 'lucide-react'
 import { toast } from '../lib/toast'
 import { REMOTE_MODES } from '@shared/remote-config'
 import type { RemoteConfig, RemoteMode } from '@shared/remote-config'
-import type { RemoteAccessEntry, RemoteCaInfo, RemoteDevice, RemotePairing, RemoteStatus } from '@shared/types'
+import type { MacGrant, RemoteAccessEntry, RemoteCaInfo, RemoteDevice, RemotePairing, RemoteStatus } from '@shared/types'
 import { ipcMessage } from '../lib/ipcMessage'
 import { Button } from '../ui/button'
-import { Field, Input, RadioGroup, RadioRow } from '../ui/form'
+import { Field, Input, RadioGroup, RadioRow, Switch } from '../ui/form'
 import { tr, tw, locale } from '../lib/i18n'
 import { clearDraft, getDraft, useDrafts } from '../lib/settingsDrafts'
 import { useInlineConfirm } from './settings/parts'
@@ -81,16 +81,20 @@ export function RemoteModeSection({ st, onStatus }: { st: RemoteStatus; onStatus
   )
 }
 
+const GRANT_ASK = { files: 'macGrantFilesAsk', terminal: 'macGrantTermAsk', work: 'macGrantWorkAsk', approve: 'macGrantApproveAsk' } as const satisfies Record<MacGrant, string>
+
 /** 폰 연결(짝 코드 QR) + 짝 맺은 기기 목록 */
 export function RemotePairSection({ st }: { st: RemoteStatus }) {
   const [pair, setPair] = useState<RemotePairing | null>(null)
   const [left, setLeft] = useState(0)
   const [devices, setDevices] = useState<RemoteDevice[]>([])
   const [ask, confirm] = useInlineConfirm()
+  const [busy, setBusy] = useState(false)
+  const [log, setLog] = useState<RemoteAccessEntry[] | null>(null)
 
   useEffect(() => {
     void window.api.remote.devices().then(setDevices)
-  }, [st.paired, st.devices])
+  }, [st.paired, st.devices, st.macs])
 
   useEffect(() => {
     if (!pair) return
@@ -134,6 +138,23 @@ export function RemotePairSection({ st }: { st: RemoteStatus }) {
     toast.success(tr('disconnected'))
   }
 
+  /** 파일·터미널·일 받기·위험한 승인 켜고 끄기. 파일 말고는 켤 때 main이 Touch ID나 맥 암호로 한 번 더 확인한다 */
+  async function grant(d: RemoteDevice, what: MacGrant, on: boolean) {
+    if (busy) return
+    if (on && !(await confirm(tr(GRANT_ASK[what], { name: d.name }), tr('macGrantOn')))) return
+    // 끄면 도는 일도 멈춘다
+    if (!on && what === 'work' && (await window.api.chat.list()).some((c) => c.from && c.status === 'running') && !(await confirm(tr('macGrantWorkOffAsk', { name: d.name }), tr('macGrantOff')))) return
+    setBusy(true)
+    try {
+      const r = await window.api.remote.grantDevice(d.id, what, on)
+      setDevices(r.devices)
+      if (!r.ok) toast.error(tr('macGrantNotConfirmed'))
+    } catch (e) {
+      toast.error(tw(ipcMessage(e)))
+    }
+    setBusy(false)
+  }
+
   return (
     <section className="space-y-3 border-t border-line-subtle pt-3">
       <div className="flex items-center gap-3">
@@ -150,7 +171,7 @@ export function RemotePairSection({ st }: { st: RemoteStatus }) {
       </div>
       {st.locked && <p className="text-sm text-danger">{tr('newSignInsAndPairing')}</p>}
       {pair && (
-        <div className="flex gap-4 rounded-lg border border-line-subtle bg-elevated p-3">
+        <div data-secret className="flex gap-4 rounded-lg border border-line-subtle bg-elevated p-3">
           <img alt={tr('qrCodeForConnectingA')} className="size-40 shrink-0 rounded-md bg-fg" src={qrSrc(pair.qrSvg)} />
           <div className="min-w-0 flex-1 space-y-2">
             <p className="font-mono text-lg font-semibold tracking-wider text-fg">{pair.code}</p>
@@ -162,16 +183,33 @@ export function RemotePairSection({ st }: { st: RemoteStatus }) {
           </div>
         </div>
       )}
+      {ask}
       {devices.length > 0 ? (
         <ul className="divide-y divide-line-subtle rounded-lg border border-line-subtle">
           {devices.map((d) => (
             <li key={d.id} className="flex items-center gap-3 px-3 py-2">
               <span className={d.connected ? 'size-2 shrink-0 rounded-full bg-success' : 'size-2 shrink-0 rounded-full bg-line-strong'} aria-label={d.connected ? tr('connected') : tr('notConnected')} />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-base text-fg">{d.name}</p>
+                <p className="flex min-w-0 items-center gap-2 text-base text-fg">
+                  <span className="truncate">{d.name}</span>
+                  {d.kind === 'mac' && (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-sm text-fg-muted">
+                      <Monitor size={14} strokeWidth={1.5} aria-hidden />
+                      {tr('macDevice')}
+                    </span>
+                  )}
+                </p>
                 <p className="text-sm text-fg-faint">
                   {tr('lastConnectedAdded', { when: when(d.lastSeenAt), lastIp: d.lastIp, when2: when(d.createdAt) })}
                 </p>
+                {d.kind === 'mac' && (
+                  <div role="group" aria-label={tr('macGrants', { name: d.name })} data-mac-grants={d.id} className="mt-1.5 flex flex-wrap gap-x-5 gap-y-1.5">
+                    <Switch size="sm" checked={!!d.files} onCheckedChange={(v) => void grant(d, 'files', v)} label={tr('macGrantFiles')} />
+                    <Switch size="sm" checked={!!d.terminal} onCheckedChange={(v) => void grant(d, 'terminal', v)} label={tr('terminal')} />
+                    <Switch size="sm" checked={!!d.work} onCheckedChange={(v) => void grant(d, 'work', v)} label={tr('macGrantWork')} />
+                    <Switch size="sm" checked={!!d.approve} onCheckedChange={(v) => void grant(d, 'approve', v)} label={tr('macGrantApprove')} />
+                  </div>
+                )}
               </div>
               <Button size="sm" variant="ghost" icon={Trash2} onClick={() => void revoke(d)}>
                 {tr('disconnect')}
@@ -182,6 +220,12 @@ export function RemotePairSection({ st }: { st: RemoteStatus }) {
       ) : (
         <p className="text-sm text-fg-faint">{tr('noPairedDevices')}</p>
       )}
+      {st.config.mode === 'tailscale' && devices.some((d) => d.kind === 'mac') && (
+        <Button size="sm" icon={FileText} onClick={() => void window.api.remote.accessLog().then(setLog)}>
+          {tr('accessLog')}
+        </Button>
+      )}
+      {log && <AccessLog log={log} />}
     </section>
   )
 }
@@ -216,6 +260,34 @@ export function RemoteCaSection({ st }: { st: RemoteStatus }) {
   )
 }
 
+function AccessLog({ log }: { log: RemoteAccessEntry[] }) {
+  const [names, setNames] = useState<Record<string, string>>({})
+  useEffect(() => void window.api.remote.devices().then((l) => setNames(Object.fromEntries(l.map((d) => [d.id, d.name])))), [log])
+  return (
+    <div className="max-h-48 overflow-auto rounded-lg border border-line-subtle">
+      {log.length === 0 ? (
+        <p className="p-2 text-sm text-fg-faint">{tr('noRecords')}</p>
+      ) : (
+        <table className="w-full font-mono text-xs">
+          <tbody>
+            {log.slice(0, 100).map((e, i) => (
+              <tr key={i} className={e.status >= 400 ? 'text-warning' : 'text-fg-muted'}>
+                <td className="px-2 py-0.5 whitespace-nowrap">{when(e.ts)}</td>
+                <td className="px-2 py-0.5">{e.ip}</td>
+                <td className="px-2 py-0.5">
+                  {e.method} {e.path}
+                </td>
+                <td className="px-2 py-0.5">{e.status}</td>
+                <td className="px-2 py-0.5">{[names[e.device ?? ''] ?? (e.device && tr('device')), e.note && tw(e.note)].filter(Boolean).join(' · ')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
 /** 자체 접속의 최근 접속 기록 */
 export function RemoteAccessLogSection({ st }: { st: RemoteStatus }) {
   const [log, setLog] = useState<RemoteAccessEntry[] | null>(null)
@@ -228,29 +300,7 @@ export function RemoteAccessLogSection({ st }: { st: RemoteStatus }) {
           {tr('accessLog')}
         </Button>
       </div>
-      {log && (
-        <div className="max-h-48 overflow-auto rounded-lg border border-line-subtle">
-          {log.length === 0 ? (
-            <p className="p-2 text-sm text-fg-faint">{tr('noRecords')}</p>
-          ) : (
-            <table className="w-full font-mono text-xs">
-              <tbody>
-                {log.slice(0, 100).map((e, i) => (
-                  <tr key={i} className={e.status >= 400 ? 'text-warning' : 'text-fg-muted'}>
-                    <td className="px-2 py-0.5 whitespace-nowrap">{when(e.ts)}</td>
-                    <td className="px-2 py-0.5">{e.ip}</td>
-                    <td className="px-2 py-0.5">
-                      {e.method} {e.path}
-                    </td>
-                    <td className="px-2 py-0.5">{e.status}</td>
-                    <td className="px-2 py-0.5">{(e.note && tw(e.note)) ?? (e.device ? tr('device') : '')}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
+      {log && <AccessLog log={log} />}
     </section>
   )
 }

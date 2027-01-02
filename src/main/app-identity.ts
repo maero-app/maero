@@ -13,6 +13,7 @@ export interface RunningApp {
   name: string
   bundle: string
   path: string
+  pid: number
 }
 
 const BUNDLE_ID = /^[A-Za-z0-9-]+(\.[A-Za-z0-9_-]+){2,}$/
@@ -28,7 +29,8 @@ export function parseRunning(out: string): RunningApp[] {
     const name = /^"([^"]*)"/.exec(block)?.[1] ?? ''
     const bundle = /bundleID="([^"]+)"/.exec(block)?.[1] ?? ''
     const path = /bundle path="([^"]+)"/.exec(block)?.[1] ?? ''
-    if (bundle) apps.push({ name, bundle, path })
+    const pid = Number(/^\s*pid = (\d+)/m.exec(block)?.[1] ?? 0)
+    if (bundle) apps.push({ name, bundle, path, pid })
   }
   return apps
 }
@@ -36,6 +38,13 @@ export function parseRunning(out: string): RunningApp[] {
 const bundleOf = async (path: string): Promise<string> => {
   const plist = join(path, 'Contents', 'Info.plist')
   return existsSync(plist) ? (await run('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', plist])).trim() : ''
+}
+
+/** 지금 떠 있는 이 앱의 번들 ID. 개발 실행의 번들 ID는 다른 Electron 앱과 같을 수 있어, 같은 번들 ID로 뜬 것이 이 프로세스 하나일 때만 준다 */
+export async function lookupSelf(pid = process.pid, list: () => Promise<string> = () => run('/usr/bin/lsappinfo', ['list'])): Promise<{ bundle: string; alone: boolean } | null> {
+  const all = parseRunning(await list())
+  const me = all.find((a) => a.pid === pid)
+  return me ? { bundle: me.bundle, alone: all.every((a) => a.pid === pid || fold(a.bundle) !== fold(me.bundle)) } : null
 }
 
 /** 맞는 번들 ID 전부. 못 찾으면 빈 배열 (호출 쪽이 거부한다) */

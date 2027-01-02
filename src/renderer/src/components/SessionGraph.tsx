@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from '../lib/toast'
 import { ReactFlow, Background, Controls, Edge, Handle, Node, NodeProps, Position, MarkerType, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Bot, Cable, Check, ChevronDown, ChevronRight, Clock, Eye, EyeOff, RotateCcw, SquareTerminal, Trash2, Wrench } from 'lucide-react'
+import { Bot, Cable, Check, ChevronDown, ChevronRight, Clock, Eye, EyeOff, Monitor, RotateCcw, SquareTerminal, Trash2, Wrench } from 'lucide-react'
+import type { MacWork } from '@shared/mac-work'
 import type { ChatEvent, ChatInfo, ClosedWorkerView, GraphPulse, WorkerNotifyState } from '@shared/types'
 import { cn } from '../lib/cn'
 import { applyToolEvent, dropRunning, expireTools, runningCount, type ToolMap, type ToolState } from '../lib/toolNodes'
-import { closedAsInfo, graphWorkers } from '../lib/graphWorkers'
+import { closedAsInfo, graphWorkers, workAsInfo } from '../lib/graphWorkers'
 import { applySizes, withSizes, type NodeSizes } from '../lib/graphSizes'
 import { commandNodes, layoutSubagents, runningByOwner, runningSubagents, type OwnerPos } from '../lib/subagentNodes'
 import { useSubagents } from '../lib/useSubagents'
@@ -18,6 +19,9 @@ import { tr, useLang } from '../lib/i18n'
 interface Props {
   root: ChatInfo
   workers: ChatInfo[]
+  /** 다른 맥에 맡긴 일. 누르면 그 맥의 대화를 연다 */
+  far?: MacWork[]
+  onFar?(work: MacWork): void
   selected: string | null
   onSelect(id: string | null): void
   /** 닫힌 작업자를 다시 열었을 때 (그 탭을 선택하려고) */
@@ -33,11 +37,11 @@ const HIDE_CLOSED_KEY = 'sessionGraphHideClosed'
 /** 완료된 도구 노드를 남겨 두는 시간(ms) */
 const TOOL_LINGER = 1500
 
-type SessionData = { info: ChatInfo; status: ShownStatus; kind: 'main' | 'worker'; selected: boolean; closed?: boolean; notify?: WorkerNotifyState; busy?: { subagents: number; commands: number } }
+type SessionData = { info: ChatInfo; status: ShownStatus; kind: 'main' | 'worker'; selected: boolean; closed?: boolean; mac?: string; notify?: WorkerNotifyState; busy?: { subagents: number; commands: number } }
 
 /** 세션 노드: 에이전트 점·이름·상태와 제목. 테두리 색이 상태를 나타낸다 */
 function SessionNode({ data }: NodeProps<Node<SessionData>>) {
-  const { info, status, kind, selected, closed, notify, busy } = data
+  const { info, status, kind, selected, closed, mac, notify, busy } = data
   return (
     <div
       className={cn(
@@ -58,6 +62,12 @@ function SessionNode({ data }: NodeProps<Node<SessionData>>) {
         {notify === 'pending' && <Clock size={14} strokeWidth={1.5} className="shrink-0 text-warning" aria-label={tr('waitingToDeliverToThe')} />}
       </div>
       <div className="mt-1 flex items-center gap-2 text-xs text-fg-muted">
+        {mac && (
+          <span data-node-mac className="inline-flex max-w-20 shrink-0 items-center gap-1 text-fg" title={mac}>
+            <Monitor size={12} strokeWidth={1.5} className="shrink-0" aria-hidden />
+            <span className="truncate">{mac}</span>
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate">{kind === 'main' && !info.named ? `${AGENT_NAME[info.agent]}${info.role === 'orchestrator' ? tr('orchestrator2') : ''}` : info.title}</span>
         {!!busy?.subagents && (
           <span className="inline-flex shrink-0 items-center gap-0.5 text-accent" role="img" aria-label={tr('subagentsRunning', { n: busy.subagents })} title={tr('subagentsRunning', { n: busy.subagents })}>
@@ -105,10 +115,11 @@ function ToolNode({ data }: NodeProps<Node<{ name: string; status: ToolState['st
 }
 
 const nodeTypes = { session: SessionNode, bridge: BridgeNode, tool: ToolNode, subagent: SubagentNode, subagentMore: SubagentMoreNode }
+const NO_FAR: MacWork[] = []
 const FIT = { padding: '20px' as const, maxZoom: 1, duration: 0 }
 
 /** 메인, 브리지, 작업자로 이어지는 세션 그래프 (React Flow) */
-export default function SessionGraph({ root, workers: liveWorkers, selected, onSelect, onReopened, height, handle }: Props) {
+export default function SessionGraph({ root, workers: liveWorkers, far = NO_FAR, onFar, selected, onSelect, onReopened, height, handle }: Props) {
   const lang = useLang()
   const [pulses, setPulses] = useState<Record<string, number>>({})
   const [tools, setTools] = useState<ToolMap>(new Map())
@@ -139,7 +150,8 @@ export default function SessionGraph({ root, workers: liveWorkers, selected, onS
     }
   }, [root.id, notifyTick, liveWorkers.length, closedTick])
   const graphItems = useMemo(() => graphWorkers(liveWorkers, closedList, hideClosed), [liveWorkers, closedList, hideClosed])
-  const workers = useMemo(() => graphItems.map((g) => (g.closed ? closedAsInfo(g.view) : g.info)), [graphItems])
+  const local = useMemo(() => graphItems.map((g) => (g.closed ? closedAsInfo(g.view) : g.info)), [graphItems])
+  const workers = useMemo(() => [...local, ...far.map(workAsInfo)], [local, far])
   const closedIds = useMemo(() => new Set(graphItems.filter((g) => g.closed).map((g) => g.id)), [graphItems])
   const closedTotal = closedList.length
   const [menu, setMenu] = useState<{ x: number; y: number; view: ClosedWorkerView } | null>(null)
@@ -249,13 +261,13 @@ export default function SessionGraph({ root, workers: liveWorkers, selected, onS
     const busy = runningByOwner(subList)
     const subLayout = layoutSubagents(subList, ownerPos, subExpanded, toolList.length > 0 ? 380 : 340)
     const nodes: Node[] = [
-      { id: root.id, type: 'session', position: { x: -96, y: 0 }, data: { info: root, status: shownStatus(root, workers), kind: 'main', selected: selected === null, busy: busy.get(root.id) } },
+      { id: root.id, type: 'session', position: { x: -96, y: 0 }, data: { info: root, status: shownStatus(root, local), kind: 'main', selected: selected === null, busy: busy.get(root.id) } },
       { id: bridgeId, type: 'bridge', position: { x: -88, y: 100 }, data: { label: bridgeLabel, busy: runningTools.length > 0 }, selectable: false },
       ...workers.map((w, i) => ({
         id: w.id,
         type: 'session',
         position: { x: startX + i * gap - 96, y: 210 },
-        data: { info: w, status: closedIds.has(w.id) ? w.status : shownStatus(w, []), kind: 'worker', selected: selected === w.id, closed: closedIds.has(w.id), notify: notifyMap[w.id], busy: busy.get(w.id) }
+        data: { info: w, status: closedIds.has(w.id) ? w.status : shownStatus(w, []), kind: 'worker', selected: selected === w.id, closed: closedIds.has(w.id), mac: far.find((x) => x.id === w.id)?.macName, notify: far.find((x) => x.id === w.id)?.notify ?? notifyMap[w.id], busy: busy.get(w.id) }
       })),
       ...toolList.map(([tid, t], i) => ({
         id: `tool:${tid}`,
@@ -306,7 +318,7 @@ export default function SessionGraph({ root, workers: liveWorkers, selected, onS
       })
     ]
     return { nodes, edges }
-  }, [root, workers, closedIds, notifyMap, pulses, selected, tools, subList, subExpanded, subOpen, lang])
+  }, [root, local, workers, far, closedIds, notifyMap, pulses, selected, tools, subList, subExpanded, subOpen, lang])
   const sizedNodes = useMemo(() => withSizes(nodes, sizes), [nodes, sizes])
 
   return (
@@ -377,6 +389,8 @@ export default function SessionGraph({ root, workers: liveWorkers, selected, onS
               return next
             })
           }
+          const away = far.find((w) => w.id === node.id)
+          if (away) return onFar?.(away)
           const cv = closedList.find((c) => c.id === node.id)
           if (cv && closedIds.has(node.id)) return setMenu({ x: e.clientX, y: e.clientY, view: cv })
           setMenu(null)

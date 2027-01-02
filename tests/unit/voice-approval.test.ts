@@ -77,6 +77,7 @@ for (const where of ['mac', 'phone'] as const) {
       claudeBin: claude,
       claudeEnv: () => ({ PATH: process.env.PATH ?? '' }),
       models: () => ({ front: 'fake-front' }),
+      handsFree: null,
       session: chatSessionPort(chats),
       log: () => {},
       tts: fakeTts(),

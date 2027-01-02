@@ -1,9 +1,11 @@
 import { FileText } from 'lucide-react'
 import { isVoiceModelName } from '@shared/voice'
-import { tr } from '../../lib/i18n'
+import { useConversation } from '../../lib/conversation'
+import { tr, tw } from '../../lib/i18n'
 import { useVoiceChat, voiceBlocked } from '../../lib/voiceChat'
 import { Button } from '../../ui/button'
-import { Select, Switch } from '../../ui/form'
+import { Switch } from '../../ui/form'
+import DictationEngines from './DictationEngines'
 import { ShortcutRow, useGlobalTrouble } from './ShortcutsSection'
 import { VoiceModelAction, VoiceModelBody } from '../VoiceModel'
 import { Hint, Setting, TextField, type SectionProps } from './parts'
@@ -14,21 +16,13 @@ const modelProblem = (v: string) => (isVoiceModelName(v) ? null : tr('setModelBa
 export default function VoiceSection({ settings, update }: SectionProps) {
   const trouble = useGlobalTrouble()
   const voice = useVoiceChat()
+  const conv = useConversation().state
   const blocked = voiceBlocked(voice?.support)
   return (
     <>
       <Setting id="dictationEngine" title={tr('setDictationEngine')}>
-        <div className="max-w-60">
-          <Select
-            ariaLabel={tr('setDictationEngine')}
-            value={settings.dictationEngine}
-            onValueChange={(dictationEngine) => void update({ dictationEngine })}
-            options={[
-              { value: 'whisper', label: tr('localWhisper'), hint: tr('defaultWord') },
-              { value: 'apple', label: tr('appleOnDevice') }
-            ]}
-          />
-        </div>
+        <DictationEngines value={settings.dictationEngine} onChange={(dictationEngine) => void update({ dictationEngine })} />
+        <Hint>{tr('setDictationEngineHint')}</Hint>
       </Setting>
       <Setting id="dictationWords" title={tr('setDictationWords')}>
         <Hint>{tr('setDictationWordsHint')}</Hint>
@@ -61,12 +55,22 @@ export default function VoiceSection({ settings, update }: SectionProps) {
       <Setting id="voicePhoneBarge" title={tr('setBarge')}>
         <Switch checked={settings.voicePhoneBarge} onCheckedChange={(v) => void update({ voicePhoneBarge: v })} label={tr('setBargeLabel')} />
       </Setting>
+      <Setting id="handsFree" title={tr('handsFree')}>
+        <Switch checked={conv.handsFree} onCheckedChange={(v) => void window.api.conversation.setHandsFree(v)} label={tr('setHandsFreeLabel')} />
+        <Hint>{tr('handsFreeHint')}</Hint>
+        {conv.handsFreeNeed && (
+          <p className="text-xs text-warning" role="status">
+            {tw(conv.handsFreeNeed)}
+          </p>
+        )}
+      </Setting>
       <Setting id="voiceHotkey" title={tr('setHotkey')}>
         <Hint>{tr('setHotkeyHint')}</Hint>
         <ShortcutRow id="voice" settings={settings} update={update} trouble={trouble('voice')} />
       </Setting>
       <Setting id="voiceModels" title={tr('setVoiceModels')}>
         <TextField id="set-front" draftKey="voiceModels/front" label={tr('setFrontModel')} hint={tr('setFrontModelHint')} value={settings.voiceFrontModel} problem={modelProblem} onSave={(v) => update({ voiceFrontModel: v })} />
+        <TextField id="set-exec" draftKey="voiceModels/exec" label={tr('setExecModel')} value={settings.voiceExecModel} problem={modelProblem} onSave={(v) => update({ voiceExecModel: v })} />
       </Setting>
     </>
   )

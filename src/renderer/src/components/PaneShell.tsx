@@ -81,6 +81,16 @@ export function ChatStrip({ info, all, flat, onOpen }: { info: ChatInfo; all: Ch
   return <Strip agent={info.agent} title={info.title} status={stripStatus(info.status, busy, ran)} approvals={approvalsOf(info.id, all, reqs)} flat={flat} onOpen={onOpen} />
 }
 
+/** 접은 상대 맥 대화의 줄 */
+export function MacStrip({ mac, info, approvals, flat, onOpen }: { mac: string; info?: ChatInfo; approvals: number; flat: boolean; onOpen(): void }) {
+  return <Strip agent={info?.agent ?? 'shell'} title={info ? `${mac} · ${info.title}` : mac} status={info && info.status !== 'idle' ? info.status : null} approvals={approvals} flat={flat} onOpen={onOpen} />
+}
+
+/** 접은 상대 맥 터미널·파일의 줄 */
+export function MacToolStrip({ agent, title, flat, onOpen }: { agent: AgentId; title: string; flat: boolean; onOpen(): void }) {
+  return <Strip agent={agent} title={title} status={null} flat={flat} onOpen={onOpen} />
+}
+
 /** 접은 터미널의 줄. 안에서 무엇이 도는지는 알 수 없으므로 끝난 것만 알린다 */
 export function TerminalStrip({ session, exit, flat, onOpen }: { session: SpawnResult; exit: number | null; flat: boolean; onOpen(): void }) {
   return <Strip agent={session.agent} title={terminalTitle(session)} status={exit === null ? null : exit === 0 ? 'done' : 'failed'} flat={flat} onOpen={onOpen} />

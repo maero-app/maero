@@ -13,7 +13,7 @@ import { tr, tw, locale } from '../lib/i18n'
 /**
  * 내장 브라우저 패널. 실제 페이지는 메인 프로세스의 WebContentsView가 .browser-slot 위에 겹쳐 그린다.
  * 네이티브 뷰가 DOM을 덮으므로, 메뉴나 주소 제안이 열린 동안에는 찍어 둔 정지 그림을 깔고 뷰를 뗀다.
- * 에이전트 엔진이 ego lite(기본)면 에이전트는 ego lite 창에서 일하고, 이 패널은 사용자용 브라우저와 에이전트 조작 기록으로 남는다.
+ * 에이전트 엔진은 기본이 이 내장 브라우저다. 사용자가 ego lite로 바꾸면 에이전트는 ego lite 창에서 일하고, 이 패널은 사용자용 브라우저와 에이전트 조작 기록으로 남는다.
  */
 const ACTION_LABEL: Record<string, string> = {
   get navigate() { return tr('go') },

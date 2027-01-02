@@ -1,11 +1,11 @@
-// 폰 음성 입력(녹음 → 맥 Whisper 변환). 폰이 보낸 녹음을 임시 파일로 쓰고, 16kHz mono WAV로 바꿔
-// 데스크톱 받아쓰기와 같은 Whisper 엔진에 넘긴 뒤 파일을 바로 지운다. 로그에는 길이·소요시간·글자 수와 실패 종류만 남긴다.
+// 폰 음성 입력(녹음 → 맥의 받아쓰기 엔진으로 변환). 폰이 보낸 녹음을 임시 파일로 쓰고, 16kHz mono WAV로 바꿔
+// 데스크톱 받아쓰기와 같은 엔진(설정 › 음성)에 넘긴 뒤 파일을 바로 지운다. 로그에는 길이·소요시간·글자 수와 실패 종류만 남긴다.
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { failureKind } from '../voice/whisper'
+import { failureKind, KeptError } from '../voice/whisper'
 
 export const MAX_AUDIO_BYTES = 4 * 1024 * 1024
 export const MAX_AUDIO_SEC = 75
@@ -116,7 +116,8 @@ export class VoiceTranscriber {
         if (e instanceof VoiceError) throw e
         error = failureKind(e)
         if (error === 'missing-engine') throw new VoiceError(503, error, '맥에 받아쓰기 프로그램(whisper-cpp)이 없어요. 맥 터미널에서 brew install whisper-cpp를 실행해 주세요.')
-        throw new VoiceError(500, 'engine-failed', '맥의 받아쓰기 엔진이 응답하지 않았어요')
+        if (error === 'missing-helper') throw new VoiceError(503, error, '맥의 마에로에 고른 받아쓰기 엔진이 들어 있지 않아요. 맥의 설정 › 음성에서 다른 엔진을 골라 주세요')
+        throw new VoiceError(500, 'engine-failed', e instanceof KeptError ? '맥의 받아쓰기 엔진이 응답하지 않았어요. 녹음은 맥의 마에로 데이터 폴더(dictation-failed)에 남겼어요' : '맥의 받아쓰기 엔진이 응답하지 않았어요')
       }
       chars = text.length
       return { text, audioMs }

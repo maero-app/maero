@@ -46,6 +46,7 @@ function phone(opt: Opt = {}) {
   const body = el('body')
   const calls: [string, Any[]][] = []
   const toasts: string[] = []
+  const asks: Any[] = []
   const store = opt.store ?? {}
   const ctxs: Any[] = []
   const tags: Any[] = []
@@ -143,9 +144,10 @@ function phone(opt: Opt = {}) {
     rpc: async (m: string, a: Any[] = []) => {
       calls.push([m, a])
       if (m === 'conv.start') return opt.reply ? opt.reply(m, a, ++nStart) : { ok: true }
+      if (m === 'conv.handsFree') return a[0] && a[1] !== true ? { ok: false, code: 'confirm' } : { ok: true, handsFree: a[0] }
       return m === 'conv.info' ? { ready: true } : null
     },
-    ws: () => ws, chat: () => ({ id: 'c1', title: '채팅' }), confirm: () => {}, toast: (t: string) => toasts.push(t),
+    ws: () => ws, chat: () => ({ id: 'c1', title: '채팅' }), confirm: (c: Any) => void asks.push(c), toast: (t: string) => toasts.push(t),
     ic: () => el('svg'), before,
     reconnect: () => { reconnects++; ws.readyState = 3; ws = mkWs() }
   }
@@ -171,7 +173,7 @@ function phone(opt: Opt = {}) {
     }
   }
   return {
-    calls, toasts, store, ctxs, tags, track, tracks, pend, run,
+    calls, toasts, asks, store, ctxs, tags, track, tracks, pend, run,
     halt: (state = 'interrupted') => { ctxs[0].state = state; ctxs[0].onstatechange() },
     mute: (on: boolean) => { track.muted = on; if (on) track.onmute() },
     cuts: () => calls.filter((c) => c[0] === 'conv.out' && String(c[1][0]).startsWith('cut')).map((c) => ({ ...c[1][1] })) as Any[],
@@ -194,6 +196,32 @@ const sound = () => {
   return b
 }
 const RECV = [{ label: 'iPhone 스피커', deviceId: 's1' }, { label: '수화기', deviceId: 'r1' }]
+
+test('핸즈프리 스위치: 꺼진 채 보이고, 켤 때 확인을 받고, 말로 켜 달라고 해도 같은 확인을 띄운다', async () => {
+  const p = phone()
+  await p.ready()
+  const sw = () => p.cls('cv-hf').getAttribute('aria-checked')
+  const sent = () => p.calls.filter((c) => c[0] === 'conv.handsFree').map((c) => [...c[1]])
+  assert.equal(sw(), 'false')
+  p.cls('cv-hf').onclick()
+  assert.equal(p.asks.length, 1)
+  assert.deepEqual(sent(), [], '확인 전에는 보내지 않는다')
+  p.asks[0].onOk()
+  await flush()
+  assert.deepEqual(sent(), [[true, true]])
+  assert.equal(sw(), 'true')
+  p.deliver({ k: 'ask-hands-free' })
+  assert.equal(p.asks.length, 1, '이미 켜져 있으면 묻지 않는다')
+  p.cls('cv-hf').onclick()
+  await flush()
+  assert.deepEqual(sent().at(-1), [false, false], '끌 때는 묻지 않는다')
+  assert.equal(sw(), 'false')
+  p.deliver({ k: 'ask-hands-free' })
+  assert.equal(p.asks.length, 2)
+  // 맥이 알린 상태를 따른다
+  p.deliver({ k: 'state', phase: 'listening', handsFree: true })
+  assert.equal(sw(), 'true')
+})
 
 test('답 소리 크기: 말하는 중에도 바로 바뀌고 폰에 남으며, 가장 작아도 소리가 사라지지 않는다', async () => {
   const p = phone()
@@ -555,10 +583,10 @@ test('답을 읽던 중 끊김: 시작 알림은 소리가 다시 난 뒤에 보
 })
 
 test('맥 기록: 소리 끊김은 정해진 값과 숫자만 남는다', () => {
-  const st: ConvState = { phase: 'off', targetChatId: null, running: 0 }
+  const st: ConvState = { phase: 'off', handsFree: false, targetChatId: null, running: 0 }
   const logs: Record<string, unknown>[] = []
   const hub = new ConversationHub({
-    service: { state: () => st, settled: () => new Promise(() => {}), silence: () => true, setPhoneBarge: (on: boolean) => on, start: async () => ({ ok: true }), stop: () => {} },
+    service: { state: () => st, settled: () => new Promise(() => {}), silence: () => true, setPhoneBarge: (on: boolean) => on, setHandsFree: () => st, start: async () => ({ ok: true }), stop: () => {} },
     ready: () => true, chat: () => ({ title: 't' }), log: (r) => void logs.push(r)
   })
   const c: ConvClient = { send: () => {}, buffered: () => 0 }
@@ -576,11 +604,11 @@ test('맥 기록: 소리 끊김은 정해진 값과 숫자만 남는다', () => 
 })
 
 test('맥 기록: 개수·지원 여부·전환 결과만 남고 이름·id·모르는 값은 남지 않는다', () => {
-  const st: ConvState = { phase: 'off', targetChatId: null, running: 0 }
+  const st: ConvState = { phase: 'off', handsFree: false, targetChatId: null, running: 0 }
   const logs: Record<string, unknown>[] = []
   let now = 1000
   const hub = new ConversationHub({
-    service: { state: () => st, settled: () => new Promise(() => {}), silence: () => true, setPhoneBarge: (on: boolean) => on, start: async () => ({ ok: true }), stop: () => {} },
+    service: { state: () => st, settled: () => new Promise(() => {}), silence: () => true, setPhoneBarge: (on: boolean) => on, setHandsFree: () => st, start: async () => ({ ok: true }), stop: () => {} },
     ready: () => true, chat: () => ({ title: 't' }), log: (r) => void logs.push(r), now: () => now
   })
   const c: ConvClient = { send: () => {}, buffered: () => 0 }

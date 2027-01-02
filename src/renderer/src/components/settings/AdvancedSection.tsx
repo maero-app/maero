@@ -2,9 +2,11 @@ import type { WorkerDoneSettings } from '@shared/types'
 import { tr } from '../../lib/i18n'
 import { Button } from '../../ui/button'
 import { Field, Select, Switch } from '../../ui/form'
+import AppPushKey from './AppPushKey'
+import SecretSites from './SecretSites'
 import { Hint, NumberField, Setting, type SectionProps } from './parts'
 
-/** 설정 › 고급: 에이전트 조작 허용, 작업자 전달의 세부 값, 자동 닫기, 맥 권한 */
+/** 설정 › 고급: 에이전트 조작 허용, 비밀값을 넣을 사이트, 작업자 전달의 세부 값, 자동 닫기, 맥 권한 */
 export default function AdvancedSection({ settings, update }: SectionProps) {
   const wd = settings.workerDone
   const setW = (p: Partial<WorkerDoneSettings>) => void update({ workerDone: { ...wd, ...p } })
@@ -20,12 +22,13 @@ export default function AdvancedSection({ settings, update }: SectionProps) {
             value={settings.browserEngine}
             onValueChange={(browserEngine) => void update({ browserEngine })}
             options={[
-              { value: 'ego', label: 'ego lite' },
-              { value: 'builtin', label: tr('builtInBrowser') }
+              { value: 'builtin', label: tr('builtInBrowser'), hint: tr('defaultWord') },
+              { value: 'ego', label: 'ego lite' }
             ]}
           />
         </Field>
       </Setting>
+      <SecretSites />
       <Setting id="autoSend" title={tr('setAutoSend')}>
         <Switch checked={settings.autoSendQueue} onCheckedChange={(v) => void update({ autoSendQueue: v })} label={tr('setAutoSendLabel')} />
         <Hint>{tr('claudeGetsMessagesInThe')}</Hint>
@@ -60,6 +63,7 @@ export default function AdvancedSection({ settings, update }: SectionProps) {
           <Button onClick={() => window.api.openPrivacySettings('speech')}>{tr('speechRecognition')}</Button>
         </div>
       </Setting>
+      <AppPushKey />
     </>
   )
 }

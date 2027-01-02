@@ -126,7 +126,8 @@ export function zoneRect(r: Rect, zone: Zone): Rect {
 
 /** 앱을 다시 켜면 chatId가 바뀌므로 대화는 기록 id(ChatInfo.thread)로 적는다. 터미널은 새로고침에만 살아남는다 */
 export interface SavedPane {
-  kind: 'chat' | 'orchestrator' | 'terminal'
+  /** mac: 상대 맥의 대화. id는 칸 열쇠(shared/mac-remote.ts의 macKey) 그대로다 */
+  kind: 'chat' | 'orchestrator' | 'terminal' | 'mac'
   id: string
   folded?: true
 }
@@ -162,7 +163,7 @@ export function parseLayout(raw: string | null): SavedLayout | null {
       const items = o.items.map((i) => read(i, depth + 1)).filter((i) => i !== null)
       return items.length > 1 ? { dir: o.dir, items } : (items[0] ?? null)
     }
-    if ((o.kind !== 'chat' && o.kind !== 'orchestrator' && o.kind !== 'terminal') || typeof o.id !== 'string' || !o.id || --left < 0) return null
+    if ((o.kind !== 'chat' && o.kind !== 'orchestrator' && o.kind !== 'terminal' && o.kind !== 'mac') || typeof o.id !== 'string' || !o.id || --left < 0) return null
     return { kind: o.kind, id: o.id, ...(o.folded === true ? { folded: true as const } : {}) }
   }
   try {

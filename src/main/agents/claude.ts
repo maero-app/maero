@@ -6,8 +6,10 @@ import { attachmentNote, attachDir } from '../attachments'
 import { READONLY_TOOLS } from '../permission-policy'
 import { guardDenyRules } from '../guard-files'
 import { sameSpec, type ModelSpec } from '@shared/models'
-import type { AttachmentRef, ChatStatus, MessageSource } from '@shared/types'
+import type { AttachmentRef, ChatInfo, ChatStatus, MessageSource } from '@shared/types'
 import type { ApprovalMode } from '@shared/approval-mode'
+import { isLimitText } from '@shared/provider-switch'
+import { isLocalCommand } from '@shared/slash-commands'
 import { ChatSession, contentText, stringify, type SteerMessage } from './base'
 
 /** 승인 모드 → Claude CLI의 권한 모드 */
@@ -16,6 +18,11 @@ const CLI_MODE: Record<ApprovalMode, string> = { bypass: 'bypassPermissions', au
 const LOGIN_FAILED = /not logged in|please run \/login|invalid api key|authentication_(?:error|failed)|oauth token|login (?:has )?expired|\b401\b/i
 /** 이 대화를 이어갈 수 없을 때 CLI가 내는 글 */
 const RESUME_REFUSED = /allow-account-switch|no conversation found|error_during_execution/i
+
+/** 모델이 아니라 CLI가 지어낸 줄인가 (로그인·한도 오류를 답처럼 적어 보낸다) */
+const isSynthetic = (m: any): boolean => !!m.error || m.message?.model === '<synthetic>'
+/** 모델과 상관없이 계정 전체를 막는 한도 */
+const WIDE_LIMITS = new Set(['five_hour', 'seven_day'])
 
 /** priority 'now' + origin human이 도는 일을 백그라운드로 옮기는 첫 버전 (Agent SDK 문서) */
 const NOW_SINCE = [2, 1, 286]
@@ -46,6 +53,8 @@ export class ClaudeSession extends ChatSession {
   static confirmMs = 8000
   /** "지금 보내기"를 CLI가 받을 때까지 기다리는 시간. 셸 명령은 시작하고 3초쯤 지나야 옮겨진다 (실측). 넘으면 턴을 끊는다 */
   static nowMs = 6000
+  /** "권한 무시"에서 낮추라는 요청의 답을 기다리는 시간 */
+  static lowerMs = 8000
   /** 턴을 끊은 뒤, 또는 써 둔 말을 거둬 달라고 한 뒤 기다리는 시간. 넘으면 부른 쪽이 프로세스를 끝내는 길로 간다 */
   static cutMs = 2500
   private curMsg = ''
@@ -57,6 +66,8 @@ export class ClaudeSession extends ChatSession {
   private procRule = ''
   /** 지금 떠 있는 프로세스의 권한 모드 */
   private procMode = ''
+  /** "권한 무시"에서 낮추는 중이라 붙들어 둔 줄들: CLI가 낮췄다고 답한 뒤에 쓴다 (그 전에 읽히면 권한 무시로 돈다) */
+  private held: string[] = []
   /** 지금 떠 있는 프로세스를 띄운 계정 */
   private procProfile = ''
   /** 지금 떠 있는 프로세스가 작업 폴더로 아는 신뢰 폴더. 바뀌었으면 다음 send()에서 다시 띄운다 */
@@ -86,8 +97,21 @@ export class ClaudeSession extends ChatSession {
   private bgTasks = 0
   /** 이 프로세스 안에만 사는 것을 만들었다 (PROCESS_ONLY). --resume으로 되살아난다고 볼 수 없다 */
   private pinned = false
+  /** CLI가 앞 내용을 요약하고 있다. 이때 턴을 끊으면 요약이 버려진다 */
+  private compacting = false
+  /** 도는 턴이 CLI가 스스로 처리하는 명령이다. 끝날 때까지 다른 말을 끼워 넣지 않는다 (/clear가 그 말까지 지우지 않게) */
+  private localTurn = false
+  /** 같은 까닭으로 거푸 실패한 자동 압축은 한 번만 알린다 */
+  private compactError = ''
+  /** 압축이나 명령이 끝나기를 기다리는 쪽 */
+  private settleWaiters: (() => void)[] = []
   /** 바꾼 계정의 첫 턴에 온 오류 글 (login·refused 판단용) */
   private trialErr = ''
+
+  /** 이번 턴에 모델이 답한 적이 있다 (CLI가 지어낸 오류 줄은 세지 않는다) */
+  private answered = false
+  /** 이번 턴에 CLI가 한도 오류를 적어 보냈다 */
+  private limitSaid = false
 
   /** 말하지 않았는데 CLI가 스스로 답하는 중인가. 이때 프로세스를 끝내면 그 답이 끊긴다 */
   get selfTurn(): boolean {
@@ -120,10 +144,64 @@ export class ClaudeSession extends ChatSession {
     if (this.info.status !== 'running') this.track.end()
   }
 
+  /** 압축이나 CLI가 처리하는 명령이 끝날 때까지 기다린다 (도는 턴이 끝나도 풀린다) */
+  settled(): Promise<void> {
+    return this.compacting || this.localTurn ? new Promise((done) => this.settleWaiters.push(done)) : Promise.resolve()
+  }
+
+  private wakeSettled(): void {
+    if (!this.compacting && !this.localTurn) for (const f of this.settleWaiters.splice(0)) f()
+  }
+
+  protected override setStatus(status: ChatStatus, patch: Partial<ChatInfo> = {}): void {
+    if (status !== 'running') this.compacting = this.localTurn = false
+    super.setStatus(status, patch)
+    this.wakeSettled()
+  }
+
+  private setCompacting(on: boolean): void {
+    if (on) this.noteTurn(false)
+    this.compacting = on
+    this.track.compacting(on)
+    this.wakeSettled()
+  }
+
+  /** 압축이 실패했다. 자동 압축의 실패는 CLI가 턴을 이어 가므로 알리기만 한다 */
+  private compactFailed(why: string): void {
+    if (this.info.status === 'stopped' || this.stopping || /abort/i.test(why)) return // 사용자가 멈췄다
+    if (this.compactError === why && !this.localTurn) return
+    this.compactError = why
+    this.emit({ type: 'notice', text: /not enough messages/i.test(why) ? '아직 대화가 짧아 요약할 것이 없습니다.' : '앞 내용을 요약하지 못했습니다. 대화는 그대로 이어집니다.' })
+  }
+
   /** 다음 프로세스부터 쓸 계정 폴더 (기본 프로필은 앱이 물려받은 값, 보통 없음) */
   useProfile(dir: string | undefined): void {
     if (dir) this.opts.env.CLAUDE_CONFIG_DIR = dir
     else delete this.opts.env.CLAUDE_CONFIG_DIR
+  }
+
+  /** CLI가 준 한도 상태. 맨 위 status가 거절이어도 추가 사용량이 덮으면 요청은 된다 (CLI의 형식 설명) */
+  private noteRateLimit(i: any): void {
+    if (typeof i?.status !== 'string') return
+    const refused = i.status === 'rejected' && !/^allowed/.test(String(i.overageStatus ?? ''))
+    if (!refused && !/^allowed|^rejected$/.test(i.status)) return
+    const until = typeof i.resetsAt === 'number' ? i.resetsAt * 1000 : undefined
+    this.opts.account?.limit(this.procProfile, refused ? { ...(until ? { until } : {}), ...(until && WIDE_LIMITS.has(i.rateLimitType) ? { wide: true as const } : {}) } : null)
+  }
+
+  /** 모델이 실제로 답하기 시작했다: 이 계정은 지금 된다 */
+  private noteAnswer(sub: boolean): void {
+    if (sub || this.answered) return
+    this.answered = true
+    this.opts.account?.limit(this.procProfile, null)
+  }
+
+  /** 결과가 한도 오류면 알린다. 글로 가리는 것은 CLI가 오류라고 표시한 글뿐이다: 사용자의 말이나 모델의 답에 같은 글이 있어도 걸리지 않는다 */
+  private noteResult(m: any): void {
+    const { answered, limitSaid } = this
+    this.answered = this.limitSaid = false
+    if (!m.is_error) return
+    if (limitSaid || m.api_error_status === 429 || (!answered && isLimitText(String(m.result ?? '')))) this.opts.account?.limit(this.procProfile, { turn: answered ? 'answered' : 'unanswered' })
   }
 
   private get trial(): boolean {
@@ -151,6 +229,7 @@ export class ClaudeSession extends ChatSession {
   private start(): void {
     const o = this.opts
     this.procMode = this.cliMode
+    this.held = []
     this.procProfile = o.info.profile
     const args = [
       '-p',
@@ -201,6 +280,9 @@ export class ClaudeSession extends ChatSession {
     this.moved.clear()
     this.pinned = false
     this.trialErr = ''
+    this.answered = this.limitSaid = false
+    this.compacting = false
+    this.compactError = ''
     // 모든 도구 호출이 실행 전에 지나는 훅: 보호 파일만 거부한다. 권한 무시에서도 불린다 (실측)
     if (o.guardTool) proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'init', request: { subtype: 'initialize', hooks: { PreToolUse: [{ hookCallbackIds: ['guard'], timeout: 86400 }] } } }) + '\n')
     // 내보낸 옛 프로세스가 뒤늦게 뱉는 줄은 지금 턴의 것이 아니다
@@ -234,10 +316,12 @@ export class ClaudeSession extends ChatSession {
   send(text: string, displayText = text, prepended = false, attachments: AttachmentRef[] = [], source?: MessageSource, sendId?: string): void {
     // 중지 신호를 받고 끝나는 중인 프로세스에 쓰면 글이 사라진다: 떼어 내고 새로 띄운다
     if (this.stopping) this.retire()
-    // 모델·effort·규칙·모드가 바뀌었고 진행 중인 턴이 없으면, 옛 프로세스를 내보내고 같은 세션 id로 새 플래그를 붙여 다시 띄운다
-    if (this.proc && this.proc.exitCode === null && this.info.status !== 'running' && (!sameSpec(this.procSpec, this.spec) || this.procSystem !== this.systemText || this.procRule !== this.rule || this.procMode !== this.cliMode || this.dirsChanged())) this.retire()
+    // 모델·effort·규칙·모드가 바뀌었고 진행 중인 턴이 없으면, 옛 프로세스를 내보내고 같은 세션 id로 새 플래그를 붙여 다시 띄운다.
+    // 모드만 바뀌었고 백그라운드 일이 돌고 있으면 그 일이 끊기지 않게 도는 프로세스의 모드를 바꾼다 (applyMode, 낮출 때는 line이 답을 기다린다)
+    if (this.proc && this.proc.exitCode === null && this.info.status !== 'running' && (!sameSpec(this.procSpec, this.spec) || this.procSystem !== this.systemText || this.procRule !== this.rule || (this.procMode !== this.cliMode && !this.hasTasks) || this.dirsChanged())) this.retire()
     if (!this.proc || this.proc.exitCode !== null) this.start()
-    this.emit({ type: 'user', text: displayText, prepended, attachments: attachments.length ? attachments : undefined, ...(source ? { source } : {}), ...(sendId ? { sendId } : {}) })
+    this.localTurn = isLocalCommand(text)
+    this.emit({ type: 'user', text: displayText, prepended, attachments: attachments.length ? attachments : undefined, ...(source ? { source } : {}), ...(sendId ? { sendId } : {}), ...(this.localTurn ? { command: true as const } : {}) })
     this.setStatus('running')
     this.unconfirmed.set(this.write(text, attachments), { steer: null })
   }
@@ -260,8 +344,33 @@ export class ClaudeSession extends ChatSession {
     }
     content.push({ type: 'text', text: this.outgoing(text + attachmentNote(attachments)) })
     const uuid = randomUUID()
-    this.proc!.stdin!.write(JSON.stringify({ type: 'user', uuid, message: { role: 'user', content }, ...extra }) + '\n')
+    this.line(JSON.stringify({ type: 'user', uuid, message: { role: 'user', content }, ...extra }) + '\n')
     return uuid
+  }
+
+  /** 말과 그 취소를 stdin에 쓴다. 도는 프로세스가 아직 "권한 무시"인데 낮춰야 하면 CLI가 낮췄다고 답할 때까지 붙들어 둔다 */
+  private line(l: string): void {
+    if (this.procMode !== CLI_MODE.bypass || this.cliMode === CLI_MODE.bypass) return void this.proc!.stdin!.write(l)
+    this.held.push(l)
+    if (this.held.length > 1) return
+    this.applyMode()
+    const proc = this.proc
+    setTimeout(() => proc === this.proc && this.held.length && this.cannotLower(), ClaudeSession.lowerMs).unref()
+  }
+
+  private modeSet(mode: string): void {
+    this.procMode = mode
+    if (mode === CLI_MODE.bypass) return
+    for (const l of this.held.splice(0)) this.proc?.stdin?.write(l)
+  }
+
+  /** CLI가 낮추지 못했다: 붙들어 둔 말을 "권한 무시"로 돌리지 않고 프로세스를 끝낸다. 끼운 말은 큐로 돌아가고 다음 말은 낮은 모드로 새로 뜬다 */
+  private cannotLower(): void {
+    this.held = []
+    this.retire()
+    this.emit({ type: 'error', message: '승인 모드를 낮추지 못해 하던 일을 멈췄습니다. 다시 보내 주세요.' })
+    this.emit({ type: 'turn-done' })
+    this.setStatus('failed')
   }
 
   // ── 실행 중 끼워 넣기 ──
@@ -278,7 +387,7 @@ export class ClaudeSession extends ChatSession {
   private get reachable(): boolean {
     return (
       this.info.status === 'running' && !!this.proc && this.proc.exitCode === null && !!this.proc.stdin?.writable && !this.stopping && !this.info.nextAccount && !this.info.nextAgent &&
-      this.lifecycle && sameSpec(this.procSpec, this.spec) && this.procSystem === this.systemText
+      this.lifecycle && !this.localTurn && sameSpec(this.procSpec, this.spec) && this.procSystem === this.systemText
     )
   }
 
@@ -318,7 +427,7 @@ export class ClaudeSession extends ChatSession {
   }
 
   private cancelMessage(uuid: string): void {
-    if (this.proc?.stdin?.writable && !this.stopping) this.proc.stdin.write(JSON.stringify({ type: 'control_request', request_id: `cancel-${uuid}`, request: { subtype: 'cancel_async_message', message_uuid: uuid } }) + '\n')
+    if (this.proc?.stdin?.writable && !this.stopping) this.line(JSON.stringify({ type: 'control_request', request_id: `cancel-${uuid}`, request: { subtype: 'cancel_async_message', message_uuid: uuid } }) + '\n')
   }
 
   /** 프로세스는 두고 도는 턴만 끊는다. 백그라운드 셸 명령은 살지만 백그라운드 서브에이전트는 CLI가 함께 끝낸다 (2.1.354 실측) */
@@ -392,6 +501,7 @@ export class ClaudeSession extends ChatSession {
     this.confirmTimer = setTimeout(() => {
       this.confirmTimer = null
       if (this.info.status !== 'running' || !this.unconfirmed.size) return
+      if (this.compacting) return this.awaitNextTurn(final)
       const lost = [...this.unconfirmed.values()].some((u) => !u.steer)
       this.retire()
       if (lost) this.emit({ type: 'error', message: '메시지가 전달됐는지 확인하지 못했습니다. 다시 보내 주세요.' })
@@ -497,7 +607,11 @@ export class ClaudeSession extends ChatSession {
         this.asks.get(String(m.request_id))?.abort()
         break
       case 'control_response':
-        if (m.response?.subtype === 'success' && String(m.response.request_id).startsWith('mode-')) this.procMode = String(m.response.request_id).slice(5)
+        if (m.response?.subtype === 'success' && m.response.request_id === 'init') this.opts.commands?.(m.response.response?.commands)
+        if (String(m.response?.request_id).startsWith('mode-')) {
+          if (m.response.subtype === 'success') this.modeSet(String(m.response.request_id).slice(5))
+          else if (this.held.length) this.cannotLower()
+        }
         break
       case 'command_lifecycle': {
         const first = !this.lifecycle
@@ -520,6 +634,24 @@ export class ClaudeSession extends ChatSession {
       case 'system':
         if (m.subtype === 'init' && m.session_id) this.setSessionId(m.session_id)
         if (m.subtype === 'init') this.nowOk = atLeast(m.claude_code_version, NOW_SINCE)
+        if (m.parent_tool_use_id) break // 서브에이전트가 제 대화를 압축하는 것은 이 대화의 일이 아니다
+        if (m.subtype === 'status' && m.status === 'compacting') this.setCompacting(true)
+        else if (m.subtype === 'status' && (m.compact_result || (this.compacting && !m.status))) {
+          this.setCompacting(false)
+          if (m.compact_result === 'failed') this.compactFailed(String(m.compact_error ?? ''))
+        } else if (m.subtype === 'compact_boundary') {
+          this.setCompacting(false)
+          this.compactError = ''
+          const { pre_tokens: a, post_tokens: b } = m.compact_metadata ?? {}
+          const n = (v: unknown): v is number => typeof v === 'number' && v > 0
+          this.emit({ type: 'notice', mark: 'compact', text: n(a) && n(b) ? `앞 내용을 요약했습니다 · ${a.toLocaleString('en-US')} → ${b.toLocaleString('en-US')} 토큰` : '앞 내용을 요약했습니다' })
+        }
+        break
+      case 'conversation_reset':
+        if (m.trigger && m.trigger !== 'clear') break
+        this.compactError = ''
+        // 이 뒤에 오는 init이 새 세션 id를 알려 준다. 옛 대화는 CLI의 기록에 그대로 남는다
+        this.emit({ type: 'notice', mark: 'clear', text: '여기서부터 새로 시작합니다. AI는 앞 내용을 기억하지 않습니다.' })
         break
       case 'stream_event': {
         const ev = m.event || {}
@@ -527,6 +659,7 @@ export class ClaudeSession extends ChatSession {
           this.curMsg = ev.message?.id || String(Date.now())
           this.betweenTurns = false
           this.noteTurn(!!m.parent_tool_use_id)
+          this.noteAnswer(!!m.parent_tool_use_id)
           if (this.trial) this.opts.account!.ok()
         }
         // 생각하는 중인지는 블록의 시작과 끝으로만 안다. 내용은 보이지 않는다
@@ -541,9 +674,11 @@ export class ClaudeSession extends ChatSession {
         const msg = m.message || {}
         this.betweenTurns = false
         this.noteTurn(!!m.parent_tool_use_id)
+        if (!isSynthetic(m)) this.noteAnswer(!!m.parent_tool_use_id)
+        else if (!m.parent_tool_use_id && (m.error === 'rate_limit' || (msg.content || []).some((b: any) => isLimitText(contentText(b))))) this.limitSaid = true
         if (this.trial) {
           // 오류를 CLI가 답처럼 적어 보낸 것은 답이 아니다
-          if (m.error || msg.model === '<synthetic>') {
+          if (isSynthetic(m)) {
             const said = (msg.content || []).map(contentText).join('\n')
             this.trialErr += `\n${m.error ?? ''}\n${said}`
             if (LOGIN_FAILED.test(this.trialErr)) break
@@ -560,7 +695,7 @@ export class ClaudeSession extends ChatSession {
         break
       }
       case 'user': {
-        for (const b of m.message?.content || []) {
+        for (const b of Array.isArray(m.message?.content) ? m.message.content : []) {
           if (b.type === 'tool_result') {
             const out = Array.isArray(b.content) ? b.content.map(contentText).join('\n') : stringify(b.content)
             this.emit({ type: 'tool', toolId: b.tool_use_id, name: '', input: '', status: b.is_error ? 'failed' : 'done', output: out })
@@ -570,10 +705,13 @@ export class ClaudeSession extends ChatSession {
       }
       case 'rate_limit_event':
         this.opts.usage?.claudeRateLimit(m.rate_limit_info, this.procProfile)
+        this.noteRateLimit(m.rate_limit_info)
         break
       case 'result': {
         // "지금 보내기"에 비켜 준 턴: 쓰다 만 글은 답이 아니고, 끊겼다는 결과(error_during_execution)도 오류가 아니다
         const cut = /^aborted/.test(String(m.terminal_reason ?? '')) && [...this.unconfirmed.values()].some((u) => u.now)
+        if (cut) this.answered = this.limitSaid = false
+        else this.noteResult(m)
         this.endSelfTurn()
         if (this.trial && !cut && this.info.status === 'running' && m.origin?.kind !== 'task-notification') {
           const said = [this.trialErr, m.result, ...(Array.isArray(m.errors) ? m.errors : []), m.subtype].join('\n')

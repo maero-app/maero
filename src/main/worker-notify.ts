@@ -69,19 +69,19 @@ export function composeMessage(items: DoneItem[], withInstruction: boolean): str
   return [head, ...items.map(formatItem), ...(withInstruction ? [WAKE_INSTRUCTION] : [])].join('\n\n')
 }
 
-export type ConductorState = 'running' | 'idle' | 'halted' | null
+export type ConductorState = 'running' | 'idle' | 'waiting' | 'halted' | null
 
 export interface NotifierDeps {
   now(): number
   settings(): WorkerDoneSettings
-  /** 지휘자 상태. null=세션이 닫혀 있음, halted=사용자가 중지했거나 실패해 쉬는 중(자동으로 깨우지 않는다) */
+  /** 지휘자 상태. null=세션이 닫혀 있음, waiting=한도가 찬 계정에서 옮겨 가기를 기다림(옮기면 conductorTurnEnded가 다시 부른다), halted=사용자가 중지했거나 실패해 쉬는 중(자동으로 깨우지 않는다) */
   conductor(rootId: string): ConductorState
   /** 지휘자의 대기 큐(사용자 메시지) 길이 */
   queueLength(rootId: string): number
   /** 사용자가 마지막으로 이 지휘자에게 말한 시각, 쓰던 글이 있으면 지금 */
   userActiveAt(rootId: string): number
   /** 지휘자에게 시스템 메시지를 보낸다 (던지면 보내지 못한 것으로 보고 다시 시도한다) */
-  send(rootId: string, text: string): void
+  send(rootId: string, text: string, items: DoneItem[]): void
   /** 보내기 직전 최신 보고 (없으면 finished 때 받은 것) */
   report?(key: string): string
   /** 끝났지만 아직 알지 못하는 작업자 (점검기용) */
@@ -193,6 +193,19 @@ export class WorkerNotifier {
     this.finished({ ...it, kind: 'subagent' })
   }
 
+  /** 전달한 것을 지휘자가 읽지 못했다(한도로 답을 시작하지 못함): 다시 대기에 올린다. 그사이 다시 일을 시작한 작업자의 것은 버린다 */
+  undelivered(rootId: string, items: DoneItem[]): void {
+    const back = items.filter((it) => this.delivered.delete(it.key))
+    if (!back.length) return
+    for (const it of back) {
+      this.pending.set(it.key, it)
+      this.queuedAt.set(it.key, this.d.now())
+    }
+    const w = this.wake(rootId)
+    w.chain = Math.max(0, w.chain - 1)
+    this.d.changed(rootId)
+  }
+
   state(key: string): WorkerNotifyState | undefined {
     return this.pending.has(key) ? 'pending' : this.delivered.has(key) ? 'delivered' : undefined
   }
@@ -296,7 +309,7 @@ export class WorkerNotifier {
     const s = this.d.settings()
     const c = this.d.conductor(rootId)
     if (c === null || c === 'halted') for (const it of all) if (it.status === 'error') this.pushOnce('error', it) // 실패를 처리할 지휘자가 없다
-    if (c === null || c === 'halted' || c === 'running') return false // 닫힘·사용자가 멈춤·응답 중: 보관
+    if (c === null || c === 'halted' || c === 'running' || c === 'waiting') return false // 닫힘·사용자가 멈춤·응답 중·계정 옮기기 전: 보관
     if (!s.autoWake) return false // 쉬는 지휘자는 깨우지 않는다 (사용자의 다음 메시지에 붙는다)
     const w = this.wake(rootId)
     if (w.chain >= MAX_WAKE_CHAIN) return false // 사용자 메시지 없이 너무 많이 깨웠다
@@ -307,7 +320,7 @@ export class WorkerNotifier {
     }
     const items = all.map((i) => ({ ...i, report: this.d.report?.(i.key) || i.report }))
     try {
-      this.d.send(rootId, composeMessage(items, true))
+      this.d.send(rootId, composeMessage(items, true), items)
     } catch {
       return false
     }

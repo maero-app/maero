@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserAgent } from '../../../src/main/browser-agent'
 import { SecretUses } from '../../../src/main/secret-use'
+import { SecretSites } from '../../../src/main/secret-sites'
 import { chromeBin, launchChrome, serveSite, type Chrome } from './cdp-chrome'
 
 export const PHONE = '01055501234'
@@ -35,12 +36,14 @@ after(async () => {
 })
 export const page = (q = '') => `http://127.0.0.1:${top.port}/filled-secret.html${q}`
 
-export function open(notes: string[] = []) {
+/** 비밀값을 넣을 사이트 목록은 시험마다 새로 시작한다 */
+export function open(notes: string[] = [], sites?: SecretSites) {
   const dir = mkdtempSync(join(tmpdir(), 'filled-'))
+  sites ??= new SecretSites(join(dir, 'sites.json'))
   const expected: (string | null)[] = []
   const events: { detail?: string; message?: string }[] = []
   const tab = Object.assign(Object.create(chrome.tab), { notes: async () => notes.splice(0), expectDialog: async (m: string | null) => void expected.push(m) })
-  const ag = new BrowserAgent(() => ({ name: 'builtin', tab: async () => tab }), (e) => void events.push(e), { allowed: (n) => n in FAKE, read: async (n) => FAKE[n] }, new SecretUses(join(dir, 'u.jsonl')))
+  const ag = new BrowserAgent(() => ({ name: 'builtin', tab: async () => tab }), (e) => void events.push(e), { allowed: (n) => n in FAKE, read: async (n) => FAKE[n] }, new SecretUses(join(dir, 'u.jsonl')), sites)
   const outs: string[] = []
   const run = async (m: string, p: Record<string, unknown> = {}): Promise<R> => {
     const r = (await ag.run(actor, 'browser_' + m, p)) as R
@@ -58,7 +61,7 @@ export function open(notes: string[] = []) {
     const log = join(process.env.MAERO_HOME!, 'logs', 'browser.jsonl')
     assert.ok(!existsSync(log) || !/5550-?1234|01055501234/.test(readFileSync(log, 'utf8')))
   }
-  return { ag, run, good, noLeak, expected, tab }
+  return { ag, run, good, noLeak, expected, tab, sites }
 }
 export const fill = { selector: '[name=number]', name: 'TEST_PHONE' }
 

@@ -5,7 +5,7 @@
  * - 쓰기 도구(클릭·입력·키·값 설정 등)는 대상 app이 꼭 있어야 하고, 차단 앱에는 거부한다.
  * - 비밀번호·Touch ID 인증 대화상자(SecurityAgent·coreautha)는 읽기·"암호 사용…" 클릭·computer_fill_auth만 된다.
  *   이 파일은 표시(authDialog)만 하고 범위 검사는 ComputerAgent와 computer-auth.ts가 한다.
- * - 키체인·암호 앱·비밀번호 관리자·에이전트 앱·IDE는 묻지 않고 거부한다 (이유는 BLOCKED 주석). 승인 카드는 어디에도 없다.
+ * - 키체인·암호 앱·비밀번호 관리자·에이전트 앱은 묻지 않고 거부한다 (이유는 BLOCKED 주석). 마에로는 이 앱의 프로세스로 확인될 때만 ComputerAgent가 풀고 self-guard.ts가 지킨다. 승인 카드는 어디에도 없다.
  * - 앱 이름은 믿지 않는다: ComputerAgent가 번들 ID로 바꿔(app-identity.ts) 이름과 번들 ID 중 더 엄격한 쪽으로 판정한다 (strictestApp).
  */
 
@@ -15,16 +15,18 @@ export const READ_TOOLS = new Set(['list_apps', 'list_windows', 'get_app_state',
 /**
  * 손대지 않는 앱:
  * - 키체인·암호 앱·비밀번호 관리자: 화면을 읽는 것만으로 비밀값이 에이전트에게 읽힌다 (비밀값은 browser_fill_secret 경로로만).
- * - 에이전트 앱·마에로: 에이전트가 자기 승인 카드를 대신 누르면 승인 통제가 무너진다.
+ * - 에이전트 앱과 확인되지 않은 마에로: 에이전트가 자기 승인 카드를 대신 누르면 승인 통제가 무너진다.
  * shell인 앱(터미널·자동화)은 화면 제어에서 막지 않는다.
  */
-const BLOCKED: { match: RegExp; reason: string; shell?: boolean }[] = [
+const BLOCKED: { match: RegExp; reason: string; shell?: boolean; self?: boolean }[] = [
   { match: /^(keychain access|키체인 접근|com\.apple\.keychainaccess)$/, reason: '키체인은 비밀값 저장소라 다루지 않습니다 (읽는 것만으로 비밀값이 에이전트에게 노출됨)' },
   { match: /^(passwords|암호|com\.apple\.passwords)$/, reason: '암호 앱은 비밀값 저장소라 다루지 않습니다 (읽는 것만으로 비밀값이 에이전트에게 노출됨)' },
   { match: /^(1password.*|com\.1password\..*|com\.agilebits\..*|bitwarden|com\.bitwarden\..*)$/, reason: '비밀번호 관리자는 다루지 않습니다 (읽는 것만으로 비밀값이 에이전트에게 노출됨)' },
   { match: /^(terminal|터미널|com\.apple\.terminal|iterm2?|com\.googlecode\.iterm2|warp|dev\.warp\..*|ghostty|com\.mitchellh\.ghostty|kitty|net\.kovidgoyal\.kitty|alacritty|(org|io)\.alacritty|wezterm|com\.github\.wez\.wezterm|hyper|co\.zeit\.hyper|tabby|org\.tabby|rio|com\.raphaelamorim\.rio|wave|dev\.commandline\.waveterm|cmux|com\.cmuxterm\.app|termius|com\.termius[\w.-]*|xquartz|org\.xquartz\.x11)$/, reason: '터미널은 셸 권한과 같습니다 (셸 작업은 셸 도구로 합니다)', shell: true },
   { match: /^(script editor|스크립트 편집기|applescript editor|com\.apple\.scripteditor2?|script debugger.*|com\.latenightsw\.scriptdebugger\w*|automator|com\.apple\.automator|shortcuts|단축어|com\.apple\.shortcuts)$/, reason: '스크립트 편집기·자동화 앱은 셸 명령을 실행할 수 있습니다', shell: true },
-  { match: /^(claude|com\.anthropic\..*|codex|chatgpt|com\.openai\..*|orca|com\.stablyai\..*|마에로|maero|electron|com\.github\.electron)$/, reason: '에이전트 앱과 마에로 자신은 조작하지 않습니다 (에이전트가 자기 권한 승인 창을 대신 누르면 승인 통제가 무너지기 때문)' }
+  { match: /^(claude|com\.anthropic\..*|codex|chatgpt|com\.openai\..*|orca|com\.stablyai\..*)$/, reason: '에이전트 앱은 조작하지 않습니다 (에이전트가 권한 승인 창을 대신 누르면 승인 통제가 무너지기 때문)' },
+  // 이 앱의 프로세스로 확인되면 computer-agent.ts가 이 줄을 건너뛰고, 보호된 일은 self-guard.ts가 막는다. 음성 핸즈프리에는 그대로 막힌 앱이다
+  { match: /^(마에로|maero|electron|com\.github\.electron|io\.github\.maero-app\.maero)$/, reason: '지금 떠 있는 마에로라고 확인하지 못해 조작하지 않습니다', self: true }
 ]
 
 /** 시스템 설정 (이름·번들 ID) */
@@ -66,6 +68,9 @@ export type PolicyResult = { ok: true; authDialog?: boolean } | { ok: false; rea
 function norm(app: unknown): string {
   return (String(app ?? '').normalize('NFC').split('/').filter((x) => x.trim()).pop() ?? '').trim().toLowerCase().replace(/\.app$/, '')
 }
+
+/** 마에로의 이름이거나 개발 실행의 번들 ID인가. 이 이름만으로는 풀어 주지 않는다 (computer-agent.ts가 프로세스를 확인한다) */
+export const isSelfName = (app: unknown): boolean => !!blockedApp(app)?.self
 
 /** 이 이름이 특별 취급(차단·터미널류·인증창·시스템 설정) 대상인가 */
 export function isSpecialApp(app: unknown): boolean {

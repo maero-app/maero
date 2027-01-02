@@ -1,20 +1,19 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Folder, FolderInput, FolderPlus, FolderX, MessagesSquare, Settings2, Undo2, X, type LucideIcon } from 'lucide-react'
 import { GENERAL_NAME, GENERAL_PLACE, PROJECT_INSTRUCTIONS_MAX, PROJECT_NAME_MAX, parseFolderName, parseInstructions, parseProjectName, type MoveResult, type ProjectInfo, type ProjectModel, type ProjectResult } from '@shared/projects'
-import { specLabel } from '@shared/models'
-import type { ChatAgent } from '@shared/types'
+import { modelDefaultOf, modelLabel } from '@shared/models'
+import type { ChatAgent, ModelDefaults } from '@shared/types'
 import { cn, tildify } from '../lib/cn'
 import { useAgentModels } from '../lib/useAgentModels'
 import { useProjects } from '../lib/useProjects'
 import { Button, IconButton } from '../ui/button'
 import { Dialog } from '../ui/dialog'
-import { Field, Input, Select } from '../ui/form'
+import { Field, Input } from '../ui/form'
 import { AGENT_NAME } from '../ui/status'
+import { ModelSpecSelect } from './ModelSpecSelect'
 import { tr, tw } from '../lib/i18n'
 
 const AGENTS: ChatAgent[] = ['claude', 'codex', 'gemini']
-/** 선택 상자는 빈 문자열을 값으로 쓸 수 없어 "기본값"에 붙이는 이름 */
-const NONE = '_'
 
 /** 이름만 받아 기본 작업 폴더 아래에 새 폴더를 만든다 (열 때 마운트한다) */
 export function NewProjectDialog({ baseDir, onCreated, onClose }: { baseDir: string; onCreated(id: string): void; onClose(): void }) {
@@ -143,7 +142,9 @@ export function MoveDialog({ title, projects, current, placed, onMove, onClose }
 
 /** 프로젝트 설정: 이름, 에이전트별 기본 모델, 지시문. 새로 만드는 대화에만 적용된다 (열 때 마운트한다) */
 export function ProjectSettingsDialog({ project, onClose }: { project: ProjectInfo; onClose(): void }) {
-  const cat = useAgentModels()
+  useAgentModels() // 모델 목록이 바뀌면 이름을 다시 그린다
+  const [defaults, setDefaults] = useState<ModelDefaults>({})
+  useEffect(() => void window.api.settings.get().then((s) => setDefaults(s.modelDefaults)).catch(() => {}), [])
   const [name, setName] = useState(project.name)
   const [models, setModels] = useState<Partial<Record<ChatAgent, ProjectModel>>>(project.models ?? {})
   const [text, setText] = useState(project.instructions ?? '')
@@ -163,20 +164,20 @@ export function ProjectSettingsDialog({ project, onClose }: { project: ProjectIn
     if (r.ok) onClose()
     else setError(tw(r.reason))
   }
-  const options = (list: readonly { value: string; label: string }[], now: string | undefined, label: string) => [
-    { value: NONE, label: tr('defaultWord2') },
-    ...list.filter((o) => o.value).map((o) => ({ value: o.value, label: tw(o.label) })),
-    ...(now && !list.some((o) => o.value === now) ? [{ value: now, label }] : [])
-  ]
-  const set = (a: ChatAgent, key: 'model' | 'effort', v: string) => {
+  const set = (a: ChatAgent, spec: ProjectModel) => {
     setError('')
     setModels((m) => {
-      const spec: ProjectModel = { ...m[a], [key]: v === NONE ? undefined : v }
-      const next = { ...m }
-      if (spec.model || spec.effort) next[a] = { ...(spec.model ? { model: spec.model } : {}), ...(spec.effort ? { effort: spec.effort } : {}) }
-      else delete next[a]
-      return next
+      const { [a]: _, ...rest } = m
+      return spec.model || spec.effort ? { ...rest, [a]: spec } : rest
     })
+  }
+  /** 고르지 않은 칸은 전체 기본값을 따른다. 모델을 여기서 정했으면 전체 기본값의 추론 수준은 섞이지 않는다 */
+  const none = (a: ChatAgent) => {
+    const all = modelDefaultOf(a, defaults)
+    return {
+      model: all.model ? tr('overallDefaultIs', { v: tw(modelLabel(a, all.model)) }) : tr('overallDefault'),
+      effort: models[a]?.model ? tr('defaultEffort') : all.effort ? tr('overallEffortIs', { v: all.effort }) : tr('overallEffort')
+    }
   }
 
   return (
@@ -208,23 +209,13 @@ export function ProjectSettingsDialog({ project, onClose }: { project: ProjectIn
       </Field>
       {AGENTS.map((a) => (
         <Field key={a} label={tr('defaultModel', { v: AGENT_NAME[a] })} htmlFor={`ps-${a}`}>
-          <div className="grid grid-cols-2 gap-2">
-            <Select id={`ps-${a}`} value={models[a]?.model ?? NONE} onValueChange={(v) => set(a, 'model', v)} options={options(cat[a].models, models[a]?.model, tw(specLabel(a, { model: models[a]?.model })))} />
-            {cat[a].efforts.length > 0 && (
-              <Select
-                id={`ps-${a}-effort`}
-                ariaLabel={tr('reasoningEffort2', { v: AGENT_NAME[a] })}
-                value={models[a]?.effort ?? NONE}
-                onValueChange={(v) => set(a, 'effort', v)}
-                options={options(cat[a].efforts, models[a]?.effort, models[a]?.effort ?? '').map((o) => (o.value === NONE ? { ...o, label: tr('defaultEffort') } : o))}
-              />
-            )}
-          </div>
+          <ModelSpecSelect agent={a} id={`ps-${a}`} value={models[a] ?? {}} none={none(a)} onChange={(v) => set(a, v)} />
         </Field>
       ))}
       <Field label={tr('instructions')} htmlFor="ps-text" hint={tr('addedToTheSessionRules', { n: text.length, PROJECTINSTRUCTIONSMAX: PROJECT_INSTRUCTIONS_MAX })}>
         <textarea
           id="ps-text"
+          data-guard
           value={text}
           placeholder={tr('exampleUseAFormalTone')}
           onChange={(e) => {
@@ -258,7 +249,7 @@ function TrustedDirs({ id }: { id: string }) {
     setError(r && !r.ok ? tw(r.reason) : '')
   }
   return (
-    <section aria-label={tr('trustedFolders')} className="space-y-1.5">
+    <section data-guard aria-label={tr('trustedFolders')} className="space-y-1.5">
       <div className="flex items-center gap-2">
         <h3 className="flex-1 text-sm font-medium text-fg-muted">{tr('trustedFolders')}</h3>
         <Button size="sm" disabled={busy} onClick={() => void run(() => window.api.projects.trustPick(id))}>

@@ -292,6 +292,9 @@ export const everyRef = (on: unknown): string => `rules:every:${on === true}`
 /** 앱 전체의 계정 바꾸기: AI와 고른 계정 이름에 묶는다 */
 export const accountRef = (agent: unknown, name: unknown): string => `account:${String(agent)}:${String(name)}`
 
+/** 명령을 멈추고 지금 계정 바꾸기: 대화 id에 묶는다 */
+export const moveRef = (chatId: unknown): string => `move:${String(chatId)}`
+
 /** 하던 대화의 AI 바꾸기: 대화 id와 고른 AI에 묶는다 */
 export const providerRef = (chatId: unknown, agent: unknown): string => `provider:${String(chatId)}:${String(agent)}`
 
@@ -341,6 +344,10 @@ export class LockGate {
     }
     if (method === 'account.switch') {
       if (!spend(accountRef(args[0], args[1]), args[2])) throw new LockError('proof')
+      return args.slice(0, 2)
+    }
+    if (method === 'chat.moveNow') {
+      if (!spend(moveRef(args[0]), args[2])) throw new LockError('proof')
       return args.slice(0, 2)
     }
     if (method === 'chat.switchAgent') {

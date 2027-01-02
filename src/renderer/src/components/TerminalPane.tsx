@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Terminal } from '@xterm/xterm'
-import { FitAddon } from '@xterm/addon-fit'
-import { ArrowUp, ShieldCheck, ShieldOff, SquareX } from 'lucide-react'
-import type { SpawnResult } from '@shared/types'
+import type { Terminal } from '@xterm/xterm'
+import { ArrowUp, Monitor, ShieldCheck, ShieldOff, SquareX } from 'lucide-react'
+import type { SpawnResult, TermShare } from '@shared/types'
 import { cn, tildify } from '../lib/cn'
 import { Button } from '../ui/button'
 import { CmdKey, EnterKey, Kbd } from '../ui/kbd'
 import { usableTermSize } from '../lib/paneCollapse'
+import { newTerm } from '../lib/term'
 import PaneHeader from './PaneHeader'
 import { tr } from '../lib/i18n'
 
@@ -19,40 +19,42 @@ interface Props {
   onEnd(): void
 }
 
-const MONO = '"JetBrains Mono Variable"'
-const FALLBACK = 'ui-monospace, Menlo, "Pretendard Variable", monospace'
-// 한글은 Pretendard로 폴백한다
-const FONT = `${MONO}, ${FALLBACK}`
+/** 다른 맥이 함께 보는 터미널들 (메인이 알린다) */
+export function useTermShares(): TermShare[] {
+  const [l, setL] = useState<TermShare[]>([])
+  useEffect(() => {
+    let live = true
+    void window.api.pty.shared().then((x) => live && setL(x ?? []), () => {})
+    const off = window.api.pty.onShared(setL)
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
+  return l
+}
 
 export default function TerminalPane({ session, exit, prependRules, focused, onEnd }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const [input, setInput] = useState('')
   const [showRules, setShowRules] = useState(false)
+  const share = useTermShares().find((s) => s.id === session.id)
+  // 다른 맥이 창 크기를 정하는 동안은 이 칸에 맞추지 않고 그 크기로 본다
+  const theirs = useRef<TermShare['size']>(undefined)
+  const refit = useRef(() => {})
+  useEffect(() => {
+    theirs.current = share?.size
+    refit.current()
+  }, [share?.size?.cols, share?.size?.rows])
 
   useEffect(() => {
-    const css = getComputedStyle(document.documentElement)
-    const v = (name: string) => css.getPropertyValue(name).trim()
-    const term = new Terminal({
-      fontFamily: document.fonts.check(`13px ${MONO}`) ? FONT : FALLBACK,
-      fontSize: 13,
-      lineHeight: 1.15,
-      cursorBlink: true,
-      allowProposedApi: true,
-      scrollback: 10000,
-      theme: {
-        background: v('--color-panel'),
-        foreground: v('--color-fg'),
-        cursor: v('--color-accent'),
-        selectionBackground: 'rgba(107, 138, 253, 0.3)'
-      }
-    })
-    const fit = new FitAddon()
-    term.loadAddon(fit)
-    term.open(hostRef.current!)
+    const { term, fit, onFont } = newTerm(hostRef.current!)
     termRef.current = term
     const doFit = () => {
       try {
+        const at = theirs.current
+        if (at) return term.resize(at.cols, at.rows)
         if (!usableTermSize(fit.proposeDimensions())) return
         fit.fit()
         window.api.pty.resize(session.id, term.cols, term.rows)
@@ -60,13 +62,9 @@ export default function TerminalPane({ session, exit, prependRules, focused, onE
         /* 숨김 상태 */
       }
     }
+    refit.current = doFit
     requestAnimationFrame(doFit)
-    // 웹폰트가 늦게 로드되면 글자 폭이 달라지므로 다시 맞춘다
-    document.fonts.load(`13px ${MONO}`).then(() => {
-      if (term.options.fontFamily === FONT) return
-      term.options.fontFamily = FONT
-      doFit()
-    })
+    onFont(doFit)
     const ro = new ResizeObserver(() => doFit())
     ro.observe(hostRef.current!)
     let alive = true
@@ -152,7 +150,18 @@ export default function TerminalPane({ session, exit, prependRules, focused, onE
           <pre className="rounded-md bg-app px-2.5 py-2 font-sans whitespace-pre-wrap text-fg-muted">{session.rulesInjected || tr('none2')}</pre>
         </div>
       )}
-      <div className="min-h-0 flex-1 pt-2 pl-3" ref={hostRef} />
+      {share && (
+        <div role="status" data-term-share className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line-subtle bg-elevated px-3 py-1.5 text-sm text-fg-muted">
+          <Monitor size={16} strokeWidth={1.5} className="shrink-0 text-accent" aria-hidden />
+          <span className="min-w-0 flex-1">{share.size ? tr('termSharedSize', { name: share.size.mac }) : tr('termShared', { name: share.macs.join(', ') })}</span>
+          {share.size && (
+            <Button size="sm" onClick={() => window.api.pty.takeSize(session.id)}>
+              {tr('termTakeSize')}
+            </Button>
+          )}
+        </div>
+      )}
+      <div className={cn('min-h-0 flex-1 pt-2 pl-3', share?.size && 'overflow-auto')} ref={hostRef} />
       {isAgent && (
         <div className="shrink-0 border-t border-line-subtle p-2">
           <div className="flex items-end gap-2 rounded-lg border border-line bg-elevated p-1.5 pl-3 focus-within:border-line-strong">

@@ -4,7 +4,7 @@ import vm from 'node:vm'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AUTO_DELIVERY_HEAD, autoDeliveryCounts, autoDeliveryLabel, importedUserMessage, messageSource, userDisplayText, voiceAsr } from '../../src/shared/message-source'
+import { aiTypedText, AUTO_DELIVERY_HEAD, autoDeliveryCounts, autoDeliveryLabel, importedUserMessage, messageSource, userDisplayText, voiceAsr } from '../../src/shared/message-source'
 import { composeMessage, WAKE_INSTRUCTION, type DoneItem } from '../../src/main/worker-notify'
 import { applyEvent, type Item } from '../../src/renderer/src/chatModel'
 import { applyChatLogEvent, chatLogEvents, chatTitle, sanitizeChatLog, summarizeChatLog } from '../../src/main/chat-log'
@@ -138,6 +138,8 @@ test('폰 /msgsource.js는 데스크톱(shared)과 같은 판별·화면 글·�
     { text: HANDOFF },
     { text: RULES + HANDOFF },
     { text: composeMessage([item({})], false) + '\n\n[사용자 메시지]\n다음' },
+    { text: aiTypedText('작업자', '승인한다') },
+    { text: aiTypedText('', '여러\n줄 [보낸 글]'), source: 'ai-typed' },
     { text: '보통 글' },
     { text: 'x', source: 'evil' }
   ]
@@ -182,7 +184,7 @@ test('ChatManager: 자동 전달은 원문 그대로 source와 함께, 음성 �
   const s = cm.get(main.id)!
   const calls: unknown[][] = []
   s.send = (...a: unknown[]) => void calls.push(a)
-  ;(cm.notifier as unknown as { d: { send(rid: string, text: string): void } }).d.send(main.id, DELIVERY)
+  ;(cm.notifier as unknown as { d: { send(rid: string, text: string, items: unknown[]): void } }).d.send(main.id, DELIVERY, [])
   assert.deepEqual(calls[0], [DELIVERY, DELIVERY, false, [], 'auto-delivery'], '모델 입력은 전달 원문 그대로 (worker-report 경계·지시문 포함)')
   cm.sendRefs(main.id, HANDOFF, [], undefined, 'voice-handoff')
   assert.equal(calls[1][0], HANDOFF)

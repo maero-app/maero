@@ -7,6 +7,7 @@ import { parseModelSpec } from '@shared/models'
 import { parsePlace } from '@shared/projects'
 import { loadSessionRules } from '@shared/session-rules'
 import { isAcpAgent } from '@shared/acp-agents'
+import { aiSaidMode } from '@shared/approval-mode'
 import { parseChatTitle } from '@shared/chat-title'
 import { parseAccount, type ChatAccount } from '@shared/account'
 import { parseAiState, type AiState } from '@shared/provider-switch'
@@ -15,6 +16,13 @@ import type { ChatAgent, SessionRecord, SessionRecordStatus, SessionSummary } fr
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const STATUSES: SessionRecordStatus[] = ['idle', 'running', 'done', 'failed', 'stopped', 'interrupted']
 
+/** 짝 맺은 기기의 id (remote/devices.ts) */
+export const isDeviceId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{16}$/.test(v)
+/** 하던 일에 말을 보탠 다른 맥들 (ChatInfo.said) */
+export function saidOf(o: { said?: unknown } | undefined): { said?: string[] } {
+  const l = (Array.isArray(o?.said) ? o.said : []).filter((d) => isDeviceId(d) || !!aiSaidMode(d)).slice(-20)
+  return l.length ? { said: l } : {}
+}
 export const isRecordId = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v)
 
 /** 흔한 비밀값 모양을 가린다 (줄바꿈은 그대로) */
@@ -84,6 +92,7 @@ function sanitize(raw: unknown): SessionRecord | null {
     ...rulesOf(w),
     ...accountOf(agent(w?.agent), w ?? {}),
     ...aiOf(w ?? {}),
+    ...saidOf(w),
     status: status(w?.status),
     lastMessage: str(w?.lastMessage),
     ...(w?.closed === true ? { closed: true } : {}),
@@ -101,6 +110,8 @@ function sanitize(raw: unknown): SessionRecord | null {
     status: status(r.status),
     pinned: r.pinned === true,
     ...(parsePlace(r.place) ? { place: parsePlace(r.place) } : {}),
+    ...(isDeviceId(r.via) ? { via: r.via } : {}),
+    ...saidOf(r),
     cwd: str(r.cwd),
     lastMessage: str(r.lastMessage),
     lastMessageRole: r.lastMessageRole === 'user' ? 'user' : 'assistant',

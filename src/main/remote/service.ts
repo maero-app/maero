@@ -6,11 +6,17 @@ import { isApprovalMode, isAskToggle, type ApprovalMode, type ApprovalModeState,
 import { RemoteServer } from './server'
 import type { Lang } from '@shared/i18n/core'
 import { parseChatMode, type ChatMode } from '@shared/chat-mode'
+import { slashItems, type SlashList } from '@shared/slash-commands'
 import type { HostName } from './server'
 import { modePolicy } from './modes'
 import { TlsManager, fileCaKeyStore, keychainCaKeyStore, mobileConfig } from './tls'
 import { DeviceStore, PairingCodes, formatPairCode } from './devices'
 import { WidgetTokenStore } from './widget'
+import { MacScopeError, serverInfo } from './mac-scope'
+import { riskyForMac } from './mac-approval'
+import { MacFiles, type MacFilesDeps } from './mac-files'
+import { MacTerminals, type TerminalsDeps } from './mac-terminals'
+import { isSafeUrl, makeLink, viaTailscale } from '../remote-mac/link'
 import { MdnsAdvertiser, localHostName } from './mdns'
 import { AccessLog } from './access-log'
 import { parsePhoneMetrics, type PhoneMetrics } from './phone-metrics'
@@ -46,7 +52,7 @@ import type { ChatRenameResult } from '@shared/chat-title'
 import { DEFAULT_PROMPT_MAX, mergeDefaultPrompt, parseDefaultPrompt } from '@shared/default-prompt'
 import type { DefaultPromptParse, DefaultPromptSettings } from '@shared/default-prompt'
 import type { Snippet, SnippetSaveResult } from '@shared/snippets'
-import type { AttachmentRef, ChatAgent, ChatEvent, ChatInfo, ChatLogSummary, ChatPage, PermHistoryEntry, PermissionDecision, PermissionRequest, PinInfo, PinOpened, PinPressResult, ShowInfo, ShowOpened, ShowValue, QueueItem, RemoteAccessEntry, RemoteCaInfo, RemoteDevice, RemoteLink, RemotePairing, RemoteStatus, FavoriteResult, HistoryRestoreResult, SessionSummary, SetModelResult, SetSessionRulesResult, UsageSnapshot, WidgetSummary, WidgetTokenIssued } from '@shared/types'
+import type { AttachmentRef, ChatAgent, ChatEvent, ChatInfo, ChatLogSummary, ChatPage, DeviceKind, MacGrant, PermHistoryEntry, PermissionDecision, PermissionRequest, PinInfo, PinOpened, PinPressResult, ShowInfo, ShowOpened, ShowValue, QueueItem, RemoteAccessEntry, RemoteCaInfo, RemoteDevice, RemoteLink, RemotePairing, RemoteStatus, FavoriteResult, HistoryRestoreResult, ModelDefaults, MoveNowResult, SessionSummary, SetModelResult, SetSessionRulesResult, UsageSnapshot, WidgetSummary, WidgetTokenIssued } from '@shared/types'
 
 /** 환경 변수로 포트를 고정하면 설정값보다 우선한다 (테스트·개발용) */
 export const REMOTE_PORT = Number(process.env.MAERO_REMOTE_PORT) || 0
@@ -68,6 +74,14 @@ export interface SelfHostDeps {
   onPaired?: () => void
   /** 언어를 고른 적이 없는 폰의 기본값 */
   language?: RemoteServerOptions['language']
+  /** 붙은 쪽에 알리는 마에로의 판과 이 맥의 이름 */
+  about?: () => { version: string; name: string }
+  /** 연결한 다른 맥에 파일과 터미널을 보여 줄 때 쓰는 것. 없으면 그 기능이 없다 */
+  mac?: { projects: MacFilesDeps['projects']; terminals: Omit<TerminalsDeps, 'projects' | 'log'>; work?: () => WorkCalls }
+  /** 연결한 맥에 켜 준 것이 바뀌었거나 기기를 해제했다 (승인 방식의 상한을 다시 맞춘다) */
+  grantsChanged?: () => void
+  /** 이 맥의 사용자인지 Touch ID나 맥 암호로 확인한다. 파일 보기 말고는 켤 때 꼭 거친다 */
+  verifyUser?: (device: string, what: MacGrant) => Promise<boolean>
 }
 
 const qr = (text: string) => QRCode.toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#ffffff' } })
@@ -78,12 +92,17 @@ export interface RemoteBackend {
   chatHistory(id: string): ChatEvent[]
   /** 재시작 전 대화까지 포함한 한 쪽. 없는 대화면 null. 구현이 없으면 chatHistory 전체를 한 쪽으로 준다 */
   chatPage?(id: string, before?: number): Promise<ChatPage | null>
-  chatSend(id: string, text: string, refs?: AttachmentRef[], mode?: ChatMode): void
-  chatEnqueue(id: string, text: string, refs?: AttachmentRef[], mode?: ChatMode): void
+  /** 이 대화에서 쓸 수 있는 "/" 명령. 없으면 chat.slash를 받지 않는다 */
+  chatSlash?(id: string): SlashList
+  /** mac: 다른 맥이 보낸 말이면 그 기기 id (ChatInfo.said) */
+  chatSend(id: string, text: string, refs?: AttachmentRef[], mode?: ChatMode, mac?: string): void
+  chatEnqueue(id: string, text: string, refs?: AttachmentRef[], mode?: ChatMode, mac?: string): void
   /** 모델·추론 수준 변경 (값 검사는 구현이 한다). 없으면 chat.setModel을 받지 않는다 */
   chatSetModel?(id: string, model: string, effort: string): SetModelResult
   /** 하던 대화의 AI 바꾸기 (값 검사는 구현도 한다). 없으면 chat.switchAgent를 받지 않는다 */
   chatSwitchAgent?(id: string, agent: Provider, model: string, effort: string): SwitchAgentResult
+  /** 뒤에서 도는 명령을 멈추고 고른 계정으로 지금 바꾸기. 없으면 chat.moveNow를 받지 않는다 */
+  chatMoveNow?(id: string, shown: string[]): MoveNowResult
   /** 그 AI의 계정을 앱 전체에서 바꾸기 (이름은 구현도 검사한다). 없으면 account.switch를 받지 않는다 */
   accountSwitch?(agent: Provider, name: string): void
   /** 계정마다 로그인한 사람. 폰에는 메일을 가려 보낸다. 없으면 account.names를 받지 않는다 */
@@ -102,7 +121,8 @@ export interface RemoteBackend {
   /** 폰 세션 탭 "지난 오케스트레이션": 이력 요약 전부 (폰에 보낼 값은 past-sessions.ts가 고른다). 없으면 history.*를 받지 않는다 */
   pastSessions?(): SessionSummary[]
   /** 지난 오케스트레이션 다시 열기 (PC history:restore와 같은 경로, 프로세스는 첫 메시지 때) */
-  pastSessionOpen?(id: string): HistoryRestoreResult
+  /** mac: 다른 맥이 열면 그 기기 id (ChatInfo.via) */
+  pastSessionOpen?(id: string, mac?: string): HistoryRestoreResult
   /** 이름 바꾸기: 열린 대화(chatId)·저장된 채팅(기록 id)·지난 지휘자 작업(기록 id). 이름 검사는 구현이 한다. 없으면 *.rename을 받지 않는다 */
   chatRename?(id: string, title: string): ChatRenameResult
   chatLogRename?(id: string, title: string): ChatRenameResult
@@ -116,7 +136,7 @@ export interface RemoteBackend {
   /** 폰 "채팅" 탭: 일반 채팅 기록 목록 (경로·세션 id 없음). 없으면 chats.*를 받지 않는다 */
   chatLogs?(): ChatLogSummary[]
   /** 저장된 일반 채팅을 열기 (열려 있으면 그 대화, 아니면 idle로 복원) */
-  chatLogOpen?(id: string): { ok: true; info: ChatInfo; alreadyOpen: boolean } | { ok: false; reason: string }
+  chatLogOpen?(id: string, mac?: string): { ok: true; info: ChatInfo; alreadyOpen: boolean } | { ok: false; reason: string }
   /** 폰 채팅 탭: 기록 삭제(.trash로 옮김, 실행 중이면 거부)·되살리기. 없으면 chats.delete/chats.restore를 받지 않는다 */
   chatLogDelete?(id: string): { ok: true } | { ok: false; reason: string; running?: boolean }
   chatLogRestore?(id: string): { ok: true } | { ok: false; reason: string }
@@ -125,7 +145,7 @@ export interface RemoteBackend {
   /** 폰에서 새 일반 채팅 시작. 에이전트 종류만 받고 폴더·프로필·권한 모드·샌드박스는 데스크톱이 정한 기본값으로 서버가 채운다. 없으면 chat.create를 받지 않는다 */
   chatCreate?(agent: ChatAgent, useDefaultPrompt: boolean): ChatInfo
   /** 폰 "새로 만들기": 프로젝트·채팅/오케스트레이션·AI·계정. 폴더는 서버가 프로젝트 id로 찾는다. 없으면 chat.new를 받지 않는다 */
-  chatNew?(q: NewChatRequest): ChatInfo
+  chatNew?(q: NewChatRequest, mac?: string): ChatInfo
   /** 프로젝트 목록과 새로 만들기 (경로 없음). 없으면 projects.*를 받지 않는다 */
   projects?: { list(): PhoneProjects; create(name: string): { ok: true; id: string } | { ok: false; reason: string } }
   /** 대화가 목록에서 보이는 프로젝트 id (정한 소속 먼저, 작업자는 오케스트레이터를 따른다) */
@@ -139,6 +159,9 @@ export interface RemoteBackend {
   /** 기본 프롬프트(새 세션의 세션 규칙 초기값) 읽기·저장. 입력 검사는 shared/default-prompt.ts. 없으면 ui.defaultPrompt*를 받지 않는다 */
   defaultPrompt?(): DefaultPromptSettings
   setDefaultPrompt?(input: unknown): DefaultPromptParse
+  /** 새 대화의 AI별 기본 모델·추론. 저장은 바꾼 AI만 받고, 목록에 없는 값이면 null */
+  modelDefaults?(): ModelDefaults
+  setModelDefault?(patch: unknown): ModelDefaults | null
   /** 새 대화 선택지: 설치·로그인 상태 */
   agents?(): PhoneAgent[]
   permPending(): PermissionRequest[]
@@ -199,7 +222,7 @@ export interface RemoteBackend {
   unreadSessions?(): string[]
   /** 폰 화면 치수(숫자·iOS 버전만)를 맥 로컬 로그에 남긴다. 없으면 ui.metrics는 무시 */
   phoneMetrics?(m: PhoneMetrics): void
-  /** 폰 음성 입력 변환기 (데스크톱 받아쓰기와 같은 Whisper). 없으면 음성 업로드를 받지 않는다 */
+  /** 폰 음성 입력 변환기 (데스크톱 받아쓰기와 같은 엔진). 없으면 음성 업로드를 받지 않는다 */
   voice?: Pick<VoiceDeps, 'transcribe' | 'busy' | 'log'>
   /** 폰 음성 대화 (conversation.ts ConversationHub). 없으면 conv.*를 받지 않는다 */
   conversation?: RemoteServerOptions['conv']
@@ -214,12 +237,13 @@ const MAX_TEXT = 20_000
 export const MAX_BULK_DELETE = 200
 const CHAT_LOG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** 폰이 만든 세션이 쌓여 맥이 느려지지 않게 열린 대화 수 상한 */
-const MAX_OPEN_CHATS = 30
+export const MAX_OPEN_CHATS = 30
+export const openCount = (l: ChatInfo[]): number => l.length
 
 /** 폰으로 보내기 전에 로컬 경로·명령줄·규칙 본문을 뺀다 */
 export function sanitizeInfo(i: ChatInfo, projectOf?: RemoteBackend['projectOf']): ChatInfo {
   const projectId = projectOf?.(i)
-  return { ...i, projectId, place: undefined, ...(isPlaced(i.place, projectId) ? { placed: true as const } : {}), cwd: '', commandLine: '', rulesInjected: '', sessionId: undefined, account: undefined }
+  return { ...i, projectId, place: undefined, ...(isPlaced(i.place, projectId) ? { placed: true as const } : {}), cwd: '', commandLine: '', rulesInjected: '', sessionId: undefined, account: undefined, via: undefined, said: undefined }
 }
 
 /** user 이벤트의 첨부는 이름·종류·크기·인증 필요한 URL만, image 이벤트는 경로 대신 인증 필요한 URL만 남긴다 (서버 경로·썸네일 본문 제거) */
@@ -272,7 +296,7 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
     return p
   }
   const info = (i: ChatInfo) => sanitizeInfo(i, b.projectOf)
-  return async (method, args, open) => {
+  return async (method, args, open, mac) => {
     switch (method) {
       case 'chat.list':
         return b.chatList().map(info)
@@ -287,6 +311,12 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         const p = await b.chatPage(id, before as number | undefined)
         return p && { events: p.events.map((e) => phonePageEvent(e, id)), cursor: p.cursor }
       }
+      case 'chat.slash': {
+        // 인자는 대화 id 하나뿐. 설명 문구는 폰이 자기 언어로 채운다
+        if (!b.chatSlash || args.length !== 1) throw new Error('bad argument')
+        const l = b.chatSlash(str(args[0]))
+        return { cli: l.cli, known: l.known, items: slashItems(l, '', () => '') }
+      }
       case 'chat.send': {
         const t = str(args[1])
         if ((!t.trim() && !hasIds(args[2])) || t.length > MAX_TEXT) throw new Error('bad text')
@@ -295,14 +325,14 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
           const refs = takeRefs(id, args[2])
           // 앞 메시지를 기다린 사이 실행이 시작됐으면 대기열로 보낸다
           const busy = waited && b.chatList().find((c) => c.id === id)?.status === 'running'
-          return busy ? b.chatEnqueue(id, t, refs, parseChatMode(args[3])) : b.chatSend(id, t, refs, parseChatMode(args[3]))
+          return busy ? b.chatEnqueue(id, t, refs, parseChatMode(args[3]), mac) : b.chatSend(id, t, refs, parseChatMode(args[3]), mac)
         }))
       }
       case 'chat.enqueue': {
         const t = str(args[1])
         if ((!t.trim() && !hasIds(args[2])) || t.length > MAX_TEXT) throw new Error('bad text')
         const id = str(args[0])
-        return once.run(args[4], args[5], () => inOrder(id, args[2], () => b.chatEnqueue(id, t, takeRefs(id, args[2]), parseChatMode(args[3]))))
+        return once.run(args[4], args[5], () => inOrder(id, args[2], () => b.chatEnqueue(id, t, takeRefs(id, args[2]), parseChatMode(args[3]), mac)))
       }
       case 'chat.create': {
         // 인자는 에이전트 이름과 선택 인자 "기본 프롬프트 적용"(참/거짓, 없으면 참)뿐: 폴더·권한 모드·샌드박스·프로필·플래그는 폰이 줄 수 없다 (그 밖의 인자는 거부)
@@ -356,7 +386,7 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         if (!b.profiles()[q.agent].items.some((p) => p.id === q.profile)) throw new Error('없는 계정이에요. 다시 골라 주세요')
         if (b.chatList().length >= MAX_OPEN_CHATS) throw new Error('열린 채팅이 너무 많아요. 하나를 닫고 다시 시도해 주세요')
         try {
-          return info(b.chatNew(q))
+          return info(b.chatNew(q, mac))
         } catch (e) {
           throw new Error(hidePaths((e as Error).message))
         }
@@ -369,6 +399,15 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         const r = b.chatSwitchAgent(str(id), agent, str(model), str(effort))
         if (!r.ok) throw new Error(hidePaths(r.reason))
         return { pending: r.pending }
+      }
+      case 'chat.moveNow': {
+        // 인자는 대화 id와, 멈춘다고 보여 준 것의 id 배열뿐이다. 사용자만 누르게 chat.switchAgent와 같은 수준으로 막는다 (self-peer.ts, lock.ts)
+        if (!b.chatMoveNow) throw new Error('not allowed from remote')
+        const [id, shown] = args
+        if (args.length !== 2 || !Array.isArray(shown) || shown.length > 200 || !shown.every((x) => typeof x === 'string')) throw new Error('bad argument')
+        const r = b.chatMoveNow(str(id), shown as string[])
+        if (!r.ok) throw new Error(hidePaths(r.reason))
+        return { ok: true }
       }
       case 'chat.setModel': {
         // 인자는 id·모델·effort 문자열뿐이고, 값은 shared/models.ts 목록에 있어야 통과한다 (다른 플래그는 줄 수 없다)
@@ -427,7 +466,7 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         // 오케스트레이터와 함께 열리는 작업자까지 세어 상한을 지킨다. 이미 열린 기록은 새로 여는 것이 없다
         const need = rec && !rec.openChatId ? 1 + rec.openWorkerCount : 0
         if (need && b.chatList().length + need > MAX_OPEN_CHATS) throw new Error(`열린 채팅이 너무 많아요. 이 오케스트레이션은 작업자까지 ${need}개가 열려요. 다른 채팅을 닫고 다시 시도해 주세요`)
-        const r = b.pastSessionOpen(id)
+        const r = b.pastSessionOpen(id, mac)
         if (!r.ok) throw new Error(hidePaths(r.reason))
         return pastOpened(r)
       }
@@ -485,7 +524,7 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         const id = str(args[0])
         const live = b.chatLogs().some((c) => c.id === id && c.openChatId)
         if (!live && b.chatList().length >= MAX_OPEN_CHATS) throw new Error('열린 채팅이 너무 많아요. 하나를 닫고 다시 시도해 주세요')
-        const r = b.chatLogOpen(id)
+        const r = b.chatLogOpen(id, mac)
         if (!r.ok) throw new Error(r.reason)
         return { info: info(r.info), alreadyOpen: r.alreadyOpen }
       }
@@ -588,6 +627,17 @@ export function makeCall(b: RemoteBackend, attach?: AttachStore, art: ArtifactSt
         const r = b.setDefaultPrompt(input)
         if (!r.ok) throw new Error(r.reason)
         return { ok: true, ...r.value, max: DEFAULT_PROMPT_MAX }
+      }
+      case 'ui.modelDefaults':
+        if (!b.modelDefaults) throw new Error('not allowed from remote')
+        return b.modelDefaults()
+      case 'ui.setModelDefault': {
+        // 인자는 AI 이름, 모델, 추론 셋. 빈 글은 "고르지 않음". 값은 shared/models.ts 목록에 있어야 통과한다
+        if (!b.setModelDefault) throw new Error('not allowed from remote')
+        if (args.length !== 3) throw new Error('bad argument')
+        const r = b.setModelDefault({ [str(args[0])]: { model: str(args[1]), effort: str(args[2]) } })
+        if (!r) throw new Error('목록에 없는 모델입니다')
+        return r
       }
       case 'perm.pending':
         return b.permPending()
@@ -704,6 +754,31 @@ export function forwardArgs(channel: string, args: unknown[], projectOf?: Remote
   return args
 }
 
+const TERM_LOG = { open: ['/terminal/open', '새 터미널을 열었어요'], attach: ['/terminal/attach', '터미널에 연결했어요'], end: ['/terminal/end', '터미널을 끝냈어요'] } as const
+const GRANT_LOG = {
+  files: [['/grant/files', '파일 보기를 껐어요'], ['/grant/files', '파일 보기를 켰어요']],
+  terminal: [['/grant/terminal', '터미널을 껐어요'], ['/grant/terminal', '터미널을 켰어요']],
+  work: [['/grant/work', '일 받기를 껐어요'], ['/grant/work', '일 받기를 켰어요']],
+  approve: [['/grant/approve', '위험한 승인 받기를 껐어요'], ['/grant/approve', '위험한 승인 받기를 켰어요']]
+} as const
+
+const noWork = (): never => {
+  throw new MacScopeError()
+}
+
+/** 연결한 맥이 맡긴 일 (work-in.ts) */
+export interface WorkCalls {
+  handle(peer: { device: string; name: string }, method: string, args: unknown[]): unknown
+  /** 일 받기를 껐거나 기기를 해제했다 */
+  revoke(device: string): unknown
+}
+
+/** 연결한 맥의 files.*, term.*, work.* (권한은 server.ts가 본다) */
+export const macCall = (files: MacFiles, terminals: MacTerminals, work?: WorkCalls): NonNullable<RemoteServerOptions['mac']> => ({
+  handle: (client, peer, m, a) => (m === 'files.list' ? files.list(a[0], a[1]) : m === 'files.read' ? files.read(a[0], a[1], a[2], a[3], a[4]) : !m.startsWith('work.') ? terminals.handle(client, peer, m, a) : work ? work.handle(peer, m, a) : noWork()),
+  drop: (client) => terminals.drop(client)
+})
+
 /** 원격 접속 켜기/끄기·모드·토큰·짝 맺은 기기·인증서·상태·QR을 묶는다 */
 export class RemoteService {
   private server: RemoteServer | null = null
@@ -724,6 +799,10 @@ export class RemoteService {
   private mdns: Pick<MdnsAdvertiser, 'host' | 'start' | 'stop'>
   private hostList: HostName[] = []
   private hostTimer: NodeJS.Timeout | null = null
+  private files: MacFiles | null
+  /** 다른 맥이 함께 보는 터미널. pty.ts의 출력과 창 크기가 여기로도 온다 */
+  readonly terminals: MacTerminals | null
+  private verifying = false
   /** 지금 서버를 띄운 설정 (바뀌면 다시 띄운다) */
   private running: RemoteConfig | null = null
 
@@ -744,7 +823,56 @@ export class RemoteService {
     }
     this.log = deps.log ?? new AccessLog(join(dir, 'logs', 'remote-access.jsonl'))
     this.mdns = deps.mdns ?? new MdnsAdvertiser()
+    const m = deps.mac
+    this.files = m ? new MacFiles({ projects: m.projects }) : null
+    this.terminals = m ? new MacTerminals({ ...m.terminals, projects: m.projects, log: (id, what) => this.logMac(id, TERM_LOG[what]) }) : null
   }
+
+  /** 맥에 켜 준 것과 터미널을 쓴 때만 남긴다. 친 글, 화면, 파일 이름은 남기지 않는다 */
+  private logMac(id: string, [path, note]: readonly [string, string]): void {
+    this.log.write({ ts: Date.now(), ip: this.devs.list().find((d) => d.id === id)?.lastIp ?? '', method: 'MAC', path, status: 200, device: id, note })
+  }
+
+  /**
+   * 연결한 맥의 파일 보기·터미널·일 받기·위험한 승인 켜고 끄기. 메인 창의 IPC만 부른다: makeCall에도 도구에도 없다.
+   * 파일 보기 말고는 켤 때 본인 확인을 거치고, 확인하지 못하면 켜지 않는다
+   */
+  async grantDevice(id: string, what: MacGrant, on: boolean): Promise<boolean> {
+    const d = this.devs.list().find((x) => x.id === id && x.kind === 'mac')
+    if (!d) return false
+    if (on && this.deps.approvalBlock?.()) throw new Error('기기 등록 파일이 마에로 밖에서 바뀌어 켜지 않았어요. 먼저 그 알림을 확인해 주세요')
+    if (on && what !== 'files' && !d[what]) {
+      if (this.verifying || !this.deps.verifyUser) return false
+      this.verifying = true
+      const ok = await this.deps.verifyUser(d.name, what).catch(() => false).finally(() => (this.verifying = false))
+      if (!ok) return false
+    }
+    if (this.devs.grant(id, what, on)) {
+      this.logMac(id, GRANT_LOG[what][on ? 1 : 0])
+      if (what === 'work' && !on) this.deps.mac?.work?.().revoke(id)
+      this.server?.grantsChanged(id)
+      this.deps.grantsChanged?.()
+      this.emit()
+    }
+    return this.devs.can(id, what) === on
+  }
+
+  private grants = (id: string) => ({ files: !!this.files && this.devs.can(id, 'files'), terminal: !!this.terminals && this.devs.can(id, 'terminal'), ...(this.deps.mac?.work ? { work: this.devs.can(id, 'work') } : {}), approve: this.mayApprove(id) })
+
+  /** 이 기기에서 위험한 승인을 허용해도 되는가. 기기 파일이 앱 밖에서 바뀌었으면 아니다 */
+  mayApprove = (id: string): boolean => this.devs.can(id, 'approve') && !this.deps.approvalBlock?.()
+
+  private risk = (r: PermissionRequest | string): boolean => {
+    const p = typeof r === 'string' ? this.backend.permPending().find((x) => x.id === r) : r
+    return !p || riskyForMac(p, this.backend.chatList().find((c) => c.id === p.chatId)?.cwd)
+  }
+
+  /** 이 기기가 맡긴 일이 바뀌었다. 내용은 그 기기가 물어서 받는다 */
+  workChanged(id: string): void {
+    this.server?.tellMac(id, 'mac:work')
+  }
+
+  private about = () => this.deps.about?.() ?? { version: '', name: localHostName() }
 
   private get port(): number {
     return this.portOverride || this.cfg().port
@@ -770,6 +898,7 @@ export class RemoteService {
       port: this.port,
       addresses: s?.addresses ?? [],
       devices: s?.devices ?? 0,
+      macs: s?.macs ?? 0,
       error: s?.error,
       push: this.backend.push?.status(),
       config: this.cfg(),
@@ -778,7 +907,8 @@ export class RemoteService {
       tls: policy.tls,
       mdnsHost: s?.running ? this.hostList.find((h) => h.kind === 'mdns')?.name : undefined,
       bootstrap: s?.bootstrap ?? [],
-      pairingExpiresAt: this.pairing.active()?.expiresAt ?? null,
+      pairingExpiresAt: this.pairExpiry('phone'),
+      macLinkExpiresAt: this.pairExpiry('mac'),
       locked: this.global.blocked() > 0
     }
   }
@@ -851,10 +981,19 @@ export class RemoteService {
             }
           }
         : undefined,
+      info: (device) => {
+        const a = this.about()
+        return serverInfo(a.name, a.version, device && this.files ? this.grants(device) : undefined)
+      },
+      mac: this.files && this.terminals ? macCall(this.files, this.terminals, this.deps.mac?.work?.()) : undefined,
+      macRisk: this.risk,
+      leave: (device) => void this.revokeDevice(device),
       onPaired: () => {
         this.pairing.cancel()
         this.deps.onPaired?.()
-        this.widgets.keepDevices(this.devs.list().map((d) => d.id))
+        const left = this.devs.list().map((d) => d.id)
+        this.widgets.keepDevices(left)
+        this.backend.push?.keepDevices(left)
       },
       widget: this.backend.widgetSummary
         ? { tokens: this.widgets, summary: (locked) => this.backend.widgetSummary!(locked), issue: (name, device) => this.widgetIssue(name, device), list: () => this.widgets.list(), revoke: (id) => this.widgets.revoke(id) }
@@ -953,9 +1092,29 @@ export class RemoteService {
     return { code: formatPairCode(code), expiresAt, link, qrSvg: await qr(link) }
   }
 
-  pairCancel(): void {
-    this.pairing.cancel()
+  /** 그 종류의 코드가 살아 있으면 만료 시각 */
+  private pairExpiry(kind: DeviceKind): number | null {
+    const a = this.pairing.active()
+    return a?.kind === kind ? a.expiresAt : null
+  }
+
+  /** 폰 연결 화면이 닫힐 때도 부른다: 복사해 둔 다른 맥 링크는 건드리지 않는다 */
+  pairCancel(kind: DeviceKind = 'phone'): void {
+    if (this.pairExpiry(kind) !== null) this.pairing.cancel()
     this.emit()
+  }
+
+  /** "다른 맥 연결" 링크 (5분, 한 번). 폰의 짝 코드와 같은 규칙이고, 이 코드로 붙은 기기는 맥으로 적혀 mac-scope.ts의 일만 할 수 있다 */
+  macLink(): { link: string; expiresAt: number } {
+    if (!this.server || !this.running) throw new Error('원격 접속을 먼저 켜세요')
+    const ca = modePolicy(this.running.mode).tls ? this.tls.caInfo()?.pem : undefined
+    const urls = this.server.status().addresses.map((a) => a.url).filter(isSafeUrl)
+    // 테일스케일 주소를 먼저: 어디서든 닿는다
+    urls.sort((a, b) => Number(viaTailscale(b)) - Number(viaTailscale(a)))
+    if (!urls.length) throw new Error('테일스케일 주소를 찾지 못했어요. 이 맥에서 테일스케일을 켜 주세요')
+    const { code, expiresAt } = this.pairing.create('mac')
+    this.emit()
+    return { link: makeLink({ name: this.about().name, urls, code, ca }), expiresAt }
   }
 
   /** 잠기지 않은 폰 연결 수 */
@@ -994,9 +1153,12 @@ export class RemoteService {
   revokeDevice(id: string): boolean {
     const ok = this.devs.revoke(id)
     if (ok) {
+      this.deps.mac?.work?.().revoke(id)
       this.server?.disconnectDevice(id)
+      this.deps.grantsChanged?.()
       this.phoneLock.drop(id)
       this.widgets.revokeDevice(id)
+      this.backend.push?.dropDevice(id)
       // 마지막 폰을 해지했으면 남은 알림 구독도 그 폰의 것이다
       if (this.devs.registration() === 'none') this.backend.push?.revokeAll()
     }

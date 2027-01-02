@@ -1,6 +1,6 @@
 /**
  * 마에로 MCP stdio 서버 (오케스트레이터 도구 + 브라우저 도구 + Mac 앱 제어 도구).
- * 브라우저 도구의 엔진(ego lite 또는 내장 브라우저)은 IDE 메인 프로세스가 설정에 따라 고른다.
+ * 브라우저 도구의 엔진(기본은 내장 브라우저, 사용자가 고르면 ego lite)은 IDE 메인 프로세스가 설정에 따라 고른다.
  * IDE_BRIDGE_TOOLS(orchestrator,browser,computer,approval,trash,project,show)로 노출할 도구 묶음을 정한다.
  * 메인 에이전트(claude/codex)가 이 프로세스를 MCP 서버로 실행한다.
  * 도구 호출을 IDE 메인 프로세스의 유닉스 소켓(IDE_BRIDGE_SOCK)으로 넘긴다.
@@ -45,12 +45,12 @@ const STEP_ACTIONS = ['click', 'type', 'select', 'press_key', 'scroll', 'wait', 
 const BROWSER_TOOLS = [
   {
     name: 'browser_navigate',
-    description: '브라우저(ego lite 또는 마에로 내장 브라우저)에서 주소를 연다 (http/https, localhost:3000 같은 짧은 형식 가능). 페이지 텍스트와 상호작용 요소 목록을 돌려준다.',
+    description: '브라우저(마에로 내장 브라우저, 사용자가 고르면 ego lite)에서 주소를 연다 (http/https, localhost:3000 같은 짧은 형식 가능). 페이지 텍스트와 상호작용 요소 목록을 돌려준다.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' }, leave: { type: 'boolean', description: '지금 페이지가 저장 안 한 내용 때문에 나가기를 막아도 버리고 나간다 (기본 false: 머무르고 알림)' } }, required: ['url'] }
   },
   {
     name: 'browser_snapshot',
-    description: '현재 페이지의 제목·URL·상호작용 요소([ref] role "이름")·본문 텍스트를 읽는다. 다른 출처 iframe(결제 폼 등) 안의 요소는 "[frame f2] … 출처 …" 묶음에 [f2:e5] 형식 ref로 나온다.',
+    description: '현재 페이지의 제목·URL·상호작용 요소([ref] role "이름")·본문 텍스트를 읽는다. 이름 없는 아이콘 버튼에는 그림·속성에서 뽑은 짐작인 힌트(…)="…"가 붙고, 열린 모달이 있으면 그 안의 요소가 먼저 나온다. 다른 출처 iframe(결제 폼 등) 안의 요소는 "[frame f2] … 출처 …" 묶음에 [f2:e5] 형식 ref로 나온다.',
     inputSchema: { type: 'object', properties: { max_chars: { type: 'number', description: '본문 최대 글자 수 (기본 8000)' } } }
   },
   {
@@ -78,7 +78,7 @@ const BROWSER_TOOLS = [
     name: 'browser_fill_secret',
     description:
       '키체인의 비밀값을 마에로가 직접 칸에 넣는다: 로그인 비밀번호, 카드 번호·CVC 같은 민감 칸(iframe 안 "f2:e5" ref 포함). name은 사용자가 키체인에 등록한 비밀값 이름(예: GMAIL_PASSWORD)이고, 값은 읽지도 돌려받지도 않는다. ' +
-      'https 페이지(iframe이면 그 iframe도, http는 localhost만)에서만 동작한다. 그 비밀값을 쓰는 사이트가 맞는지 먼저 확인한다. batch 안에서는 쓸 수 없다. submit이면 입력 뒤 Enter.',
+      'https 페이지(iframe이면 그 iframe도, http는 localhost만)에서만 동작한다. 비밀값마다 넣을 수 있는 사이트가 정해져 있다(아직 없으면 처음 넣은 사이트에 묶인다). 그 비밀값을 쓰는 사이트가 맞는지 먼저 확인하고, 다른 사이트라고 거부되면 다른 방법으로 넣지 말고 사용자에게 알린다. batch 안에서는 쓸 수 없다. submit이면 입력 뒤 Enter.',
     inputSchema: {
       type: 'object',
       properties: { ...target, name: { type: 'string', description: '키체인에 등록된 비밀값 이름' }, submit: { type: 'boolean' }, ...snapshotArg },
@@ -323,6 +323,32 @@ function loadComputerTools(): Promise<void> {
   return computerLoaded
 }
 
+/**
+ * 연결한 다른 맥에 맡기기는 사용자가 두 맥에서 모두 켰을 때만 보인다. 목록을 줄 때마다 다시 묻는다.
+ * 여기 오는 것은 맥 이름뿐이다 (주소·토큰·프로젝트 이름은 오지 않는다).
+ */
+async function withMacs(tools: object[]): Promise<object[]> {
+  if (!ENABLED.has('orchestrator')) return tools
+  const macs = await (callBridge('orchestrator.macs', {}) as Promise<string[]>).catch(() => [])
+  if (!Array.isArray(macs) || !macs.length) return tools
+  return (tools as { name: string; description: string; inputSchema: { properties: object } }[]).map((t) => {
+    if (t.name === 'close_worker') return { ...t, description: `${t.description} mac으로 맡긴 일이 도는 중이면 거부하지 않고 멈춘다.` }
+    if (t.name !== 'spawn_worker') return t
+    return {
+      ...t,
+      description: `${t.description} 사용자가 다른 맥에서 돌리라고 하면 mac과 project를 넣어 그 맥의 마에로에 맡긴다. 그 맥의 계정·규칙·승인으로 돌고, 결과는 다른 작업자처럼 자동으로 온다. 이 맥의 파일은 그 맥에 없으니 필요한 내용은 task에 적되 비밀값은 넣지 않는다.`,
+      inputSchema: {
+        ...t.inputSchema,
+        properties: {
+          ...t.inputSchema.properties,
+          mac: { type: 'string', enum: macs, description: '일을 맡길 다른 맥. 사용자가 그 맥을 말했을 때만 넣는다. 생략하면 이 맥에서 돈다' },
+          project: { type: 'string', description: 'mac을 넣었을 때만: 그 맥에 등록된 프로젝트 이름. 모르면 빼고 부른다. 고를 수 있는 이름을 오류로 알려 준다' }
+        }
+      }
+    }
+  })
+}
+
 function callBridge(method: string, params: Record<string, unknown>): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const sock = connect(SOCK)
@@ -356,13 +382,13 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
         return reply(id, {
           protocolVersion: params?.protocolVersion || '2025-06-18',
           capabilities: { tools: {} },
-          serverInfo: { name: `${APP_SLUG}-bridge`, version: '0.1.1' }
+          serverInfo: { name: `${APP_SLUG}-bridge`, version: '0.1.4' }
         })
       case 'ping':
         return reply(id, {})
       case 'tools/list':
         await loadComputerTools()
-        return reply(id, { tools: TOOLS })
+        return reply(id, { tools: await withMacs(TOOLS) })
       case 'tools/call': {
         try {
           if (String(params.name).startsWith('computer_')) await loadComputerTools()

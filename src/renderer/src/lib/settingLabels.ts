@@ -37,13 +37,16 @@ export const SETTING_NAME: Record<SettingId, PlainKey> = {
   phonePush: 'phoneNotifications',
   remote: 'remoteAccess',
   setup: 'frSetup',
+  macs: 'setMacs',
   accounts: 'accounts',
+  newChatModels: 'newChatDefaults',
   otherAi: 'acpSection',
   dictationEngine: 'setDictationEngine',
   dictationWords: 'setDictationWords',
   voiceChat: 'voiceChat',
   voiceProgress: 'setProgress',
   voicePhoneBarge: 'setBarge',
+  handsFree: 'handsFree',
   voiceHotkey: 'setHotkey',
   voiceModels: 'setVoiceModels',
   globalShortcuts: 'scGlobal',
@@ -51,10 +54,12 @@ export const SETTING_NAME: Record<SettingId, PlainKey> = {
   browserShortcuts: 'scBrowser',
   fixedShortcuts: 'scFixed',
   agentControl: 'setAgentControl',
+  secretSites: 'setSites',
   autoSend: 'setAutoSend',
   autoDelivery: 'automaticDeliveryOfWorkerResults',
   autoClose: 'setAutoClose',
-  macPermissions: 'setMacPermissions'
+  macPermissions: 'setMacPermissions',
+  appPushKey: 'setAppPushKey'
 }
 
 /** 단축키의 이름 (설정 › 단축키). 키는 shared/shortcuts.ts에 있다 */

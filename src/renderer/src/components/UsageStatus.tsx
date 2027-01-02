@@ -11,6 +11,7 @@ import { Tip } from '../ui/tooltip'
 import { cn } from '../lib/cn'
 import { tr, tw } from '../lib/i18n'
 import { useUsage } from '../lib/useUsage'
+import { onOpenUsage } from '../lib/usageNav'
 
 const AGENTS: UsageAgent[] = ['claude', 'codex', 'gemini']
 const TEXT: Record<UsageLevel, string> = { ok: 'text-fg-muted', warn: 'text-warning', danger: 'text-danger', unknown: 'text-fg-faint' }
@@ -81,6 +82,7 @@ export function UsageRow({ u, onGeminiLogin }: { u: AgentUsage; onGeminiLogin?()
 export default function UsageStatus({ onGeminiLogin }: { onGeminiLogin?(): void }) {
   const snap = useUsage()
   const [open, setOpen] = useState(false)
+  useEffect(() => onOpenUsage(() => setOpen(true)), [])
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(Date.now())
   // 남은 시간 표시는 1분마다 다시 그린다
@@ -107,7 +109,7 @@ export default function UsageStatus({ onGeminiLogin }: { onGeminiLogin?(): void 
           {snap
             ? AGENTS.map((a) => (
                 <span key={a} className={cn('inline-flex items-center gap-1', TEXT[agentLevel(snap[a])])}>
-                  <AgentMark agent={a} size={12} />
+                  <AgentMark agent={a} size={12} named />
                   {snap[a].account && <span className="max-w-24 truncate">{tw(profileLabel(snap[a].account))}</span>}
                   {tw(summarize(snap[a]))}
                 </span>

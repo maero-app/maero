@@ -72,6 +72,7 @@ function rig() {
     claudeBin: claude,
     claudeEnv: () => ({ PATH: process.env.PATH ?? '' }),
     models: () => ({ front: 'f' }),
+    handsFree: null,
     session: { resolve: (t, exact) => pickSession(chats, t, exact), send: (id, _text, cb) => (sent.push({ id, cb }), () => {}), interrupt: () => {} },
     tts: fakeTts({ text: true }),
     savePin: (p: ConvChat | null) => saved.push(p?.id ?? null),

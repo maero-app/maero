@@ -11,7 +11,7 @@ import { parentsOf, type PrivatePaths } from './private-paths'
  * 막는 것은 승인 관련 파일과 원격 접속 포트뿐이고 나머지는 그대로 둔다. 물어볼 훅이 없는 CLI(Gemini, agy)는 홈의 민감 폴더 읽기도 막는다(private-paths.ts).
  *
  * 막지 못하는 것: 샌드박스 밖에서 새로 뜨는 프로세스(launchd에 맡긴 작업, 다른 앱에 시킨 일)와 아래 예외 프로그램.
- * 예외가 있는 이유: Chrome·Electron·Codex는 스스로 샌드박스를 걸어서 이 안에서는 뜨지 못하고, ps·top·sudo는 setuid라 거부된다.
+ * 예외가 있는 이유: Chrome·Electron·Codex는 스스로 샌드박스를 걸어서 이 안에서는 뜨지 못하고, ps·top·sudo는 setuid라 거부된다. 어느 실행 파일까지인지는 아래 FREE에 있다.
  *
  * 이 앱 자신은 예외가 아니다. 실행 파일이 ELECTRON_RUN_AS_NODE로 아무 node 코드나 돌리므로, 예외로 두면 에이전트가 앱을 거쳐 샌드박스 밖으로 나간다.
  * 브리지(bridge-server.js)도 같은 실행 파일로 돌지만 샌드박스 규칙은 인자를 보지 못한다. 그래서 Claude의 브리지는 인자까지 박아 둔
@@ -59,6 +59,28 @@ export function selfDir(real: string): string {
   return /\/bin$/.test(d) ? dirname(d) : d
 }
 
+/**
+ * 샌드박스 밖에서 뜨는 실행 파일. 앱 묶음을 통째로 열면 안 된다: Xcode.app에는 python3·git·make가, 다른 앱에도 node·python이 들어 있고,
+ * /usr/bin/python3와 /usr/bin/git은 xcode-select가 가리키는 Xcode 안의 것을 띄운다. 그래서 앱의 주 실행 파일(Contents/MacOS 바로 아래)만 연다.
+ * 도우미 프로세스는 이미 밖에 있는 주 실행 파일이 띄우므로 따로 열지 않는다.
+ *
+ * Xcode에서는 xcodebuild와 swift build·test·run·package만 연다. 둘 다 Package.swift와 빌드 스크립트를 sandbox-exec로 감싸 돌려서 이 안에서는 실패한다
+ * (sandbox_apply: Operation not permitted). swift·swiftc 자신은 스크립트를 돌리는 인터프리터이기도 해서 열지 않는다.
+ *
+ * 남는 위험: 여기 있는 것이 띄우는 프로세스는 모두 밖에서 돈다. 빌드 스크립트와 swift run으로 돌린 프로그램, node로 바꿔 띄운 다른 Electron 앱, 스크립트를 받는 앱이 그렇다.
+ * 경로로만 가리므로 이 경로에 새로 만든 실행 파일도 밖에서 돈다. SECURITY.md의 "샌드박스 예외 프로그램"에도 적었다.
+ */
+const FREE = [
+  '^/Applications/[^/]+\\.app/Contents/MacOS/[^/]+$',
+  // ChatGPT·Codex 앱에 든 codex. 같은 이름의 셸 스크립트(codex-cli/bin/codex)는 열지 않는다: PATH의 다른 프로그램을 부른다
+  '^/Applications/[^/]+\\.app/Contents/Resources/(([^/]+/)*[^/]+\\.app/Contents/MacOS/)?codex$',
+  '^/Applications/([^/]+/)*Xcode[^/]*\\.app/Contents/Developer/(usr/bin/xcodebuild|Toolchains/[^/]+\\.xctoolchain/usr/bin/swift-(build|package|run|test))$',
+  '/node_modules/electron/dist/Electron\\.app/Contents/MacOS/Electron$',
+  '/ms-playwright/([^/]+/)*([^/]+\\.app/Contents/MacOS/[^/]+|chrome-headless-shell|headless_shell)$'
+]
+/** 주 실행 파일 자리에 있어도 열지 않는 이름: 인터프리터, 셸, git */
+const NEVER_FREE = '/Contents/MacOS/((ba|z|da|k|c|tc|fi)?sh|pythonw?|pypy|perl|ruby|node|deno|bun|php|lua|git)[0-9.]*$'
+
 /** 실행 파일이 든 가장 바깥 .app (없으면 그 파일) */
 export const appBundle = (exec: string): string => /^.*?\.app(?=\/)/.exec(exec)?.[0] ?? exec
 
@@ -87,7 +109,8 @@ export function guardProfile(o: { roots: string[]; ports: number[]; exec: string
     ...also(['file-link'], 'deny', noWrite),
     `(deny network-outbound ${o.roots.map((r) => rx(socketPattern(r))).join(' ')} ${o.ports.map((p) => `(remote tcp "localhost:${p}")`).join(' ')})`,
     '(allow process-exec (with no-sandbox) (literal "/bin/ps") (literal "/usr/bin/top") (literal "/usr/bin/sudo")',
-    `  (regex #"^/Applications/[^/]+\\.app/Contents/") (regex #"/node_modules/electron/dist/Electron\\.app/Contents/MacOS/Electron$") (regex #"/ms-playwright/"))`,
+    `  ${FREE.map((r) => `(regex #"${r}")`).join(' ')})`,
+    `(allow process-exec ${rx(NEVER_FREE)})`,
     `(allow process-exec (subpath ${q(appBundle(o.exec))}))`,
     ...(o.self ? [`(allow process-exec (subpath ${q(o.self)}))`] : []),
     ...(o.open ? [`(allow ${READ} (literal ${q(realPath(o.open.token))}))`, `(allow network-outbound (literal ${q(realPath(o.open.sock))}))`] : []),

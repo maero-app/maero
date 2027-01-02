@@ -17,6 +17,9 @@ export const VOICE_POLICY = {
 /** 앞단 기본 모델. 설정 voiceFrontModel로 바꾼다 */
 export const DEFAULT_VOICE_FRONT_MODEL = 'claude-opus-5-6'
 
+/** 핸즈프리로 맥 앱을 조작하는 모델. 설정 voiceExecModel로 바꾼다 */
+export const DEFAULT_VOICE_EXEC_MODEL = 'claude-sonnet-5-5'
+
 /** macOS 판 글("26.1", "27.2.0")로 음성 대화를 쓸 수 있는지 본다 */
 export function voiceMacOk(version: string): boolean {
   return Number.parseInt(version, 10) >= VOICE_POLICY.minMacOS
@@ -111,6 +114,32 @@ export const EMPTY_REPLY = '(빈 답)'
 /** 답은 왔는데 요약을 만들지 못했을 때 */
 export const ARRIVED_SAY = '답이 왔어요. 화면에서 확인해 주세요.'
 
-const OWN_SAYS = new Set([MERGED_SAY, STOP_SAY, MIC_CHECK_SAY, TASK_SAY, PASS_SAY, RETRY_SAY, EMPTY_SAY, EMPTY_REPLY, ARRIVED_SAY])
+/** 핸즈프리. 켜는 방법은 되울림이 명령으로 들리지 않게 "켜 줘"를 그대로 읽지 않는다 */
+export const HANDS_FREE_OFF_SAY = '핸즈프리가 꺼져 있어요. 켜 달라고 말하거나 화면의 핸즈프리 스위치를 켠 뒤 다시 말해 주세요.'
+export const HANDS_FREE_TURNED_ON_SAY = '네, 핸즈프리를 켰어요. 말로 맥을 조작할 수 있어요.'
+export const HANDS_FREE_TURNED_OFF_SAY = '네, 핸즈프리를 껐어요.'
+export const HANDS_FREE_ALREADY_ON_SAY = '핸즈프리는 이미 켜져 있어요.'
+export const HANDS_FREE_ALREADY_OFF_SAY = '핸즈프리는 이미 꺼져 있어요.'
+export const HANDS_FREE_PHONE_SAY = '핸즈프리를 켜려면 폰 화면에서 켜기를 눌러 주세요.'
+export const APP_BLOCKED_SAY = '그 앱은 음성으로 조작하지 않아요.'
+export const SIMPLE_FAILED_SAY = '하지 못했어요. 다시 말해 주세요.'
+export const HANDS_FREE_DONE_SAY = '끝났어요.'
+export const HANDS_FREE_FAILED_SAY = '하지 못했어요.'
+export const HANDS_FREE_START_FAIL_SAY = '실행 담당을 띄우지 못했어요. 잠시 뒤 다시 말해 주세요.'
+/** 핸즈프리에 필요한 것이 없을 때: 무엇이 필요하고 어디서 켜는지 */
+export const NEED_MAC_CONTROL_SAY = '핸즈프리로 앱을 조작하려면 마에로의 Mac 앱 제어를 켜야 해요. 설정의 고급에서 "에이전트가 Mac 앱을 조작하도록 허용"을 켠 뒤 다시 말해 주세요.'
+export const NEED_ENGINE_SAY = '화면 제어 엔진 Open Computer Use를 실행하지 못했어요. 터미널에서 npm i -g open-computer-use 명령으로 설치한 뒤 다시 말해 주세요.'
+export const NEED_PERMISSION_SAY = 'macOS 권한이 필요해요. 시스템 설정의 개인정보 보호 및 보안에서 Open Computer Use 앱에 손쉬운 사용과 화면 및 시스템 오디오 기록을 켠 뒤 다시 말해 주세요.'
+export const NEED_CLAUDE_SAY = 'Claude CLI가 없어요. 마에로 설정의 계정·AI에서 설치한 뒤 다시 켜 주세요.'
+export const NEED_CLAUDE_LOGIN_SAY = 'Claude에 로그인되어 있지 않아요. 마에로 설정의 계정·AI에서 로그인한 뒤 다시 켜 주세요.'
+
+/** 핸즈프리의 고정 말 전부 */
+export const HANDS_FREE_SAYS = [
+  HANDS_FREE_OFF_SAY, HANDS_FREE_TURNED_ON_SAY, HANDS_FREE_TURNED_OFF_SAY, HANDS_FREE_ALREADY_ON_SAY, HANDS_FREE_ALREADY_OFF_SAY, HANDS_FREE_PHONE_SAY, APP_BLOCKED_SAY,
+  SIMPLE_FAILED_SAY, HANDS_FREE_DONE_SAY, HANDS_FREE_FAILED_SAY, HANDS_FREE_START_FAIL_SAY,
+  NEED_MAC_CONTROL_SAY, NEED_ENGINE_SAY, NEED_PERMISSION_SAY, NEED_CLAUDE_SAY, NEED_CLAUDE_LOGIN_SAY
+] as const
+
+const OWN_SAYS = new Set<string>([...HANDS_FREE_SAYS, MERGED_SAY, STOP_SAY, MIC_CHECK_SAY, TASK_SAY, PASS_SAY, RETRY_SAY, EMPTY_SAY, EMPTY_REPLY, ARRIVED_SAY])
 /** 앱이 정한 말인가. 사용자의 말과 AI가 쓴 글은 옮기지 않으려고 글 전체를 비교한다 */
 export const isOwnSay = (text: string): boolean => OWN_SAYS.has(text)

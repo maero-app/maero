@@ -298,6 +298,7 @@ async function service(where: 'mac' | 'phone', first: string, second: string, re
     claudeBin: bin('claude', FAKE_CLAUDE),
     claudeEnv: () => ({ PATH: process.env.PATH ?? '' }),
     models: () => ({ front: 'fake-front' }),
+    handsFree: null,
     session: { resolve: () => ({ id: 's1', title: '채팅' }), send: (_id, text) => (sent.push(text), () => {}), interrupt: () => {} },
     tts: fakeTts(),
     log: (m) => logs.push(m),

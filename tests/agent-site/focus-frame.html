@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>포커스 시험</title></head>
+<body>
+<label>바깥 칸 <input name="outer" aria-label="바깥 칸"></label>
+<div id="box" style="width:520px;height:220px"></div>
+<p id="len"></p>
+<script>
+  // ?child=주소: 안쪽 iframe. ?steal: iframe이 포커스를 받으면 바로 바깥 칸으로 가져온다 (안쪽에 넣을 글자를 가로채려는 페이지)
+  const q = new URLSearchParams(location.search), outer = document.querySelector('[name=outer]')
+  const show = () => { document.getElementById('len').textContent = '바깥 길이 ' + outer.value.length }
+  outer.oninput = show; show()
+  if (q.get('child')) { const f = document.createElement('iframe'); f.src = q.get('child'); f.width = 500; f.height = 200; document.getElementById('box').append(f) }
+  if (q.has('steal')) { const back = () => { if (document.activeElement && document.activeElement.tagName === 'IFRAME') outer.focus() }; addEventListener('blur', () => { back(); setTimeout(back) }); setInterval(back, 1) }
+</script>
+</body></html>

@@ -195,8 +195,10 @@ export const PUSH_JS = phoneText(String.raw`(function () {
   'use strict'
   var TAG = 'maero-approval'
   var standalone = !!(navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches))
-  // 아이폰 앱 안에서는 웹 푸시를 쓸 수 없고, 이 맥은 앱으로 보내는 알림을 지원하지 않는다. RidePush가 없으면 화면은 알림에 관한 것을 하나도 보이지 않는다
+  // 아이폰 앱 안에는 웹 푸시가 없고 앱이 애플 푸시로 받는다. 상태: on | off | denied | mac(이 맥에 애플 푸시 키가 없음). true를 넘기면 허용을 묻는다.
+  // 옛 앱에는 push가 없다: 그러면 RidePush도 없고, 화면은 알림에 관한 것을 하나도 보이지 않는다. mac일 때도 mobile-ui가 보이지 않게 한다
   var inApp = !!window.MaeroApp
+  var appPush = inApp && typeof MaeroApp.push === 'function' ? function (ask) { return Promise.resolve(MaeroApp.push(ask === true)).catch(function () { return 'mac' }) } : null
   var supported = !inApp && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
   var regP = null
 
@@ -317,12 +319,13 @@ export const PUSH_JS = phoneText(String.raw`(function () {
   function changed() { listeners.forEach(function (f) { try { f() } catch (_) {} }) }
   /** on | off | denied | home(홈 화면 추가 필요) | unsupported */
   function state() {
+    if (appPush) return appPush()
     if (!supported) return Promise.resolve(standalone ? 'unsupported' : 'home')
     if (Notification.permission === 'denied') return Promise.resolve('denied')
     return current().then(function (sub) { return Notification.permission === 'granted' && sub ? 'on' : 'off' }, function () { return 'off' })
   }
 
-  if (!inApp) window.RidePush = {
+  if (!inApp || appPush) window.RidePush = {
     state: state,
     onChange: function (f) { listeners.push(f) },
     /** 헤더용 벨 버튼. 꺼져 있으면 빨간 점과 "알림 받기", 켜져 있으면 체크 */
@@ -432,13 +435,20 @@ export const PUSH_JS = phoneText(String.raw`(function () {
       }
       // 작업 완료는 앱 안에서 따로 띄우지 않으므로, 꺼져 있으면 무엇을 못 받는지 알린다
       function offNote() { return el('p', '', T('whileOffFinishedChatsAnd')) }
+      // 아이폰 설정에서 알림을 막은 상태 (홈 화면 웹 앱과 아이폰 앱이 같은 안내를 쓴다)
+      function denied() { setSt('bad', 'x-circle', T('notificationsAreBlocked')); hint.textContent = appPush ? T('appPushBlocked') : T('inIphoneSettingsNotificationsApp'); fill([said, offNote()]) }
       function render() {
+        if (appPush) return appPush().then(function (s) {
+          if (s === 'on') { setSt('ok', 'check-circle', T('allowedThisPhoneGetsNotifications')); hint.textContent = T('appPushOn'); fill([prefsBox(), testBtn(), said]) }
+          else if (s === 'denied') denied()
+          else { setSt('warn', 'info', T('notificationsAreOff')); hint.textContent = T('tapTheButtonAndAllow'); var ab = btn(T('turnOnNotifications'), true, function () { return appPush(true) }); ab.classList.add('lg'); fill([ab, said, offNote()]) }
+        }).then(changed)
         if (!supported) {
           if (!standalone) { setSt('warn', 'info', T('addToTheHomeScreen')); hint.textContent = T('onIphoneOnlyAppsAdded'); fill([howTo(), offNote()]) }
           else { setSt('bad', 'x-circle', T('thisDeviceDoesntSupportNotifications')); hint.textContent = T('ios164OrLater'); fill([offNote()]) }
           changed(); return
         }
-        if (Notification.permission === 'denied') { setSt('bad', 'x-circle', T('notificationsAreBlocked')); hint.textContent = T('inIphoneSettingsNotificationsApp'); fill([said, offNote()]); changed(); return }
+        if (Notification.permission === 'denied') { denied(); changed(); return }
         // 구독 확인이 답하지 않는 기기가 있다: 빈 카드로 두지 않고, 오래 걸리면 확인하지 못했다고 알린다
         if (!row.firstChild) setSt('', 'info', T('checkingNotificationStatus'))
         var late = new Promise(function (_, no) { setTimeout(function () { no(new Error('late')) }, 8000) })

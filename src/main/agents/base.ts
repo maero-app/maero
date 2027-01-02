@@ -51,6 +51,8 @@ export interface SessionOptions {
   subagents?: SubagentSink
   /** 실행 중인 턴에 끼워 넣은 메시지의 결과와, 끼워 넣을 수 있게 된 순간을 받는 통로. Claude만 쓴다 */
   steer?: SteerSink
+  /** CLI가 알려 준 명령 목록 (가리지 않은 원본). Claude만 쓴다 */
+  commands?: (list: unknown) => void
   /** 바꾼 계정이 처음 답할 때까지 지켜보는 통로. Claude만 쓴다 */
   account?: AccountSink
   /** 예전 세션을 꼭 이어 가야 한다: 못 찾으면 조용히 새 대화로 시작하지 않고 실패로 알린다 (AI를 되돌린 첫 턴). ACP만 쓴다 */
@@ -64,6 +66,17 @@ export interface AccountSink {
   ok(): void
   /** 답하지 못했다. login: 로그인되지 않음, refused: 이어가기를 거부함. true면 원래 계정으로 곧 다시 보낸다: 턴을 끝내지 않고 기다린다 */
   failed(why: 'login' | 'refused'): boolean
+  /** 이 프로세스를 띄운 계정(profile)이 한도에 걸렸다. null이면 지금은 된다 */
+  limit(profile: string, l: AccountLimit | null): void
+}
+
+export interface AccountLimit {
+  /** 풀리는 시각(ms). 모르면 없다 */
+  until?: number
+  /** 모델과 상관없이 계정 전체에 걸린 한도다 (5시간·주간) */
+  wide?: true
+  /** 이 한도로 턴이 끝났다. unanswered: 모델이 아무 답도 하지 못했다 */
+  turn?: 'answered' | 'unanswered'
 }
 
 export interface SteerSink {
@@ -207,7 +220,7 @@ export abstract class ChatSession {
 
   protected emit(ev: ChatEvent): void {
     // 사용자 글과 최종 답에는 시각을 찍는다 (폰 채팅 화면의 시분초, 일반 채팅 기록)
-    if ((ev.type === 'user' || ev.type === 'text') && ev.at === undefined) ev = { ...ev, at: Date.now() }
+    if ((ev.type === 'user' || ev.type === 'text' || (ev.type === 'notice' && ev.mark)) && ev.at === undefined) ev = { ...ev, at: Date.now() }
     if (ev.type === 'turn-done') this.finalizeTools()
     this.track.event(ev)
     // 스트리밍 조각은 기록에 그대로 쌓지 않고 마지막 텍스트로 합친다
@@ -363,14 +376,17 @@ export abstract class ChatSession {
     })
   }
 
-  /** 마지막 어시스턴트 텍스트 */
+  /** 마지막 어시스턴트 텍스트. CLI가 스스로 처리한 명령(/context 등)이 낸 글은 답이 아니므로 그 앞의 답을 본다 */
   lastText(): string {
+    let said = ''
     for (let i = this.transcript.length - 1; i >= 0; i--) {
       const e = this.transcript[i]
-      if (e.type === 'text' || e.type === 'text-delta') return e.text
-      if (e.type === 'user') break
+      if (e.type === 'text' || e.type === 'text-delta') said ||= e.text
+      if (e.type !== 'user') continue
+      if (!e.command) break
+      said = ''
     }
-    return ''
+    return said
   }
 
   protected readLines(proc: ChildProcess, onJson: (o: any) => void, onStderr?: (s: string) => void): void {

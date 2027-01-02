@@ -2,7 +2,7 @@
 
 [English](#privacy-policy-for-maero-for-iphone)
 
-시행일: 2026년 12월 30일
+시행일: 2027년 1월 2일
 
 **개발자는 이 앱으로 데이터를 수집하지 않습니다.** 앱에는 개발자의 서버, 계정, 광고, 분석 도구가 없습니다. 앱은 사용자가 연결한 맥의 마에로와 통신합니다.
 
@@ -27,7 +27,7 @@
 ## 지우기
 - 앱에서 연결을 끊으면 연결 토큰, 위젯용 내용, 웹 화면의 자료를 아이폰에서 지웁니다. 앱 잠금 열쇠 정보와 이름 숨기기 같은 설정은 남을 수 있습니다.
 - 앱을 지워도 키체인의 값은 남을 수 있으니, 먼저 연결을 끊어 주세요.
-- 대화, 첨부, 연결한 기기 목록, 접속 기록은 맥에 있습니다. 맥에서 지우고, 맥의 폰 연결 설정에서 아이폰을 해지할 수 있습니다.
+- 대화, 첨부, 연결한 기기 목록, 접속 기록, 글로 바꾸지 못한 받아쓰기 녹음(최근 20개)은 맥에 있습니다. 맥에서 지우고, 맥의 폰 연결 설정에서 아이폰을 해지할 수 있습니다.
 - AI 회사로 전송된 내용은 그 회사에 삭제를 요청해야 합니다.
 
 ## 바뀔 때와 문의
@@ -37,7 +37,7 @@
 
 # Privacy Policy for Maero for iPhone
 
-Effective date: December 30, 2026
+Effective date: January 2, 2027
 
 **The developer does not collect any data through this app.** The app has no developer server, account, ads or analytics. It communicates with Maero on the Mac you connect.
 
@@ -62,7 +62,7 @@ The camera is used to scan the QR code and to take photos for a chat. Face ID is
 ## Deleting data
 - Disconnecting in the app deletes the connection tokens, widget content and web view data from your iPhone. App lock key information and settings such as hiding names may remain.
 - Keychain items may remain after you delete the app, so please disconnect first.
-- Chats, attachments, the list of connected devices and the connection log are on your Mac. Delete them there. You can also remove your iPhone in the phone settings on the Mac.
+- Chats, attachments, the list of connected devices, the connection log and dictation recordings that couldn't be turned into text (the latest 20) are on your Mac. Delete them there. You can also remove your iPhone in the phone settings on the Mac.
 - To delete content already sent to an AI company, contact that company.
 
 ## Changes and contact

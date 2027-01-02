@@ -5,6 +5,7 @@ import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import vm from 'node:vm'
 import { ApprovalModes } from '../../src/main/approval-mode'
 import { ChatManager } from '../../src/main/chat'
 import { ChatLogStore } from '../../src/main/chat-log'
@@ -12,6 +13,10 @@ import { agyPermissionArgs, geminiApprovalMode } from '../../src/main/agents/gem
 import { KEYCHAIN_SERVICE } from '../../src/shared/identity'
 import { setBin } from './helpers/set-bin'
 import { PermissionBroker } from '../../src/main/permissions'
+import { cleanUserText } from '../../src/main/chat-import'
+import { messageSource } from '../../src/shared/message-source'
+import { COPY_JS } from '../../src/main/remote/copy-client'
+import { MSGSOURCE_JS } from '../../src/main/remote/msgsource-client'
 import { makeCall } from '../../src/main/remote/service'
 import { isUntrusted, sealInit } from '../../src/main/sealed'
 import { loadState, saveState } from '../../src/main/state'
@@ -76,6 +81,9 @@ if (me === 'codex') {
 `
 
 const LINE = approvalLine()
+/** 사용자가 승인한 문구 그대로 */
+const FINISH =
+  '사용자가 맡기거나 승인한 일은 끝까지 직접 한다. 그 과정에서 나오는 체크박스, 약관 동의, 로그인, 본인 인증, 저장된 정보 입력, 다음·확인 버튼은 이미 승인된 것이니 눌러도 되는지 묻거나 눌러 달라고 시키지 않는다. 멈추고 알리는 때는 금액·상대·범위가 승인한 것과 달라졌을 때, 또는 지문이나 저장되지 않은 값처럼 사용자만 할 수 있는 것이 필요할 때뿐이다.'
 const count = (s: string, x: string) => s.split(x).length - 1
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 async function until(f: () => boolean, what: string) {
@@ -201,12 +209,12 @@ test('모드 → CLI: Claude는 도중에 바뀌고, Codex·Gemini는 다음 메
   assert.deepEqual(agyPermissionArgs('read-only'), ['--mode', 'plan'])
 })
 
-test('승인 규칙 한 줄: 체크를 끄면 그 말만 빠지고, 모두 끄면 "묻지 말고 진행한다"만 남는다', () => {
-  assert.equal(LINE, '다음은 하기 직전에 request_user_approval로 승인받는다: 결제·송금, 맥 암호 입력, 메일·메시지 발송과 게시, git push, 완전 삭제. 그 밖에는 묻지 말고 진행한다.')
+test('승인 규칙 한 줄: 체크를 끄면 그 말만 빠지고, 모두 끄면 목록이 빠진다. 맡은 일을 끝까지 하라는 두 줄은 늘 붙는다', () => {
+  assert.equal(LINE, '다음은 하기 직전에 request_user_approval로 승인받는다: 결제·송금, 맥 암호 입력, 메일·메시지 발송과 게시, git push, 완전 삭제. 그 밖에는 묻지 말고 진행한다. ' + FINISH)
   assert.equal(ASK_TOGGLES.length, 5)
   const no = approvalLine({ ...allAsks(), push: false })
   assert.ok(!no.includes('git push') && no.includes('완전 삭제'))
-  assert.equal(approvalLine(Object.fromEntries(ASK_TOGGLES.map((k) => [k, false])) as AskToggles), '묻지 말고 진행한다.')
+  assert.equal(approvalLine(Object.fromEntries(ASK_TOGGLES.map((k) => [k, false])) as AskToggles), '묻지 말고 진행한다. ' + FINISH)
   for (const k of ASK_TOGGLES) for (const text of ['hello', '/compact', '두 줄\n글']) {
     const line = approvalLine({ ...allAsks(), [k]: false })
     assert.ok(!line.includes('\n'))
@@ -218,6 +226,32 @@ test('승인 규칙 한 줄: 체크를 끄면 그 말만 빠지고, 모두 끄�
   const own = withApprovalLine('안녕', LINE)
   assert.equal(stripApprovalLine(withApprovalLine(own, LINE)), own)
   assert.equal(userCopyText(withApprovalLine('복사할 글', LINE)), '복사할 글')
+})
+
+test('옛 대화(두 줄이 없던 표식)와 새 대화: 말풍선·복사·가져오기·폰 스크립트가 모두 표식만 뗀다', () => {
+  const ctx = { window: {} as Record<string, any> }
+  vm.runInNewContext(MSGSOURCE_JS + ';\n' + COPY_JS, Object.assign(ctx, { document: {}, navigator: {} }))
+  const phone = ctx.window
+  const lists = [allAsks(), { ...allAsks(), password: false }, Object.fromEntries(ASK_TOGGLES.map((k) => [k, false])) as AskToggles]
+  for (const now of lists.map((a) => approvalLine(a))) {
+    const old = now.replace(' ' + FINISH, '')
+    assert.ok(old.endsWith('묻지 말고 진행한다.'))
+    for (const line of [now, old]) {
+      for (const text of ['안녕', '두 줄\n글', '/compact 앞부분만']) {
+        const sent = withApprovalLine(text, line)
+        assert.deepEqual([stripApprovalLine(sent), userCopyText(sent), cleanUserText(sent), phone.RideCopy.text({ kind: 'user', text: sent })], [text, text, text, text])
+      }
+      const auto = withApprovalLine('[마에로 자동 전달] 끝난 작업 1건입니다.', line)
+      assert.deepEqual([messageSource({ text: auto }), phone.RideMsgSource.source({ text: auto })], ['auto-delivery', 'auto-delivery'])
+    }
+    // 글자가 하나라도 다르면 우리가 붙인 것이 아니다
+    const near = withApprovalLine('안녕', now.replace('약관 동의', '약관'))
+    assert.equal(stripApprovalLine(near), near)
+  }
+  // 음성 핸즈프리의 실행 담당도 같은 한 줄을 받는다
+  const src = (f: string) => readFileSync(join(process.env.INIT_CWD ?? process.cwd(), f), 'utf8')
+  assert.match(src('src/main/voice/conversation/hands-free-executor.ts'), /stream\.send\(withApprovalLine\(handoff, this\.o\.approvalRule\(\)\)\)/)
+  assert.equal(src('src/main/index.ts').match(/approvalRule(?: =|:) \(\) => approvalLine\(approvalModes\.asks\(\)\)/g)?.length, 2)
 })
 
 test('한 줄 붙이기: 보내는 길마다 에이전트가 받는 글에 정확히 한 번 있고, 화면·제목·기록에는 없다', async () => {
@@ -290,7 +324,7 @@ test('한 줄 붙이기: 슬래시 명령은 뒤에 붙고, "메시지마다 규
   const next = await go('바꾼 뒤')
   assert.ok(!next.includes('git push') && count(next, approvalLine(g.set.asks)) === 1)
   g.set.asks = Object.fromEntries(ASK_TOGGLES.map((k) => [k, false])) as AskToggles
-  assert.equal(await go('모두 끔'), '[Maero 승인 규칙] 묻지 말고 진행한다. [/Maero 승인 규칙]\n\n모두 끔')
+  assert.equal(await go('모두 끔'), `[Maero 승인 규칙] 묻지 말고 진행한다. ${FINISH} [/Maero 승인 규칙]\n\n모두 끔`)
 })
 
 test('바꾸는 길: 앱 창의 IPC와 인증된 폰 연결뿐이다. 에이전트 도구에는 없다', async () => {
@@ -313,7 +347,7 @@ test('대화마다 고른 모드는 기본 모드가 바뀌어도 남고, 작업
   m.setDefault('manual')
   assert.deepEqual([m.of('c'), m.of('other'), m.of(undefined)], ['bypass', 'manual', 'manual'])
   const src = readFileSync(join(process.env.INIT_CWD ?? process.cwd(), 'src/main/index.ts'), 'utf8')
-  assert.match(src, /chats\.modeOf = \(chatId\) => approvalModes\.of\(modeKey\(rootOf\(chatId\)\)\)/)
+  assert.match(src, /chats\.modeOf = \(chatId\) => capMode\(chatId, approvalModes\.of\(modeKey\(rootOf\(chatId\)\)\)\)/)
 })
 
 // 마지막에 둔다: 서명 검사를 켜면 이 파일의 다른 시험에도 적용된다

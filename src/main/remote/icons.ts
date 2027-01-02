@@ -4,9 +4,11 @@
 // 스타일은 app.css의 .ic / .gx 가 준다 (CSP가 style 속성을 막으므로 SVG에는 속성 대신 클래스만 쓴다).
 
 import { ACP_AGENTS } from '@shared/acp-agents'
-import { AGENT_MARK } from '@shared/agent-marks'
+import { AGENT_MARK, agentLogo, type LogoAgent } from '@shared/agent-marks'
 
 const mark = (m: string) => `<text class="logo" x="12" y="17.5" text-anchor="middle" font-size="${m.length > 1 ? 13 : 16}" font-weight="700">${m}</text>`
+/** 로고가 있으면 로고, 없으면 글자 (shared/agent-marks.ts) */
+export const agentIcon = (a: LogoAgent, logo = agentLogo(a)): string => (logo ? `<path class="logo" fill-rule="evenodd" d="${logo}"/>` : mark(AGENT_MARK[a]))
 
 /** 아이콘 24x24 안쪽 도형. 키 이름이 곧 스프라이트 id(i-이름)다. */
 export const ICONS: Record<string, string> = {
@@ -107,10 +109,10 @@ export const ICONS: Record<string, string> = {
   file: '<path d="M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9Z"/><path d="M13.5 3.5V9H19M9 13h6M9 16.5h4"/>',
   // 계정 (맥은 lucide CircleUserRound)
   user: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="10" r="2.5"/><path d="M7.5 18.5a4.75 4.75 0 0 1 9 0"/>',
-  // 에이전트는 로고 대신 글자 (shared/agent-marks.ts, shared/acp-agents.ts). 선이 아니라 채움이라 .logo가 currentColor로 칠한다
-  'agent-claude': mark(AGENT_MARK.claude),
-  'agent-codex': mark(AGENT_MARK.codex),
-  'agent-gemini': mark(AGENT_MARK.gemini),
+  // 에이전트: 회사 로고 (shared/agent-marks.ts), 로고가 없는 에이전트는 글자 (shared/acp-agents.ts). 선이 아니라 채움이라 .logo가 currentColor로 칠한다
+  'agent-claude': agentIcon('claude'),
+  'agent-codex': agentIcon('codex'),
+  'agent-gemini': agentIcon('gemini'),
   ...Object.fromEntries(ACP_AGENTS.map((a) => [`agent-${a.id}`, mark(a.mark)]))
 }
 

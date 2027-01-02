@@ -116,15 +116,15 @@ async function load(keep = false) {
     saves = []
     calls = []
     fail = ''
-    // 앞 시험의 쓰던 글이 화면을 떠날 때 다시 적히지 않게, 모아 쓰기가 끝난 뒤 지운다
-    await sleep(350)
-    await js(`localStorage.clear()`).catch(() => {})
+    // 앞 시험의 쓰던 글이 지운 뒤에 다시 적히지 않게, 화면을 닫아 모아 쓰던 것을 바로 적게 하고 같은 차례에 지운다 (시간을 재어 기다리면 느린 맥에서 어긋난다)
+    await js(`window.RideRules&&(RideRules.closed(),localStorage.clear())`)
   }
   await size(812)
   await chrome.tab.goto(base)
   await until(`document.querySelector('#tab-settings')`)
   await js(`document.querySelector('#tab-settings').click()`)
   await until(`document.querySelector('#set-rules')`)
+  if (!keep) assert.equal(await js(`RideRules.unsaved()`), false, '앞 시험의 쓰던 글이 남아 있다')
 }
 const row = `document.querySelector('#set-rules .v')`
 async function open() {

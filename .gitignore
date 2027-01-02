@@ -2,6 +2,7 @@ node_modules/
 out/
 dist/
 native/dictation/build/
+native/dictation-engines/build/
 native/voice/build/
 .claude/settings.local.json
 __pycache__/

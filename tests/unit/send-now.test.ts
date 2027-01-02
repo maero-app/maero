@@ -26,7 +26,8 @@ const VERSION = flag('v-old') ? '2.1.285' : '2.1.354'
 let pending = [], turn = null, n = 0, bg = [], dead = false
 const tasks = () => out({ type: 'system', subtype: 'background_tasks_changed', tasks: bg.map((t) => ({ task_id: t, task_type: 'local_bash' })) })
 const background = (id, ms) => { bg.push(id); tasks(); setTimeout(() => { if (dead) return; log({ bgdone: id }); bg = bg.filter((x) => x !== id); tasks() }, ms) }
-const take = (m) => { life(m.uuid, 'started'); log({ text: m.text, now: m.now }); turn.uuids.push(m.uuid); return m.text }
+// 읽은 것을 먼저 적고 알린다: 앱은 알림을 받자마자 다음으로 가고, 시험은 그때 이 파일을 읽는다
+const take = (m) => { log({ text: m.text, now: m.now }); life(m.uuid, 'started'); turn.uuids.push(m.uuid); return m.text }
 const result = (o) => out({ type: 'result', session_id: 's', usage: {}, subtype: 'success', is_error: false, result: '', user_message_uuids: turn.uuids, ...o })
 function next() {
   if (turn || !pending.length || dead) return

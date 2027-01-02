@@ -104,7 +104,7 @@ function world(o: { kind: Kind; pending?: Any; chats?: Any[]; perms?: Any[]; cli
       return Promise.resolve([])
     }
     const env: Record<string, unknown> = {
-      st, $, rpc, el: () => ({ appendChild: nop }), att: null, LK: { locked: () => locked }, document: doc, window: {}, location, fetch: fetchMac, Date: D, setTimeout: later, clearTimeout: clear,
+      st, $, rpc, el: () => ({ appendChild: nop }), att: null, slash: null, LK: { locked: () => locked }, document: doc, window: {}, location, fetch: fetchMac, Date: D, setTimeout: later, clearTimeout: clear,
       history: { pushState: nop, replaceState: nop }, sessionStorage: { getItem: (k: string) => (k === 'maero-view' && o.view ? JSON.stringify(o.view) : null), setItem: nop, removeItem: nop }, localStorage: ls,
       showTab: (t: string) => { st.tab = t }, goBack: () => { st.sel = null; st.view = null }, toast: (t: string, _b: Any, _ms: Any, u: Any) => toasts.push({ t, u }), connect: nop, chatInfo: () => st.chats.find((c: Any) => c.id === st.sel),
       setPerms: (l: Any[]) => { st.perms = l }, renderPerms: nop, renderPermTab: nop, loadHistory: async () => {}, showPermSheet: () => { st.sheet = true }, sendVisible: nop, flushOut: nop, RideRules: { changed: nop }, RidePin: { set: nop }, RideShow: { set: nop },

@@ -60,8 +60,36 @@ Main components:
 | Component | File | License | Copyright |
 |---|---|---|---|
 | Silero VAD | `native/voice/silero_vad.onnx` | MIT | Silero Team |
+| Claude, OpenAI, and Gemini logo paths from Lobe Icons (`@lobehub/icons-static-svg` 1.107.0), unchanged | `src/shared/agent-logos.ts` | MIT | LobeHub |
 
-License texts for Silero VAD and ONNX Runtime are in `licenses/`.
+License texts for Silero VAD, Lobe Icons, and ONNX Runtime are in `licenses/`.
+
+## Built into the dictation helpers
+
+`helpers/koasr` and `helpers/tinyasr` are built from these sources by `scripts/build-dictation-engines.mjs`, which pins the commits. The sources are not changed.
+
+| Component | Commit | License | Copyright |
+|---|---|---|---|
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | `fcdf11ce` (v0.6.0) | MIT | The transcribe.cpp authors |
+| ggml (inside transcribe.cpp) | same | MIT | The ggml authors |
+| miniz (inside transcribe.cpp) | same | MIT | RAD Game Tools, Valve Software, Rich Geldreich, Tenacious Software LLC |
+| Silero VAD (inside transcribe.cpp) | same | MIT | Silero Team |
+| [TinyASR](https://github.com/dkaraush/tinyasr) | `82df8aaa` | Apache-2.0 | The TinyASR authors |
+| Rust standard library (inside the TinyASR helper) | the version used to build | MIT or Apache-2.0 | The Rust Project contributors |
+
+License texts are in `licenses/`. The Apache-2.0 text is the same as Maero's own.
+
+## Downloaded when you choose a dictation engine
+
+These models are not part of Maero. Maero downloads them from Hugging Face when you press Download in settings or first dictate with that engine.
+
+| Model | Source | License |
+|---|---|---|
+| KoASR-Nano 450M (Q8 GGUF, about 528 MB) | `minpeter/koasr-nano-450m-gguf` | Apache-2.0 |
+| TinyASR Korean (about 40 MB, with Silero VAD) | `TelegramMessenger/TinyASR` | Apache-2.0 (Silero VAD: MIT) |
+| Whisper large-v3-turbo (about 1.6 GB) | `ggerganov/whisper.cpp` | MIT |
+
+According to its model card, TinyASR was trained primarily on [YODAS v3](https://huggingface.co/datasets/espnet/yodas3) by ESPnet, a corpus of Creative Commons-licensed YouTube audio. The model card gives its license as [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/); the dataset page is tagged CC BY 4.0 and says the audio was originally released under CC BY 3.0.
 
 ## Downloaded when you agree
 
@@ -69,7 +97,7 @@ Voice chat uses the Supertonic 3 speech model by Supertone Inc. (int8 build from
 
 ## Installed separately by you
 
-Maero can use these programs, but does not include them: Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, Grok, Muse, ego lite, Open Computer Use, whisper.cpp, and Tailscale. Their own terms apply. The Whisper speech model (MIT) is downloaded the first time you use dictation.
+Maero can use these programs, but does not include them: Claude Code, Codex CLI, Gemini CLI, Antigravity CLI, Grok, Muse, ego lite, Open Computer Use, whisper.cpp, and Tailscale. Their own terms apply.
 
 ## Trademarks
 

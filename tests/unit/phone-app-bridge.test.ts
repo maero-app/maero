@@ -123,7 +123,7 @@ test('설정: "위젯과 연결"은 앱 안에서만 보이고 앱의 설정을 
     const box = new El()
     const env: Record<string, unknown> = {
       $: () => box, st: { tab: 'settings', sel: null, lang: '' }, el, ic: () => new El('svg'), T: (k: string) => k, window: { MaeroApp }, MaeroApp,
-      MODE: { of: () => 'auto', name: () => '' }, RideRules: { unsaved: () => false }, RideResource: { card: () => new El() }, LK: { status: () => '' }, openAbsRules() {}, openSettings() {}, PUSH_WORD: {}, pushState: 'off'
+      MODE: { of: () => 'auto', name: () => '' }, RideRules: { unsaved: () => false }, RideResource: { card: () => new El() }, LK: { status: () => '' }, openAbsRules() {}, openSettings() {}, PUSH_WORD: {}, pushState: 'off', hasPush: () => false
     }
     new Function(...Object.keys(env), part('  function setRow(', '  // ── 화면 언어:') + '\n;renderSettings()')(...Object.values(env))
     return box.all().filter((x) => x.tag === 'button')
@@ -156,33 +156,40 @@ test('음성 대화: 앱이 init·why·start만 남겨도 새로 받기가 멈�
   assert.doesNotMatch(APP.replace(part('  // 아이폰 앱은 음성 대화를', '  function tipSeen()'), ''), /RideConversation\.sync\(/)
 })
 
-test('푸시: 앱 안에서는 RidePush가 없어 브라우저가 지원하더라도 아무것도 등록하지 않는다. 승인 시트는 그대로다', () => {
+test('푸시: 앱 안에서는 웹 푸시를 등록하지 않고 앱에 묻는다. push가 없는 옛 앱에는 RidePush가 없다. 승인 시트는 그대로다', async () => {
   const PUSH = String(ASSETS['/push.js'].body)
-  const load = (inApp: boolean) => {
+  const load = (app: Any) => {
     const asked: string[] = []
     const worker = { register: () => (asked.push('register'), new Promise(() => {})), addEventListener() {} }
-    const window: Any = { addEventListener() {}, PushManager: {}, Notification: {}, matchMedia: () => ({ matches: false }), ...(inApp ? { MaeroApp: { push: () => asked.push('app') } } : {}) }
+    const window: Any = { addEventListener() {}, PushManager: {}, Notification: {}, matchMedia: () => ({ matches: false }), ...(app ? { MaeroApp: app } : {}) }
     const document = { addEventListener() {}, createElement: (t: string) => new El(t), createElementNS: (_: string, t: string) => new El(t) }
     // 스크립트 안의 RidePush는 window.RidePush다
-    new Function('window', 'navigator', 'document', 'matchMedia', 'Notification', 'localStorage', 'fetch', 'setTimeout', PUSH)(window, { standalone: true, serviceWorker: worker }, document, window.matchMedia, { permission: 'default' }, { getItem: () => null }, () => new Promise(() => {}), () => 0)
+    new Function('window', 'navigator', 'document', 'matchMedia', 'Notification', 'localStorage', 'fetch', 'setTimeout', 'MaeroApp', PUSH)(window, { standalone: true, serviceWorker: worker }, document, window.matchMedia, { permission: 'default' }, { getItem: () => null }, () => new Promise(() => {}), () => 0, app)
     window.RidePush?.card()
-    return { asked, push: !!window.RidePush, perm: !!window.RidePerm }
+    return { asked, push: window.RidePush, perm: !!window.RidePerm }
   }
-  assert.deepEqual(load(true), { asked: [], push: false, perm: true })
-  assert.deepEqual(load(false), { asked: ['register'], push: true, perm: true })
-  assert.doesNotMatch(PUSH, /MaeroApp\.push/)
+  const old = load({ settings() {} })
+  assert.deepEqual([old.asked, !!old.push, old.perm], [[], false, true])
+  const web = load(null)
+  assert.deepEqual([web.asked, !!web.push, web.perm], [['register'], true, true])
+  // 카드를 그리기만 해서는 허용을 묻지 않는다 (ask는 단추를 누를 때만 true)
+  const asks: unknown[] = []
+  const app = load({ push: async (ask: unknown) => (asks.push(ask), 'on') })
+  assert.deepEqual([app.asked, asks, app.perm], [[], [false], true])
+  assert.equal(await app.push.state(), 'on')
+  assert.equal(await load({ push: () => Promise.reject(new Error('x')) }).push.state(), 'mac', '앱이 답하지 못하면 오류 대신 알림 화면을 보이지 않는다')
 })
 
-test('알림 줄·창·배너·빨간 점은 앱 안에서 나오지 않고, 브라우저와 홈 화면 웹앱에서는 그대로다', async () => {
-  const run = async (state: string | null) => {
+test('알림 줄·창·배너·빨간 점: 앱 안에서는 맥에 애플 푸시 키가 있을 때만 나오고, 브라우저와 홈 화면 웹앱에서는 그대로다', async () => {
+  const run = async (state: string | null, inApp = state === null) => {
     const box = new El(), sheet = new El(), dot = { hidden: true }
     const on: Record<string, () => void> = {}
     const tab = { querySelector: () => dot, setAttribute() {}, removeAttribute() {} }
     const RidePush = state === null ? undefined : { state: async () => state, onChange() {}, card: () => el('section', 'pushcard') }
     const env: Record<string, unknown> = {
       $: (q: string) => (q === '#tab-settings' ? tab : q === '#setsheet' ? sheet : box), st: { tab: 'settings', sel: null, lang: '' }, el, ic: () => new El('svg'), RidePush,
-      window: { RidePush, ...(state === null ? { MaeroApp: {} } : {}) }, document: { addEventListener: (t: string, f: () => void) => (on[t] = f) }, localStorage: { getItem: () => null }, renderList() {}, closeRules() {}, closeNew() {},
-      MODE: { of: () => 'auto', name: () => '' }, RideRules: { unsaved: () => false }, RideResource: { card: () => new El() }, LK: { status: () => '' }, openAbsRules() {}, RideVoice: {}, langCard() {}
+      window: { RidePush, ...(inApp ? { MaeroApp: {} } : {}) }, document: { addEventListener: (t: string, f: () => void) => (on[t] = f) }, localStorage: { getItem: () => null }, renderList() {}, closeRules() {}, closeNew() {},
+      MODE: { of: () => 'auto', name: () => '' }, RideRules: { unsaved: () => false }, RideResource: { card: () => new El() }, LK: { status: () => '' }, openAbsRules() {}, RideVoice: {}, langCard() {}, statusCard() {}
     }
     const js = part("  var BANNER_KEY = 'maero.pushBannerDismissed'", '  // ── 화면 언어:') + part('  function openSettings(what', '  if (window.RideArtifacts)')
     const x = new Function(...Object.keys(env), js + '\n;return { renderSettings, openSettings, pushBanner }')(...Object.values(env))
@@ -192,6 +199,10 @@ test('알림 줄·창·배너·빨간 점은 앱 안에서 나오지 않고, 브
     return { row: box.all().some((n) => n.id === 'set-push'), sheet: sheet.kids.length > 0, banner: !!x.pushBanner(), dot: !dot.hidden, opens: !!on['maero:push-open'] }
   }
   assert.deepEqual(await run(null), { row: false, sheet: false, banner: false, dot: false, opens: false })
+  const hidden = { row: false, sheet: false, banner: false, dot: false, opens: true }
+  assert.deepEqual(await run('mac', true), hidden)
+  assert.deepEqual(await run('on', true), { ...hidden, row: true, sheet: true })
+  for (const s of ['off', 'denied']) assert.deepEqual(await run(s, true), { row: true, sheet: true, banner: true, dot: true, opens: true }, s)
   assert.deepEqual(await run('off'), { row: true, sheet: true, banner: true, dot: true, opens: true })
   assert.deepEqual(await run('home'), { row: true, sheet: true, banner: true, dot: true, opens: true })
   assert.deepEqual(await run('on'), { row: true, sheet: true, banner: false, dot: false, opens: true })

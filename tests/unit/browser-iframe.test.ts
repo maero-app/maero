@@ -1,6 +1,10 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { BrowserAgent, PAGE_HELPERS } from '../../src/main/browser-agent'
+import { SecretSites } from '../../src/main/secret-sites'
 import type { SecretStore } from '../../src/main/secrets'
 import { chromeBin, launchChrome, serveSite, type Chrome } from './helpers/cdp-chrome'
 
@@ -20,7 +24,7 @@ let child: { port: number; close: () => void }
 const fakeStore = (): SecretStore => ({ allowed: (n) => n === 'TEST_CARD_CVC', read: async () => FAKE_CVC })
 
 function agent(store = fakeStore()) {
-  return new BrowserAgent(() => ({ name: 'builtin', tab: async () => chrome.tab }), () => {}, store)
+  return new BrowserAgent(() => ({ name: 'builtin', tab: async () => chrome.tab }), () => {}, store, undefined, new SecretSites(join(mkdtempSync(join(tmpdir(), 'sites-')), 's.json')))
 }
 
 /** 스냅샷 줄에서 이름이 든 요소의 ref (예: "f1:e7") */

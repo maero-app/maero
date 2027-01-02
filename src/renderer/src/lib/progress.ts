@@ -5,7 +5,7 @@ import { tr } from './i18n'
 /** 도구가 이만큼 돌면 도구 시간을 따로 보인다 */
 export const TOOL_TIME_MS = 10_000
 
-const LABEL = { working: 'progressWorking', thinking: 'progressThinking', writing: 'progressWriting', tool: 'progressTool', worker: 'progressWorker', subagent: 'progressSubagent', approval: 'progressApproval', switching: 'progressSwitching' } as const
+const LABEL = { working: 'progressWorking', thinking: 'progressThinking', writing: 'progressWriting', tool: 'progressTool', worker: 'progressWorker', subagent: 'progressSubagent', approval: 'progressApproval', switching: 'progressSwitching', compacting: 'progressCompacting' } as const
 
 export const progressLabel = (a: TurnActivity): string => tr(LABEL[a.kind])
 
@@ -20,6 +20,6 @@ export function progressText(a: TurnActivity, now: number): { label: string; det
     label: progressLabel(a),
     detail: [a.tool, a.detail].filter(Boolean).join(' '),
     time: formatElapsed(now - a.startedAt),
-    note: quiet > 0 ? tr('progressQuiet', { n: quiet }) : a.kind === 'tool' && a.since !== undefined && now - a.since >= TOOL_TIME_MS ? tr('progressToolTime', { time: formatElapsed(now - a.since) }) : ''
+    note: quiet > 0 ? tr('progressQuiet', { n: quiet }) : (a.kind === 'tool' || a.kind === 'compacting') && a.since !== undefined && now - a.since >= TOOL_TIME_MS ? tr(a.kind === 'tool' ? 'progressToolTime' : 'progressCompactTime', { time: formatElapsed(now - a.since) }) : ''
   }
 }

@@ -4,7 +4,6 @@ import { existsSync, chmodSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import type { WebContents } from 'electron'
 import { BIN } from './paths'
 import { geminiLogin } from './gemini-backend'
 import { baseEnv, dropApiKeys, tomlString } from './env'
@@ -18,8 +17,15 @@ import { tagProc, untagProc } from './proc-tags'
 
 const sessions = new Map<string, pty.IPty>()
 /** 화면이 새로고침돼도 터미널을 다시 붙일 수 있게 두는 것: 연 정보와 최근 출력, 지금까지 보낸 조각 수 */
-const screens = new Map<string, { info: SpawnResult; tail: string; seq: number }>()
+const screens = new Map<string, { info: SpawnResult; tail: string; seq: number; login: boolean }>()
 const TAIL = 256 * 1024
+/** 창으로 보내는 것 말고 출력을 함께 받는 곳 (다른 맥에 보여 주는 remote/mac-terminals.ts) */
+export interface PtyWatcher {
+  data(id: string, data: string): void
+  exit(id: string, code: number): void
+}
+let watcher: PtyWatcher | null = null
+export const watchPty = (w: PtyWatcher): void => void (watcher = w)
 /** 셸로 연 터미널 (앞에서 도는 프로그램을 알 수 있는 것) */
 const shells = new Set<string>()
 
@@ -83,34 +89,43 @@ function plan(req: SpawnRequest): Plan {
   return { file: shell, args: ['-l'], env, display: `${shell} -l`, rules: '' }
 }
 
-export function spawnSession(req: SpawnRequest, wc: WebContents): SpawnResult {
+export function spawnSession(req: SpawnRequest, send: (channel: string, ...args: unknown[]) => void, size = { cols: 100, rows: 30 }): SpawnResult {
   const cwd = existsSync(req.cwd) ? req.cwd : homedir()
   const p = plan({ ...req, cwd })
   const id = randomUUID()
-  const proc = pty.spawn(p.file, p.args, { name: 'xterm-256color', cols: 100, rows: 30, cwd, env: p.env })
+  const proc = pty.spawn(p.file, p.args, { name: 'xterm-256color', ...size, cwd, env: p.env })
   sessions.set(id, proc)
   tagProc({ pid: proc.pid }, 'terminal')
   if (req.agent === 'shell') shells.add(id)
   const info: SpawnResult = { id, agent: req.agent, profile: req.profile, cwd, commandLine: p.display.trim(), rulesInjected: p.rules }
-  const screen = { info, tail: '', seq: 0 }
+  const screen = { info, tail: '', seq: 0, login: !!req.loginFlow }
   screens.set(id, screen)
   proc.onData((d) => {
     screen.tail = (screen.tail + d).slice(-TAIL)
     screen.seq++
-    if (!wc.isDestroyed()) wc.send('pty:data', id, d, screen.seq)
+    send('pty:data', id, d, screen.seq)
+    watcher?.data(id, d)
   })
   proc.onExit(({ exitCode }) => {
     untagProc(proc.pid)
+    watcher?.exit(id, exitCode) // 마지막 화면이 남아 있을 때
     sessions.delete(id)
     shells.delete(id)
     screens.delete(id)
-    if (!wc.isDestroyed()) wc.send('pty:exit', id, exitCode)
+    send('pty:exit', id, exitCode)
   })
   return info
 }
 
 /** 살아 있는 터미널 (연 순서) */
 export const listSessions = (): SpawnResult[] => [...screens.values()].map((s) => s.info)
+/** 다른 맥에 보여도 되는 터미널. 계정 로그인용은 인증 코드가 보일 수 있어 뺀다 */
+export const sharedSessions = (): SpawnResult[] => [...screens.values()].filter((s) => !s.login).map((s) => s.info)
+/** 지금 창 크기 */
+export function sessionSize(id: string): { cols: number; rows: number } | null {
+  const s = sessions.get(id)
+  return s ? { cols: s.cols, rows: s.rows } : null
+}
 
 /** 최근 출력과 그 마지막 조각 번호. 이 번호까지의 pty:data는 이미 들어 있다 */
 export function sessionScreen(id: string): { tail: string; seq: number } | null {

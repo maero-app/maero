@@ -4,6 +4,8 @@
  *
  * - 시작: conv.start [채팅 id, 넘겨받기]. 다른 곳에서 대화 중이면 {ok:false, code:'busy', where}를 돌려주고, 폰이 넘겨받기를 고르면 그쪽을 끄고 시작한다.
  * - 끝: 폰의 conv.stop, 연결 끊김(drop), 응답·마이크 소리 없음, 오래 말 없음, 최대 시간, 맥에서 끄기. 끝나면 폰에 'end'를 보낸다.
+ * - 핸즈프리: 폰 대화는 늘 꺼진 채로 시작하고, 켤 때 확인 표시가 있어야 한다. 끝나면 맥에서 정해 둔 상태로 되돌린다.
+ *   조작 금지 앱 검사는 엔진 바깥(ide-ports.ts makeHandsFreeGuard)에 있어 폰에서도 그대로 거친다.
  * - 제한: 대화 1개, 조각 크기, 초당 받는 양, 분당 시작 횟수. 녹음은 저장하지 않고 로그에는 길이·시간·글자 수만 남긴다.
  */
 import type { ConvEndReason, ConvEvent, ConvStartResult, ConvState } from '@shared/types'
@@ -23,6 +25,7 @@ export interface ConvService {
   start(o: { mic: boolean; target: string | null; audio: AudioPort; source: 'phone'; engine: Partial<EngineConfig> }): Promise<ConvStartResult>
   stop(reason?: ConvEndReason, message?: string): void
   settled(): Promise<void>
+  setHandsFree(on: boolean): ConvState
   silence(): boolean
   /** 재생 중 말로 끊기 (수화기로 듣는 동안만). 설정이 꺼져 있거나 되울림으로 스스로 꺼졌으면 켜지지 않는다. 지금 켜졌는지 돌려준다 */
   setPhoneBarge(on: boolean): boolean
@@ -102,6 +105,8 @@ type Sess = {
   audio: PhoneAudio
   /** service.start를 부른 뒤 (그 전의 'off' 상태 알림은 이 대화 것이 아니다) */
   live: boolean
+  /** 끝나면 되돌릴 맥 쪽 핸즈프리 상태 */
+  macHandsFree: boolean
   startedAt: number
   lastRx: number
   lastMic: number
@@ -146,6 +151,12 @@ export class ConversationHub {
         return { ok: true }
       case 'conv.hush':
         return { ok: this.o.service.silence() }
+      case 'conv.handsFree': {
+        if (args[0] !== true && args[0] !== false) throw new Error('bad argument')
+        if (args[0] && args[1] !== true) return { ok: false, code: 'confirm' }
+        this.o.log({ t: 'phone_hands_free', on: args[0] })
+        return { ok: true, handsFree: this.o.service.setHandsFree(args[0]).handsFree }
+      }
       case 'conv.play': {
         const id = typeof args[1] === 'string' ? args[1] : ''
         const lat = Number(args[2])
@@ -238,10 +249,12 @@ export class ConversationHub {
     )
     const s: Sess = {
       client, chatId: id, title: chat.title, audio, live: false,
+      macHandsFree: this.o.service.state().handsFree,
       startedAt: now, lastRx: now, lastMic: 0, lastTalk: now, budget: BURST_BYTES, budgetAt: now, micBytes: 0, rtt: 0, turns: 0, outLogs: 0, cutLogs: 0, near: false,
       timer: setInterval(() => this.tick(s), this.o.tickMs ?? 2000)
     }
     this.s = s
+    if (s.macHandsFree) this.o.service.setHandsFree(false)
     this.ping(s)
     void this.run(s)
     return { ok: true, title: chat.title }
@@ -279,6 +292,11 @@ export class ConversationHub {
     if (this.s?.client === client) this.end('lost')
   }
 
+  /** 맥 화면에서 핸즈프리를 바꿨다: 폰 대화가 끝나도 그 선택을 따른다 */
+  macHandsFree(on: boolean): void {
+    if (this.s) this.s.macHandsFree = on
+  }
+
   /** 대화 엔진 사건 (맥 화면에 가는 것과 같은 것) */
   onEvent(ev: ConvEvent): void {
     const s = this.s
@@ -291,7 +309,7 @@ export class ConversationHub {
           return r === undefined || r === 'user' ? this.end('mac') : this.end('error', st.ended?.message)
         }
         if (st.phase !== 'listening') s.lastTalk = this.now()
-        return this.tell(s.client, { k: 'state', phase: st.phase, running: st.running, title: s.title })
+        return this.tell(s.client, { k: 'state', phase: st.phase, handsFree: st.handsFree, running: st.running, title: s.title })
       }
       case 'user':
         s.lastTalk = this.now()
@@ -302,6 +320,8 @@ export class ConversationHub {
       case 'result':
         s.lastTalk = this.now()
         return this.tell(s.client, { k: 'result', id: ev.id, source: ev.source, ok: ev.ok, text: (ev.summary || ev.full).slice(0, MAX_FULL) })
+      case 'hands-free-ask':
+        return this.tell(s.client, { k: 'ask-hands-free' })
       case 'notice':
       case 'error':
         return this.tell(s.client, { k: 'notice', text: ev.message })
@@ -358,6 +378,7 @@ export class ConversationHub {
     clearInterval(s.timer)
     s.audio.stop()
     if (s.live) this.o.service.stop('user', END_TEXT[reason] || undefined)
+    if (this.o.service.state().handsFree !== s.macHandsFree) this.o.service.setHandsFree(s.macHandsFree)
     this.o.log({ t: 'phone_end', reason, seconds: Math.round((this.now() - s.startedAt) / 1000), micSeconds: Math.round(s.micBytes / 32_000), turns: s.turns, silentMs: this.now() - s.lastRx })
     this.tell(s.client, { k: 'end', reason, text: message ?? END_TEXT[reason] })
   }

@@ -67,15 +67,14 @@ async function ask(model: string, reject: Reject, extraArgs?: string[]): Promise
   }
 }
 
-test('앞단 조정: Haiku 5.5만 사고를 끄고 Opus 5.6만 effort low (다른 모델·도구 세션은 그대로)', async () => {
+test('앞단 조정: Haiku 5.5만 사고를 끄고 Opus 5.6만 effort low. 도구를 쓰는 세션은 어느 모델이든 effort low만', async () => {
   assert.ok(modelTuning('claude-haiku-5-5')?.env)
   assert.equal(modelTuning('claude-haiku-5-5')?.args, undefined)
   assert.deepEqual(modelTuning('claude-opus-5-6'), { args: ['--effort', 'low'] })
   assert.equal((await ask('claude-opus-5-6', false)).text, 'effort low')
-  assert.equal((await ask('claude-opus-5-6', false, ['--tools', ''])).text, '조정 없음')
+  for (const m of ['claude-opus-5-6', 'claude-sonnet-5-5', 'claude-sonnet-5-6', 'claude-haiku-5-5']) assert.equal((await ask(m, false, ['--tools', ''])).text, 'effort low', m)
   for (const m of [HAIKU45, 'claude-sonnet-5-5', 'claude-sonnet-5-6', 'claude-opus-5-5', 'haiku']) assert.equal(modelTuning(m), null, m)
   assert.deepEqual(JSON.parse((await ask('claude-haiku-5-5', false)).text), { thinking: { type: 'disabled' } })
-  assert.equal((await ask('claude-haiku-5-5', false, ['--tools', ''])).text, '조정 없음')
   assert.equal((await ask('claude-sonnet-5-6', true)).text, '조정 없음')
 })
 
@@ -94,5 +93,10 @@ test('앞단 조정: effort를 API(400)나 CLI(모르는 옵션)가 거부해도
     assert.equal(a.text, '조정 없음', model)
     assert.ok(a.logs.includes('llm_untuned'), model)
     assert.equal((await ask(model, reject)).logs.includes('llm_untuned'), false, model)
+    // 도구를 쓰는 세션도 같고, 앞단의 거부와 따로 기억한다
+    const t = await ask(model, reject, ['--tools', ''])
+    assert.equal(t.text, '조정 없음', model)
+    assert.ok(t.logs.includes('llm_untuned'), model)
+    assert.equal((await ask(model, reject, ['--tools', ''])).logs.includes('llm_untuned'), false, model)
   }
 })

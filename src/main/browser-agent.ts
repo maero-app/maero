@@ -12,13 +12,14 @@ import type { BrowserAction, SecretUse } from '@shared/types'
 import { isGuardFile } from './guard-files'
 import { FilledSecrets, SECRET_MASK, guardSelector, type FieldDesc } from './filled-secrets'
 import { SecretUses, secretOrigin } from './secret-use'
+import { SecretSites, hostOf, type SiteVerdict } from './secret-sites'
 import { openPin, type DocId } from './browser-pin'
 import { MAX_PIN_DIGITS, cleanPurpose, pinOk, pinResultText, type PinHub } from './pin-input'
 
 /**
  * 에이전트용 브라우저 제어 (browser_* 도구).
- * 백엔드는 TabProvider로 바꿔 끼운다: 기본은 ego lite(ego-browser.ts), 설정 browserEngine='builtin'이면
- * 내장 브라우저(agent-tab.ts의 builtinProvider, Electron webContents.debugger). 둘 다 Chrome DevTools Protocol로 조작한다.
+ * 백엔드는 TabProvider로 바꿔 끼운다: 기본은 내장 브라우저(agent-tab.ts의 builtinProvider, Electron webContents.debugger),
+ * 사용자가 고르면(설정 browserEngine='ego') ego lite(ego-browser.ts). 둘 다 Chrome DevTools Protocol로 조작한다.
  * - 화면 좌표 기반이 아니라 DOM 기반이라 빠르고 정확하며, 사용자의 마우스·키보드를 뺏지 않는다.
  * - 페이지 스크립트는 격리된 world(Page.createIsolatedWorld)에서 실행해 페이지 JS가 가로채지 못하게 한다.
  * - 클릭·입력은 Input.dispatch*로 보내 실제 사용자 입력(trusted event)과 같게 처리된다.
@@ -78,7 +79,67 @@ const HELPERS = `
     const tag = el.tagName.toLowerCase()
     return el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? 'input:' + (el.type || 'text') : tag)
   }
-  const nameOf = (el, n) => clean(el.getAttribute('aria-label') || el.innerText || (el.type === 'submit' || el.type === 'button' ? el.value : '') || el.title || el.getAttribute('alt') || el.name, n || 80)
+  // 열린 shadow DOM: 화면에 그려지는 순서(slot에 끼운 것은 그 자리)로 걷는다. 닫힌 것은 볼 수 없다
+  const up = (n) => n.assignedSlot || n.parentNode || n.host || null
+  const holds = (a, b) => { for (let n = b; n; n = up(n)) if (n === a) return true; return false }
+  const kids = (n) => {
+    if (n.shadowRoot) return n.shadowRoot.childNodes
+    const put = n.tagName === 'SLOT' ? n.assignedNodes({ flatten: true }) : []
+    return put.length ? put : n.childNodes
+  }
+  const each = (root, fn) => {
+    const st = [root]
+    for (let n; (n = st.pop()); ) {
+      if (n !== root && fn(n) === false) return
+      const k = kids(n)
+      for (let i = k.length - 1; i >= 0; i--) if (k[i].nodeType === 1) st.push(k[i])
+    }
+  }
+  let rootList = null
+  const roots = () => {
+    if (rootList) return rootList
+    rootList = []
+    const look = (r) => { for (const e of r.querySelectorAll('*')) if (e.shadowRoot) { rootList.push(e.shadowRoot); look(e.shadowRoot) } }
+    look(document)
+    return rootList
+  }
+  // shadow DOM이 없는 페이지는 전과 똑같이 querySelectorAll 하나로 끝난다
+  const deepAll = (sel) => {
+    if (!roots().length) return [...document.querySelectorAll(sel)]
+    const out = []
+    each(document, (e) => { if (e.matches(sel)) out.push(e) })
+    return out
+  }
+  // 도구 인자의 대상. selector는 문서에서 먼저 찾고, 없으면 열린 shadow DOM 안에서 찾는다
+  const pick = (a) => {
+    if (a.ref) return (globalThis.__ideRefs && globalThis.__ideRefs.get(a.ref)) || null
+    let e = document.querySelector(a.selector)
+    for (const r of e ? [] : roots()) if ((e = r.querySelector(a.selector))) break
+    return e
+  }
+  // 보이는 글. innerText는 shadow DOM 안과 slot에 끼운 글을 빼므로, 그런 것이 든 가지만 직접 걷고 나머지는 innerText를 쓴다
+  let mixedSet = null
+  const mixed = (n) => {
+    if (!mixedSet) {
+      mixedSet = new Set()
+      const mark = (x) => { for (let e = x; e && !mixedSet.has(e); e = e.parentNode || e.host) mixedSet.add(e) }
+      for (const r of roots()) { mark(r.host); for (const s of r.querySelectorAll('slot')) mark(s) }
+    }
+    return mixedSet.has(n)
+  }
+  const flat = (n) => {
+    if (n.nodeType === 3) return n.parentElement && getComputedStyle(n.parentElement).visibility === 'hidden' ? '' : n.data.replace(/\\s+/g, ' ')
+    if (n.nodeType !== 1 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA)$/.test(n.tagName) || getComputedStyle(n).display === 'none') return ''
+    if (!mixed(n)) return n.innerText || ''
+    let out = ''
+    for (const k of kids(n)) {
+      const t = flat(k)
+      if (t) out += k.nodeType === 1 && !/^(inline|contents)/.test(getComputedStyle(k).display) ? '\\n' + t + '\\n' : t
+    }
+    return out
+  }
+  const textOf = (el) => String((el && (roots().length && mixed(el) ? flat(el).replace(/[ \\t]*\\n[ \\t]*/g, '\\n') : el.innerText)) || '')
+  const nameOf = (el, n) => clean(el.getAttribute('aria-label') || el.innerText || (roots().length && mixed(el) ? flat(el) : '') || (el.type === 'submit' || el.type === 'button' ? el.value : '') || el.title || el.getAttribute('alt') || el.name, n || 80)
   // 민감 칸: 비밀번호·카드 번호·CVC·유효기간·주민등록번호·계좌 번호·인증번호(OTP). 값은 읽지도 결과에 되풀이하지도 않는다
   const SECRET_AC = /(current|new)-password|cc-(number|csc|exp)|one-time-code/
   const SECRET_WORD = /\\b(cvc|cvv|cvn|csc|pin|passcode|otp|ssn|rrn|iban)\\b|card.?(num|no\\b)|cc.?num|security.?code|verification.?code|account.?(num|no\\b)|resident|주민|카드\\s*번호|비밀\\s*번호|보안\\s*코드|계좌\\s*번호|인증\\s*(번호|코드)/
@@ -96,7 +157,7 @@ const HELPERS = `
     return !!host && PAY_HOST.test(host) && textEntry(el)
   }
   // 열린 shadow DOM 안까지 들어가 그 지점을 실제로 받는 요소 / 실제로 포커스된 요소
-  const deepAt = (x, y) => { let e = document.elementFromPoint(x, y); while (e && e.shadowRoot) { const i = e.shadowRoot.elementFromPoint(x, y); if (!i || i === e) break; e = i } return e }
+  const deepAt = (x, y) => { let e = document.elementFromPoint(x, y); while (e && e.shadowRoot) { const i = e.shadowRoot.elementFromPoint(x, y); if (!i || i.getRootNode() !== e.shadowRoot) break; e = i } return e }
   const deepActive = () => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return e }
   // browser_fill_secret으로 값을 넣은 칸. 표시(WeakSet)는 격리 world에만 있고, 다시 그려진 칸은 이름·id·라벨·위치로 알아본다
   const pathOf = (el) => { const out = []; for (let e = el; e && e.tagName; e = e.parentElement) { let n = 1; for (let b = e.previousElementSibling; b; b = b.previousElementSibling) if (b.tagName === e.tagName) n++; out.push(e.tagName + n) } return out.join('<') }
@@ -116,6 +177,74 @@ const HELPERS = `
 /** 테스트에서 칸 분류 함수를 실제 코드 그대로 실행해 보기 위한 노출 */
 export const PAGE_HELPERS = HELPERS
 
+/**
+ * 지금 화면을 막고 있는 모달. 열린 <dialog>·aria-modal은 가운데를 실제로 차지할 때만(숨겨 둔 것이 많다),
+ * role=dialog뿐이면 둘레까지 덮여 뒤를 누를 수 없을 때만 모달로 본다 (구석의 쿠키 안내는 아니다)
+ */
+const MODAL = `
+  const openModal = () => {
+    const clip = (r) => ({ l: Math.max(0, r.left), t: Math.max(0, r.top), r: Math.min(innerWidth, r.right), b: Math.min(innerHeight, r.bottom) })
+    const fills = (e) => { const r = clip(e.getBoundingClientRect()); return r.r - r.l >= innerWidth * 0.9 && r.b - r.t >= innerHeight * 0.9 }
+    const covered = (x, y) => { for (let e = deepAt(x, y); e && e !== document.body; e = up(e)) if (e.nodeType === 1 && getComputedStyle(e).position === 'fixed' && fills(e)) return true; return false }
+    let hit = null, strong = false
+    for (const el of deepAll('dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]')) {
+      if (!vis(el)) continue
+      const b = clip(el.getBoundingClientRect())
+      if (b.r - b.l < 8 || b.b - b.t < 8) continue
+      const at = deepAt((b.l + b.r) / 2, (b.t + b.b) / 2)
+      if (!at || !holds(el, at)) continue
+      const sure = el.getAttribute('aria-modal') === 'true' || (el.tagName === 'DIALOG' && el.matches(':modal'))
+      if (!sure) {
+        if (strong) continue
+        const w = innerWidth, h = innerHeight
+        const around = [[w * 0.02, h / 2], [w * 0.98, h / 2], [w / 2, h * 0.02], [w / 2, h * 0.98]].filter(([x, y]) => x < b.l || x > b.r || y < b.t || y > b.b)
+        if (!around.every(([x, y]) => covered(x, y))) continue
+      }
+      hit = el
+      strong = strong || sure
+    }
+    return hit
+  }
+  const modalName = (el) => {
+    const by = String(el.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && el.getRootNode().getElementById(id)).filter(Boolean)
+    const head = by.length ? null : el.querySelector('h1,h2,h3,[role=heading]')
+    return el.getAttribute('aria-label') || by.map(textOf).join(' ') || (head ? textOf(head) : '')
+  }
+`
+
+/**
+ * 이름이 없는 단추·링크의 힌트. 그림 제목·설명 → 그림 이름 → data-* → id → class 순서로 처음 나온 것 하나.
+ * 글은 손대지 않고 원문 조각 그대로 준다: 모양을 바꾸면 메인이 비밀값을 알아보지 못한다. 조각이면 원문(raw)도 함께 줘 걸친 값까지 본다
+ */
+const ICON_HINT = `
+  const STYLE_WORD = /^(x|lg|sm|xs|xl|md|\\d{1,3}x?|fw|solid|regular|brands|light|dark|spin|btn|button|icon|svg|img|wrap|wrapper|container|box|only|left|right|center|inner|outer|size.*|group|primary|secondary|default|outline|ghost|link|small|large|medium|round|rounded|circle|square|text|base|root|active|disabled)$/i
+  const iconWord = (c) => {
+    if (/[:[\\]/@!]/.test(c)) return false
+    const m = /(?:^|[-_])(?:icon|ico|fa|lucide|bi|mdi|ri|ti|xi|glyphicon|codicon|octicon|feather|btn|button)[-_]+(.+)$/i.exec(c) || /^(.*[a-z]{3,})[-_]?(?:icon|ico|btn|button)$/i.exec(c) || /^(?:btn|ico|icon)([A-Z].{2,})$/.exec(c)
+    return !!m && !STYLE_WORD.test(m[1])
+  }
+  const DATA = ['data-testid', 'data-test-id', 'data-test', 'data-icon', 'data-action', 'data-tooltip', 'data-original-title', 'data-title', 'data-name', 'data-label']
+  const iconHint = (el, pad) => {
+    const inner = []
+    each(el, (n) => { inner.push(n); return inner.length < 60 })
+    const both = [el, ...inner]
+    const say = (src, text, raw) => (clean(text, 1) ? ['힌트(' + src + ')=', clean(text, 40 + pad), 40, 1, String(raw === undefined ? text : raw).slice(0, 4000)] : null)
+    const first = (list, fn) => { for (const n of list) { const h = fn(n); if (h) return h } return null }
+    const low = (n) => n.tagName.toLowerCase()
+    return first(inner, (n) => say('그림 제목', low(n) === 'title' ? n.textContent : n.getAttribute('aria-label') || n.getAttribute('title')))
+      || first(inner, (n) => say('그림 설명', n.getAttribute('alt')))
+      || first(inner, (n) => { const h = low(n) === 'use' ? String(n.getAttribute('href') || n.getAttribute('xlink:href') || '') : ''; return h.includes('#') ? say('그림 이름', h.split('#').pop(), h) : null })
+      || first(inner, (n) => {
+        const u = low(n) === 'img' ? String(n.getAttribute('src') || '') : ''
+        const f = /^(data|blob):/i.test(u) ? '' : u.split(/[?#]/)[0].split('/').pop()
+        return /[a-z가-힣]{3}/i.test(f) && !/^[0-9a-f-]{16,}/i.test(f) ? say('그림 파일', f, u) : null
+      })
+      || first(both, (n) => first(DATA, (k) => say(k, n.getAttribute(k))))
+      || (/[a-z가-힣]{3}/i.test(el.id) && !/^(:|radix|react|ember|mui|headlessui)|\\d{3}/i.test(el.id) ? say('id', el.id) : null)
+      || first(both, (n) => { const c = String(n.getAttribute('class') || ''); const w = c.split(/\\s+/).find(iconWord); return w ? say('class', w, c) : null })
+  }
+`
+
 const SNAPSHOT_FN = `(opt) => {
   ${HELPERS}
   // ref→요소 매핑은 격리 world의 전역에만 둔다. 페이지 DOM에는 아무 표시도 남기지 않으므로 페이지 JS가 ref를 위조하거나 옮길 수 없다.
@@ -124,26 +253,32 @@ const SNAPSHOT_FN = `(opt) => {
   if (!g.__ideRefs) { g.__ideRefs = new Map(); g.__ideIds = new WeakMap(); g.__ideN = opt.base }
   if (g.__ideN < opt.base) g.__ideN = opt.base
   const vw = innerWidth, vh = innerHeight
-  const inView = [], offView = []
+  ${MODAL}
+  ${ICON_HINT}
+  const all = deepAll(SEL)
+  const modal = openModal()
+  const front = new Set(modal ? all.filter((el) => holds(modal, el)) : [])
+  const inModal = [], inView = [], offView = []
   let scanned = 0
-  for (const el of document.querySelectorAll(SEL)) {
+  for (const el of modal ? [...front, ...all.filter((el) => !front.has(el))] : all) {
     if (++scanned > 4000) break
     if (!vis(el)) continue
+    if (front.has(el)) { inModal.push(el); continue }
     const r = el.getBoundingClientRect()
     ;(r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw ? inView : offView).push(el)
   }
-  // 화면 안 요소를 먼저 고르고, 남는 자리에 화면 밖 요소를 문서 순서대로 채운다
-  const chosen = new Set(inView.slice(0, opt.maxElements))
+  // 열린 모달 안, 화면 안 요소를 먼저 고르고, 남는 자리에 화면 밖 요소를 문서 순서대로 채운다
+  const chosen = new Set([...inModal, ...inView].slice(0, opt.maxElements))
   for (const el of offView) { if (chosen.size >= opt.maxElements) break; chosen.add(el) }
-  const more = inView.length + offView.length - chosen.size
+  const more = inModal.length + inView.length + offView.length - chosen.size
   const items = []
-  for (const el of [...inView, ...offView]) {
+  for (const el of [...inModal, ...inView, ...offView]) {
     if (!chosen.has(el)) continue
     let ref = g.__ideIds.get(el)
     if (!ref) { ref = 'e' + (++g.__ideN); g.__ideIds.set(el, ref); g.__ideRefs.set(ref, el) }
     const tag = el.tagName.toLowerCase()
     const role = roleOf(el)
-    // 글은 자르지 않은 여유(opt.pad)를 붙여 돌려주고, 비밀값을 가린 뒤 메인이 자른다. extra의 배열은 [앞말, 글, 자를 길이, 따옴표]
+    // 글은 자르지 않은 여유(opt.pad)를 붙여 돌려주고, 비밀값을 가린 뒤 메인이 자른다. extra의 배열은 [앞말, 글, 자를 길이, 따옴표, 글을 뽑아낸 원문(있으면)]
     const pad = opt.pad || 0
     const filled = isFilled(el, opt.marks)
     const name = filled && el.isContentEditable ? clean(el.getAttribute('aria-label') || el.title, 80 + pad) : nameOf(el, 80 + pad)
@@ -164,34 +299,36 @@ const SNAPSHOT_FN = `(opt) => {
       }
     }
     if (el.disabled) extra.push('disabled')
-    items.push({ ref, role, name, extra })
+    if (!name && !textEntry(el) && tag !== 'select') { const h = iconHint(el, pad); if (h) extra.push(h) }
+    items.push({ ref, role, name, extra, ...(front.has(el) ? { modal: true } : {}) })
   }
-  // 문서 순서로 정렬
-  const order = new Map([...document.querySelectorAll(SEL)].map((el, i) => [g.__ideIds.get(el), i]))
-  items.sort((a, b) => (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0))
-  let text = String((document.body && document.body.innerText) || '').replace(/\\n{3,}/g, '\\n\\n').trim()
+  // 모달 안을 먼저, 그 안팎에서는 문서 순서로 정렬
+  const order = new Map(all.map((el, i) => [g.__ideIds.get(el), i]))
+  items.sort((a, b) => (b.modal ? 1 : 0) - (a.modal ? 1 : 0) || (order.get(a.ref) ?? 0) - (order.get(b.ref) ?? 0))
+  let text = textOf(document.body).replace(/\\n{3,}/g, '\\n\\n').trim()
   const truncated = text.length > opt.maxText
   if (truncated) text = text.slice(0, opt.maxText + (opt.pad || 0))
   // 보이는 iframe 수: 0이면 browser-agent가 프레임을 찾지 않는다 (모든 iframe은 이 문서의 iframe 요소 아래에 있다)
   let iframes = 0
-  for (const f of document.querySelectorAll('iframe,frame')) if (vis(f)) iframes++
-  return { url: location.href, title: document.title, elements: items, more, text, truncated, n: g.__ideN, iframes }
+  for (const f of deepAll('iframe,frame')) if (vis(f)) iframes++
+  const pad = opt.pad || 0
+  const box = modal && { name: clean(modalName(modal), 80 + pad), text: textOf(modal).replace(/\\n{2,}/g, '\\n').trim().slice(0, 1000 + pad) }
+  return { url: location.href, title: document.title, elements: items, more, text, truncated, n: g.__ideN, iframes, ...(box ? { modal: box } : {}) }
 }`
 
 const RESOLVE_FN = `(a) => {
   ${HELPERS}
-  const g = globalThis
   let el = null
   let how = ''
   try {
-    el = a.ref ? ((g.__ideRefs && g.__ideRefs.get(a.ref)) || null) : document.querySelector(a.selector)
+    el = pick(a)
   } catch (e) {
     return { error: '잘못된 selector: ' + a.selector }
   }
   if (el && !el.isConnected) el = null
   if (!el && a.ref && a.name && a.url === location.href) {
     // 사라진 ref: 같은 주소에서 role과 이름이 같은 요소가 하나뿐이면 그것으로 다시 찾는다 (다시 그려진 요소)
-    const cands = [...document.querySelectorAll(SEL)].filter((e) => vis(e) && roleOf(e) === a.role && nameOf(e) === a.name)
+    const cands = deepAll(SEL).filter((e) => vis(e) && roleOf(e) === a.role && nameOf(e) === a.name)
     if (cands.length === 1) { el = cands[0]; how = 'reresolved' }
     else return { stale: true, error: 'STALE_REF: ' + a.ref + ' 요소가 페이지에서 사라졌습니다' + (cands.length > 1 ? ' (같은 이름의 요소가 ' + cands.length + '개라 고르지 않음)' : '') + '. 최신 결과의 ref를 쓰거나 browser_snapshot으로 새로 받으세요.' }
   }
@@ -202,10 +339,13 @@ const RESOLVE_FN = `(a) => {
   const x = r.left + r.width / 2, y = r.top + r.height / 2
   if (a.checkCover) {
     // 클릭 지점을 실제로 받는 요소가 대상(또는 그 안/밖의 같은 요소)인지 확인한다. 쿠키 배너·모달이 덮으면 헛클릭이 된다.
-    const top = document.elementFromPoint(x, y)
-    const ok = !top || top === el || el.contains(top) || top.contains(el) || (el.labels && [...el.labels].some((l) => l.contains(top)))
+    // shadow DOM이면 그 안에서 실제로 받는 요소까지 들어가 본다
+    const outer = document.elementFromPoint(x, y), top = deepAt(x, y)
+    const ok = !top || outer.contains(el) || holds(el, top) || holds(top, el) || (el.labels && [...el.labels].some((l) => holds(l, top)))
     if (!ok) {
-      const t = top.closest(SEL) || top
+      let t = top
+      while (t && !(t.matches && t.matches(SEL))) t = up(t)
+      t = t || top
       return { covered: true, coverRole: roleOf(t), coverName: isFilled(t, a.marks) ? '' : nameOf(t, 80 + (a.pad || 0)) }
     }
   }
@@ -227,6 +367,7 @@ const RESOLVE_FN = `(a) => {
  * a.x/a.y(부모 좌표)를 주면 그 지점을 실제로 받는 요소가 이 iframe인지(다른 요소가 덮지 않았는지)도 본다
  */
 const OWNER_FN = `function (a) {
+  ${HELPERS}
   const r = this.getBoundingClientRect()
   const s = getComputedStyle(this)
   const x = r.left + this.clientLeft + (parseFloat(s.paddingLeft) || 0)
@@ -235,20 +376,35 @@ const OWNER_FN = `function (a) {
   const out = { x, y, w: this.clientWidth, h: this.clientHeight, visible, title: String(this.getAttribute('title') || this.getAttribute('aria-label') || this.name || '').trim().slice(0, 60) }
   if (a && a.check) {
     const inside = a.x >= x && a.y >= y && a.x <= x + this.clientWidth && a.y <= y + this.clientHeight
-    const top = document.elementFromPoint(a.x, a.y)
+    const top = deepAt(a.x, a.y)
     out.outside = !inside
-    out.cover = inside && top && top !== this && !this.contains(top) ? String(top.getAttribute('aria-label') || top.innerText || top.tagName || '').trim().replace(/\\s+/g, ' ').slice(0, 60 + (a.pad || 0)) : ''
+    out.cover = inside && top && !holds(this, top) ? String(top.getAttribute('aria-label') || top.innerText || top.tagName || '').trim().replace(/\\s+/g, ' ').slice(0, 60 + (a.pad || 0)) : ''
   }
   return out
 }`
 
+/** iframe 요소(this)가 부모 문서에서 포커스를 갖고 있는가. 부모나 옆 iframe이 포커스를 가져갔으면 글자는 그쪽으로 들어간다 */
+const OWNER_FOCUS_FN = `function () {
+  for (let e = this; ; ) {
+    const r = e.getRootNode()
+    if (r.activeElement !== e) return false
+    if (!r.host) return true
+    e = r.host
+  }
+}`
+
 const FOCUS_FN = `(a) => {
-  const el = a.ref ? ((globalThis.__ideRefs && globalThis.__ideRefs.get(a.ref)) || null) : document.querySelector(a.selector)
+  ${HELPERS}
+  const el = pick(a)
   if (!el || !el.isConnected) return false
   el.focus()
   if (a.clear) {
     if (typeof el.select === 'function') el.select()
-    else if (el.isContentEditable) getSelection().selectAllChildren(el)
+    else if (el.isContentEditable) {
+      // 문서의 선택은 shadow DOM 안을 가리키지 못한다: 포커스가 있는 편집 칸의 전체 선택을 쓴다
+      if (el.getRootNode() === document) getSelection().selectAllChildren(el)
+      else document.execCommand('selectAll')
+    }
   }
   return true
 }`
@@ -256,12 +412,14 @@ const FOCUS_FN = `(a) => {
 /** 비밀값을 넣기 직전 확인: 대상 칸이 아직 포커스를 갖고 있는가, 지금 이 문서의 주소 */
 const VERIFY_FN = `(a) => {
   ${HELPERS}
-  const el = a.ref ? ((globalThis.__ideRefs && globalThis.__ideRefs.get(a.ref)) || null) : document.querySelector(a.selector)
+  const el = pick(a)
   const act = el && el.isConnected ? el.getRootNode().activeElement : null
   const focused = !!act && (act === el || el.contains(act))
   if (!focused) return { focused: false, url: location.href }
   // 값이 실제로 들어갈 칸(열린 shadow DOM 안까지)을 표시하고, 다시 그려져도 알아볼 특징을 돌려준다
   const deep = deepActive() || el
+  // 포커스가 안쪽 문서로 들어갔다: 그 문서의 주소는 여기서 확인하지 않았다
+  if (/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(deep.tagName)) return { focused: false, inner: true, url: location.href }
   const g = globalThis
   if (!g.__ideFilled) g.__ideFilled = new WeakSet()
   g.__ideFilled.add(deep)
@@ -342,7 +500,7 @@ const UNCOVER_FN = `() => { for (const d of globalThis.__ideCovers || []) d.remo
 
 const SELECT_FN = `(a) => {
   ${HELPERS}
-  let el = a.ref ? ((globalThis.__ideRefs && globalThis.__ideRefs.get(a.ref)) || null) : document.querySelector(a.selector)
+  let el = pick(a)
   if (!el || !el.isConnected) return { error: 'STALE_REF: 요소가 없습니다. 최신 결과의 ref를 쓰세요.' }
   if (el.tagName.toLowerCase() !== 'select') return { error: 'select 요소가 아닙니다. 사용자 정의 목록이면 browser_click으로 여세요.' }
   const want = String(a.value).trim().toLowerCase()
@@ -351,19 +509,20 @@ const SELECT_FN = `(a) => {
   if (!o) return { error: '맞는 항목이 없습니다. 항목: ' + opts.map((o) => o.text.trim()).slice(0, 30).join(', ') }
   el.focus()
   el.value = o.value
-  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
   el.dispatchEvent(new Event('change', { bubbles: true }))
   return { label: o.text.trim() }
 }`
 
 /** 글자 입력이 안 되는 입력칸(date·time·color·range 등)은 값을 직접 넣고 input/change 이벤트를 보낸다 */
 const SETVALUE_FN = `(a) => {
-  const el = a.ref ? ((globalThis.__ideRefs && globalThis.__ideRefs.get(a.ref)) || null) : document.querySelector(a.selector)
+  ${HELPERS}
+  const el = pick(a)
   if (!el || !el.isConnected) return { error: 'STALE_REF: 요소가 없습니다. 최신 결과의 ref를 쓰세요.' }
   const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
   el.focus()
   set.call(el, a.value)
-  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
   el.dispatchEvent(new Event('change', { bubbles: true }))
   return { value: el.value }
 }`
@@ -374,7 +533,7 @@ const SETVALUE_FN = `(a) => {
  */
 const FILE_INPUT_FN = `(a) => {
   ${HELPERS}
-  let el = a.ref ? ((globalThis.__ideRefs && globalThis.__ideRefs.get(a.ref)) || null) : document.querySelector(a.selector)
+  let el = pick(a)
   if (!el || !el.isConnected) return { error: 'STALE_REF: 요소가 없습니다. 최신 결과의 ref를 쓰세요.' }
   const isFile = (x) => !!x && x.tagName === 'INPUT' && x.type === 'file'
   const start = el
@@ -390,8 +549,9 @@ const FILE_INPUT_FN = `(a) => {
 }`
 
 const WAIT_FN = `(a) => {
-  if (a.selector) { try { return !!document.querySelector(a.selector) } catch (e) { return false } }
-  const t = String((document.body && document.body.innerText) || '')
+  ${HELPERS}
+  if (a.selector) { try { return !!pick(a) } catch (e) { return false } }
+  const t = textOf(document.body)
   return a.read ? t : t.includes(a.text)
 }`
 
@@ -400,8 +560,15 @@ const QUIET_FN = `(a) => new Promise((res) => {
   const t0 = Date.now()
   let timer
   const done = () => { obs.disconnect(); clearTimeout(cap); res(Date.now() - t0) }
-  const obs = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(done, a.quiet) })
-  obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+  // 문서를 지켜봐도 shadow DOM 안의 변화는 오지 않는다: 열린 것마다 따로 건다 (나중에 생긴 것도)
+  const watch = (root) => { obs.observe(root, { subtree: true, childList: true, attributes: true, characterData: true }); inside(root) }
+  const inside = (n) => { for (const e of n.querySelectorAll('*')) if (e.shadowRoot) watch(e.shadowRoot) }
+  const obs = new MutationObserver((l) => {
+    for (const m of l) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.shadowRoot) watch(n.shadowRoot); inside(n) }
+    clearTimeout(timer)
+    timer = setTimeout(done, a.quiet)
+  })
+  watch(document)
   timer = setTimeout(done, a.quiet)
   const cap = setTimeout(() => { clearTimeout(timer); done() }, a.max)
 })`
@@ -440,13 +607,16 @@ interface CallMetrics {
 
 // ── 탭 상태 ──────────────────────────────────────────────────────────
 
+type Extra = [string, string, number, number, string?]
 interface El {
   ref: string
   role: string
   /** 80자 + 여유. show()가 가리고 자른다 */
   name: string
-  /** 페이지가 준 나머지 정보. 배열은 [앞말, 글, 자를 길이, 따옴표] */
-  extra?: (string | [string, string, number, number])[]
+  /** 페이지가 준 나머지 정보. 배열은 [앞말, 글, 자를 길이, 따옴표, 글을 뽑아낸 원문] */
+  extra?: (string | Extra)[]
+  /** 열린 모달 안의 요소 */
+  modal?: boolean
   /** 에이전트에게 보여 줄 줄 (비밀값을 가린 뒤 만든다) */
   line: string
   /** iframe 안 요소면 그 프레임 키 (f1, f2 …) */
@@ -460,10 +630,12 @@ interface Snap {
   text: string
   truncated: boolean
   n: number
+  /** 화면을 막고 있는 모달 */
+  modal?: { name: string; text: string }
   /** 최상위 문서의 보이는 iframe 수 */
   iframes?: number
   /** 읽은 iframe들 (요소·본문은 elements·frameText에 합쳐 있다) */
-  frames?: { key: string; origin: string; url: string; title: string; count: number; more: number }[]
+  frames?: { key: string; origin: string; url: string; title: string; count: number; more: number; modal?: string }[]
   /** iframe 본문 (머리줄 포함) */
   frameText?: string
 }
@@ -484,7 +656,7 @@ interface FrameInfo {
 const FRAME_REF = /^(f\d+):(e\d+)$/
 interface TabState {
   /** 마지막으로 에이전트에게 보여 준 상태 (diff 기준) */
-  last?: { url: string; lines: Map<string, string>; text: Set<string> }
+  last?: { url: string; lines: Map<string, string>; text: Set<string>; modal?: string }
   /** 다음 문서가 이어서 쓸 ref 번호 */
   nextRef: number
   /** ref → role/name/url (사라진 ref 다시 찾기용) */
@@ -532,7 +704,9 @@ export class BrowserAgent {
     private emit: (a: BrowserAction) => void,
     private secrets: SecretStore = keychainStore(),
     /** 비밀값을 넣은 기록 */
-    readonly secretUses = new SecretUses()
+    readonly secretUses = new SecretUses(),
+    /** 비밀값마다 넣어도 되는 사이트. 바꾸는 길은 설정 화면뿐이다 */
+    readonly secretSites = new SecretSites()
   ) {}
 
   /** 도구 호출 하나를 순서대로 실행한다 */
@@ -954,7 +1128,11 @@ export class BrowserAgent {
     const actor = this.actorOf(tab)
     let site = ''
     let frameSite: string | undefined
-    const record = (result: SecretUse['result']) => this.secretUses.record({ chat: actor.id, name, site, frame: frameSite, result })
+    let noted = false
+    const record = (result: SecretUse['result']) => {
+      noted = true
+      this.secretUses.record({ chat: actor.id, name, site, frame: frameSite, result })
+    }
     // 2) https 페이지에서만 (이 맥의 localhost는 http도). iframe 안 칸이면 그 iframe 주소도 같다
     const topUrl = await tab.url()
     const need = (url: string, where: string): string => {
@@ -967,7 +1145,15 @@ export class BrowserAgent {
     site = need(topUrl, '페이지')
     const t = await this.resolve(tab, p, { checkCover: true })
     if (t.frame) frameSite = need(t.frame.url, 'iframe')
-    // 3) 값을 먼저 읽고, 칸을 다시 찾아 누른 뒤 주소·포커스를 확인하자마자 넣는다 (확인과 입력 사이를 가장 짧게)
+    // 3) 이 값을 넣어도 되는 사이트인가: 칸이 든 문서(iframe이면 그 iframe)의 호스트로 본다. 키체인을 읽기 전에 거른다
+    const host = hostOf(t.frame ? t.frame.url : topUrl)
+    const allow = (v: SiteVerdict): void => {
+      if (v.ok) return
+      record('site')
+      throw new Error(v.why)
+    }
+    allow(await this.secretSites.check(name, host))
+    // 4) 값을 먼저 읽고, 칸을 다시 찾아 누른 뒤 주소·포커스를 확인하자마자 넣는다 (확인과 입력 사이를 가장 짧게)
     const same = (a: string, b: string) => a.split('#')[0] === b.split('#')[0]
     const changed = (): never => {
       record('changed')
@@ -975,18 +1161,28 @@ export class BrowserAgent {
     }
     let value = ''
     let filled = false
+    let claimed = false
+    let bound = false
     try {
       value = await this.secrets.read(name)
       const now = await this.resolve(tab, p, { checkCover: true }).catch(() => null)
       if (!now || !same(await tab.url(), topUrl) || now.frame?.id !== t.frame?.id || (t.frame && !same(now.frame!.url, t.frame.url))) return changed()
       await this.mouseClick(tab, now.x, now.y)
       await this.evalIn(tab, now.frame, FOCUS_FN, { ...now.arg, clear: true })
+      if (now.frame && !(await this.frameFocused(tab, now.frame))) return changed()
       const topNow = await tab.url()
-      const v = await this.evalIn<{ focused: boolean; url: string; field?: FieldDesc } | null>(tab, now.frame, VERIFY_FN, now.arg).catch(() => null)
-      if (!v?.focused || !same(v.url, t.frame ? t.frame.url : topUrl) || !same(topNow, topUrl)) return changed()
+      // 같은 기준으로 다시 보고, 비어 있던 값이면 여기서 묶는다. 파일에 쓰는 동안 칸이 바뀔 수 있어 마지막 확인보다 먼저 한다
+      const c = this.secretSites.claim(name, host)
+      allow(c)
+      claimed = true
+      bound = c.ok && !!c.bound
+      const v = await this.evalIn<{ focused: boolean; url: string; inner?: boolean; field?: FieldDesc } | null>(tab, now.frame, VERIFY_FN, now.arg).catch(() => null)
+      if (v?.inner) throw new Error('고른 요소 안의 iframe이 입력을 받고 있어 비밀값을 넣지 않았습니다. browser_snapshot에 나온 iframe 안 입력칸의 ref(f2:e5 모양)로 고르세요')
+      if (!v?.focused || hostOf(v.url) !== host || !same(v.url, t.frame ? t.frame.url : topUrl) || !same(topNow, topUrl)) return changed()
       this.filled.add(value, v.field) // 넣기 전에 기억한다: 넣는 도중 실패해도 이후 결과에서 가린다
       await tab.cdp('Input.insertText', { text: value })
       filled = true
+      this.secretSites.settle(name)
       record('filled')
       if (p.submit) await this.key(tab, 'Enter')
       await this.settle(tab, p.submit ? 60 : 0)
@@ -994,10 +1190,13 @@ export class BrowserAgent {
     } catch (e) {
       if (e instanceof UserControlError) throw e
       const msg = scrub((e as Error).message, value)
-      if (!filled && !msg.startsWith('확인한 뒤')) record('error')
+      if (!noted) record('error')
       throw new Error(msg)
+    } finally {
+      // 넣지 못했으면 방금 묶은 것을 되돌린다. 되돌리지 못해도 묶인 채 남을 뿐이라 안전한 쪽이다
+      if (claimed && !filled) try { this.secretSites.undo(name) } catch { /* 저장 실패 */ }
     }
-    return `입력함: "${t.label}"${frameNote(t.frame)} ← 비밀값(${name})${p.submit ? ' + Enter' : ''}`
+    return `입력함: "${t.label}"${frameNote(t.frame)} ← 비밀값(${name})${p.submit ? ' + Enter' : ''}${bound ? ` (처음 넣은 사이트라 이 비밀값은 앞으로 ${host}에만 들어감. 바꾸는 곳은 사용자의 설정 › 고급)` : ''}`
   }
 
   /**
@@ -1107,7 +1306,7 @@ export class BrowserAgent {
           t.meta.set(ref, { role: e.role, name: names[i], url: rawUrl })
           s.elements.push({ ...e, ref, frame: f.key, line: `[${ref}]${e.line.slice(e.ref.length + 2)}` })
         }
-        s.frames.push({ key: f.key, origin: f.origin, url: fs.url, title: fs.title, count: fs.elements.length, more: fs.more })
+        s.frames.push({ key: f.key, origin: f.origin, url: fs.url, title: fs.title, count: fs.elements.length, more: fs.more, modal: fs.modal?.name })
         if (fs.text) texts.push(`[iframe ${f.key} · ${f.origin}]\n${fs.text}`)
       }
       s.frameText = texts.join('\n\n')
@@ -1123,12 +1322,15 @@ export class BrowserAgent {
     s.title = f.mask(s.title)
     s.text = f.mask(s.text, maxText)
     // 여러 칸에 나눠 보여 주는 값(010 / 1234 / 5678): 이어지는 칸들을 합쳐 보고, 걸친 칸은 통째로 가린다
-    const vals = s.elements.flatMap((e) => (e.extra ?? []).filter((x): x is [string, string, number, number] => Array.isArray(x) && /^(value|selected)=/.test(x[0])))
+    const vals = s.elements.flatMap((e) => (e.extra ?? []).filter((x): x is Extra => Array.isArray(x) && /^(value|selected)=/.test(x[0])))
     f.maskPieces(vals.map((x) => x[1])).forEach((hit, i) => {
       if (hit.length) vals[i][1] = SECRET_MASK
     })
+    if (s.modal) s.modal = { name: f.mask(s.modal.name, 80), text: f.mask(s.modal.text, 1000) }
     for (const e of s.elements) {
       e.name = f.mask(e.name, 80)
+      // 힌트는 속성의 한 조각일 수 있다: 원문에 비밀값이 있으면 조각이 어디든 통째로 가린다
+      for (const x of e.extra ?? []) if (Array.isArray(x) && x[4] !== undefined && f.mask(x[4]) !== x[4]) x[1] = SECRET_MASK
       const extra = (e.extra ?? []).map((x) => (typeof x === 'string' ? x : x[0] + (x[3] ? `"${f.mask(x[1], x[2])}"` : f.mask(x[1], x[2]))))
       e.line = `[${e.ref}] ${e.role} "${e.name}"${extra.length ? ' ' + extra.join(' ') : ''}`
     }
@@ -1148,8 +1350,13 @@ export class BrowserAgent {
     const s = await this.snap(tab, Math.max(maxText, 20000))
     const lines = new Map(s.elements.map((e) => [e.ref, e.line]))
     const textLines = (s.frameText ? `${s.text}\n${s.frameText}` : s.text).split('\n').map((l) => l.trim()).filter(Boolean)
+    // 긴 페이지의 맨 끝에 붙는 모달은 본문이 잘려 빠질 수 있다: 없는 줄만 더한다
+    if (s.modal) {
+      const seen = new Set(textLines)
+      textLines.unshift(...s.modal.text.split('\n').map((l) => l.trim()).filter((l) => l && !seen.has(l)))
+    }
     const prev = t.last
-    t.last = { url: s.url, lines, text: new Set(textLines) }
+    t.last = { url: s.url, lines, text: new Set(textLines), modal: s.modal?.name }
 
     if (want === 'diff' && prev && prev.url === s.url) {
       const added = s.elements.filter((e) => !prev.lines.has(e.ref))
@@ -1168,6 +1375,7 @@ export class BrowserAgent {
         const legend = (s.frames ?? []).filter((f) => touched.has(f.key)).map((f) => `${f.key} = ${f.origin}`)
         const parts = [
           `## 변화 (같은 페이지): 요소 +${added.length} ~${changed.length} -${removed.length}, 본문 새 줄 ${newText.length} / 사라진 줄 ${goneText}. 나머지 ref는 그대로 유효. 전체가 필요하면 browser_snapshot`,
+          s.modal && s.modal.name !== prev.modal ? `## 열린 모달: "${s.modal.name}" (그 안의 요소부터 적음)` : '',
           legend.length ? `## iframe 출처\n${legend.join('\n')}` : '',
           added.length ? `## 새 요소\n${added.map((e) => e.line).join('\n')}` : '',
           changed.length ? `## 바뀐 요소\n${changed.map((e) => e.line).join('\n')}` : '',
@@ -1182,8 +1390,10 @@ export class BrowserAgent {
     const cut = body.length > maxText
     if (cut) body = body.slice(0, maxText)
     const top = s.elements.filter((e) => !e.frame)
+    const list = (els: El[]) => els.map((e) => e.line).join('\n') || '(없음)'
     const page =
-      `## 상호작용 요소 (ref로 browser_click / browser_type / browser_select)\n${top.map((e) => e.line).join('\n') || '(없음)'}` +
+      (s.modal ? `## 열린 모달: "${s.modal.name}" (먼저 처리한다)\n${list(top.filter((e) => e.modal))}\n글:\n${s.modal.text}\n\n## 모달 뒤의 요소 (모달을 닫아야 눌리는 것이 많다)\n` : '## 상호작용 요소 (ref로 browser_click / browser_type / browser_select)\n') +
+      list(top.filter((e) => !e.modal)) +
       (s.more ? `\n(요소 ${s.more}개 더 있음: browser_find로 찾거나 스크롤)` : '') +
       frameSections(s, origin(s.url)) +
       `\n\n## 본문 텍스트${cut || s.truncated ? ` (앞 ${maxText}자, 더 보려면 browser_snapshot max_chars 또는 browser_find)` : ''}\n${body}` +
@@ -1401,14 +1611,36 @@ export class BrowserAgent {
     parent: FrameInfo | null,
     point?: { x: number; y: number }
   ): Promise<{ x: number; y: number; w: number; h: number; visible: boolean; title: string; outside?: boolean; cover?: string }> {
+    return this.onOwner(tab, f, parent, OWNER_FN, point ? { ...point, check: true, pad: this.filled.pad } : null)
+  }
+
+  /** 이 iframe과 모든 조상 iframe이 각자의 부모 문서에서 포커스를 갖고 있는가 (다른 프로세스면 조금 늦게 바뀌어 잠깐 기다린다) */
+  private async frameFocused(tab: AgentTab, f: FrameInfo): Promise<boolean> {
+    const { main, frames } = await this.listFrames(tab)
+    const byId = new Map(frames.map((g) => [g.id, g]))
+    for (let cur: FrameInfo | null = f, depth = 0; cur; depth++) {
+      const parent: FrameInfo | null = cur.parent && cur.parent !== main ? (byId.get(cur.parent) ?? null) : null
+      let ok = false
+      for (let n = 0; !ok && n < 5; n++) {
+        if (n) await this.pause(tab, 50)
+        ok = await this.onOwner<boolean>(tab, cur, parent, OWNER_FOCUS_FN, null).catch(() => false)
+      }
+      if (!ok || depth >= 8) return false
+      cur = parent
+    }
+    return true
+  }
+
+  /** 부모 문서의 격리 world에서 iframe 요소를 this로 두고 함수를 실행한다 */
+  private async onOwner<T>(tab: AgentTab, f: FrameInfo, parent: FrameInfo | null, fn: string, arg: unknown): Promise<T> {
     const own = await this.fcdp<{ backendNodeId: number }>(tab, parent, 'DOM.getFrameOwner', { frameId: f.id })
     const ctx = parent ? await this.frameWorld(tab, parent) : await this.worldFor(tab)
     const node = await this.fcdp<{ object: { objectId: string } }>(tab, parent, 'DOM.resolveNode', { backendNodeId: own.backendNodeId, executionContextId: ctx })
     try {
       const r = await this.fcdp(tab, parent, 'Runtime.callFunctionOn', {
         objectId: node.object.objectId,
-        functionDeclaration: OWNER_FN,
-        arguments: [{ value: point ? { ...point, check: true, pad: this.filled.pad } : null }],
+        functionDeclaration: fn,
+        arguments: [{ value: arg }],
         returnByValue: true
       })
       if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text)
@@ -1560,7 +1792,7 @@ function frameSections(s: Snap, topOrigin: string): string {
     if (!els.length && !f.title) continue
     const other = f.origin !== topOrigin ? '다른 출처 ' : ''
     out.push(
-      `### [frame ${f.key}] ${other}iframe · 출처 ${f.origin}${f.title ? ` · 제목 ${JSON.stringify(f.title.slice(0, 60))}` : ''}\n` +
+      `### [frame ${f.key}] ${other}iframe · 출처 ${f.origin}${f.title ? ` · 제목 ${JSON.stringify(f.title.slice(0, 60))}` : ''}${f.modal !== undefined ? ` · 열린 모달 "${f.modal}" 안의 ${els.filter((e) => e.modal).length}개부터` : ''}\n` +
         (els.map((e) => e.line).join('\n') || '(요소 없음)') +
         (f.more ? `\n(요소 ${f.more}개 더 있음)` : '')
     )

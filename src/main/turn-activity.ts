@@ -36,6 +36,7 @@ export class TurnTracker {
   private tools = new Map<string, RunningTool>()
   private lastSignal = 0
   private quiet = false
+  private compactSince = 0
   private timer: NodeJS.Timeout | null = null
   /** 지금 처리하는 줄은 서브에이전트의 것이다: 이 대화가 하는 일로 보지 않는다 */
   muted = false
@@ -53,6 +54,7 @@ export class TurnTracker {
       this.tools.clear()
       this.lastSignal = Date.now()
       this.quiet = false
+      this.compactSince = 0
       this.watch(TurnTracker.quietMs)
     }
     this.startedAt = at
@@ -105,6 +107,13 @@ export class TurnTracker {
     }
   }
 
+  /** 대화를 압축하기 시작했다·끝났다 */
+  compacting(on: boolean): void {
+    if (!this.active || !!this.compactSince === on) return
+    this.compactSince = on ? Date.now() : 0
+    this.changed()
+  }
+
   /** 승인을 받아 이제 실행된다: 승인을 기다린 시간은 도구 시간이 아니다 */
   allowed(toolId: string): void {
     const t = this.tools.get(toolId)
@@ -113,10 +122,11 @@ export class TurnTracker {
     this.changed()
   }
 
-  /** 기다리는 도구(작업자·서브에이전트)가 먼저, 그다음 가장 최근 도구. 도구가 도는 동안 조용한 것은 정상이라 quietSince가 없다 */
+  /** 압축 중이면 그것부터 (CLI는 그동안 다른 일을 하지 않는다). 다음은 기다리는 도구(작업자·서브에이전트), 그다음 가장 최근 도구. 도구가 도는 동안 조용한 것은 정상이라 quietSince가 없다 */
   current(): TurnActivity | undefined {
     if (!this.active) return undefined
     const { startedAt } = this
+    if (this.compactSince) return { kind: 'compacting', startedAt, since: this.compactSince }
     const running = [...this.tools.values()]
     const t = running.find((x) => x.kind !== 'tool') ?? running.at(-1)
     if (t) return { kind: t.kind, startedAt, since: t.since, ...(t.kind === 'tool' ? { tool: t.tool, ...(t.detail ? { detail: t.detail } : {}) } : {}) }
@@ -126,7 +136,7 @@ export class TurnTracker {
   /** 신호마다 타이머를 다시 걸지 않는다: 깨어났을 때 마지막 신호를 보고 남은 만큼 더 잔다 */
   private watch(ms: number): void {
     this.timer = setTimeout(() => {
-      const left = this.tools.size ? TurnTracker.quietMs : this.lastSignal + TurnTracker.quietMs - Date.now()
+      const left = this.tools.size || this.compactSince ? TurnTracker.quietMs : this.lastSignal + TurnTracker.quietMs - Date.now()
       if (left <= 0 && !this.quiet) {
         this.quiet = true
         this.changed()

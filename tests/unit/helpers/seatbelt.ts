@@ -17,3 +17,14 @@ export function denied(profile: string, op: string, path: string): boolean {
   }
   return false
 }
+
+/** 이 실행 파일이 샌드박스 밖(no-sandbox)에서 뜨는가: 마지막에 맞는 process-exec 규칙이 정한다 */
+export function unsandboxed(profile: string, exec: string): boolean {
+  let free = false
+  for (const rule of profile.split(/\n(?=\()/)) {
+    if (!rule.startsWith('(allow process-exec')) continue
+    const hit = [...rule.matchAll(/\(regex #"([^"]+)"\)/g)].some((m) => new RegExp(m[1]).test(exec)) || [...rule.matchAll(/\((literal|subpath) "([^"]+)"\)/g)].some(([, k, p]) => exec === p || (k === 'subpath' && exec.startsWith(p + '/')))
+    if (hit) free = rule.includes('(with no-sandbox)')
+  }
+  return free
+}

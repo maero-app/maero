@@ -6,7 +6,7 @@
  *   확정 구간(finals)과 진행 중 구간(partial)을 이어 붙여 대상 입력창 값을 바꾼다. 전송은 하지 않는다.
  */
 import { useEffect, useRef, useSyncExternalStore, type RefObject } from 'react'
-import type { VoiceEvent } from '@shared/types'
+import type { DictationEngine, VoiceEvent } from '@shared/types'
 import { setDraft } from './drafts'
 import { tw } from './i18n'
 
@@ -22,9 +22,9 @@ export interface DictationState {
   /** idle: 꺼짐, starting: 헬퍼 준비 중(권한 팝업·모델 내려받기 포함), listening: 받아쓰는 중, stopping: 남은 음성 확정 중 */
   phase: 'idle' | 'starting' | 'listening' | 'stopping'
   target: string | null
-  engine: 'whisper' | 'analyzer' | 'sfspeech' | null
+  engine: Exclude<DictationEngine, 'apple'> | 'analyzer' | 'sfspeech' | null
   status: string | null
-  /** whisper: 말하는 중인지, 인식을 기다리는 조각 수 */
+  /** 조각으로 인식하는 엔진: 말하는 중인지, 인식을 기다리는 조각 수 */
   speaking: boolean
   pending: number
 }

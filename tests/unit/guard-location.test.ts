@@ -1,5 +1,5 @@
 import { SPACED_HOME } from './helpers/spaced-home'
-import { denied as judge } from './helpers/seatbelt'
+import { denied as judge, unsandboxed as free } from './helpers/seatbelt'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -71,16 +71,6 @@ test('커널 규칙: 빈칸이 있는 새 위치의 읽기·쓰기·소켓이 �
   }
   assert.ok(text.includes(`(remote tcp "localhost:${REMOTE_PORT_DEFAULT}")`))
   assert.ok(!judge(text, 'file-read-data', join(W, 'approval-mode.json')))
-  // no-sandbox로 뜨는 실행 파일: 마지막에 맞는 process-exec 규칙이 정한다
-  const free = (profile: string, p: string) => {
-    let no = false
-    for (const rule of profile.split(/\n(?=\()/)) {
-      if (!rule.startsWith('(allow process-exec')) continue
-      const hit = [...rule.matchAll(/\(regex #"([^"]+)"\)/g)].some((m) => new RegExp(m[1]).test(p)) || [...rule.matchAll(/\((literal|subpath) "([^"]+)"\)/g)].some(([, k, v]) => p === v || (k === 'subpath' && p.startsWith(v + '/')))
-      if (hit) no = rule.includes('(with no-sandbox)')
-    }
-    return no
-  }
   assert.equal(free(text, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), true, '대조군')
   for (const p of [exec, `${APP}/Contents/Frameworks/Maero Helper.app/Contents/MacOS/Maero Helper`, `${APP}/Contents/Resources/app.asar.unpacked/x`]) assert.equal(free(text, p), false, p)
   // 개발판도 같다

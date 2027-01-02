@@ -12,7 +12,7 @@ Thanks for helping. Issues and pull requests are welcome in English or Korean.
 
 ## Setup
 
-You need a Mac, Node.js 22.12 or later, and the Xcode command line tools.
+You need a Mac, Node.js 22.12 or later, and the Xcode command line tools. To build the KoASR-Nano and TinyASR dictation helpers you also need CMake and Rust 1.85 or later. Without them, those two engines are left out and everything else works.
 
 ```bash
 npm ci
@@ -58,6 +58,7 @@ By contributing, you agree that your work is licensed under [Apache-2.0](LICENSE
 - 버그는 macOS 버전, 쓰던 에이전트, 다시 일으키는 순서를 적어 주세요. 로그와 화면에서 비밀번호, 토큰, 개인 대화는 지워 주세요.
 - 큰 변경은 먼저 이슈로 방향을 맞춰 주세요.
 - PR 전에 `npm run typecheck`, `npm run arch`, `npm test`를 돌려 주세요. 폰 화면 시험은 `/Applications`에 Google Chrome이 있어야 돌고, 없으면 건너뜁니다. 다른 크롬은 `CHROME_BIN`에 경로를 적습니다.
+- 받아쓰기 엔진 KoASR-Nano와 TinyASR 도우미를 빌드하려면 CMake와 Rust 1.85 이상이 필요합니다. 없으면 두 엔진만 빠집니다.
 - 화면에 나오는 글은 한국어와 영어를 함께 넣고, 이모지는 쓰지 않습니다.
 - 승인과 비밀값 보호를 약하게 만드는 변경은 받지 않습니다.
 - 보낸 코드는 Apache-2.0으로 배포됩니다.

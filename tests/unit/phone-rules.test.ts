@@ -216,8 +216,8 @@ test('배선: 폰의 저장은 맥 창과 폰에 알리고 내역에 남긴다. 
   assert.doesNotMatch(body, /record\([^\n]*\b(?:text|now)\b/, '내역에 규칙 글을 넘기지 않는다')
   assert.match(m, /if \(changed\) send\('rules:changed'\)/)
   assert.match(src('renderer/src/App.tsx'), /rules\.onChanged\(\(\) => \{\s+load\(\)\s+void window\.api\.settings\.get\(\)\.then\(setSettings\)/)
-  // 메시지마다 규칙과 기본 프롬프트는 맥에서 바꾸든 폰에서 바꾸든 바뀌었을 때만 양쪽에 알린다
-  assert.equal(m.match(/if \(rulesSettings\(\) !== \w+\) send\('rules:changed'\)/g)?.length, 2)
+  // 메시지마다 규칙, 기본 프롬프트, 새 대화 기본값은 맥에서 바꾸든 폰에서 바꾸든 바뀌었을 때만 양쪽에 알린다 (폰의 기본 프롬프트, 폰의 새 대화 기본값, 맥의 settings:set)
+  assert.equal(m.match(/if \(rulesSettings\(\) !== \w+\) send\('rules:changed'\)/g)?.length, 3)
   const every = m.split('setEvery: (on) => {')[1].split('\n    }\n')[0]
   assert.match(every, /permHistory\.record\(everyEntry\(on\)\)\s+send\('rules:changed'\)/)
   const tools = readdirSync(join(process.env.INIT_CWD ?? process.cwd(), 'src/main')).filter((f) => /bridge|orchestrator|mcp/.test(f) && f.endsWith('.ts'))

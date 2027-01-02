@@ -26,7 +26,8 @@ const life = (u, state) => { if (!OLD) out({ type: 'command_lifecycle', command_
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 let pending = [], busy = false, n = 0, permDone = null, cur = [], stopped = false
 const NOTE = require('node:fs').existsSync(join(__dirname, 'note'))
-const take = (m) => { life(m.uuid, 'started'); appendFileSync(LOG, JSON.stringify({ pid: process.pid, text: m.text, turn: n }) + '\\n'); cur.push(m.uuid); return m.text }
+// 읽은 것을 먼저 적고 알린다 (알림을 받은 시험이 바로 이 파일을 읽는다)
+const take = (m) => { appendFileSync(LOG, JSON.stringify({ pid: process.pid, text: m.text, turn: n }) + '\\n'); life(m.uuid, 'started'); cur.push(m.uuid); return m.text }
 process.on('SIGINT', () => { stopped = true; out({ type: 'result', session_id: 's', is_error: true, subtype: 'error_during_execution', user_message_uuids: cur }); setTimeout(() => process.exit(0), 150) })
 async function run() {
   busy = true

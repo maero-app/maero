@@ -3,7 +3,7 @@ import type { ShownStatus } from '@shared/background'
 import type { AgentKind, ChatAgent, SpawnResult } from '@shared/types'
 import type { ComponentType } from 'react'
 import { Check, CircleAlert, CircleDashed, LoaderCircle, Square } from 'lucide-react'
-import { AGENT_MARK } from '@shared/agent-marks'
+import { AGENT_MARK, agentLogo, type LogoAgent } from '@shared/agent-marks'
 import { cn } from '../lib/cn'
 import { tr } from '../lib/i18n'
 
@@ -55,10 +55,10 @@ export const AGENT_NAME: Record<AgentId, string> = { claude: 'Claude', codex: 'G
 /** 터미널의 이름: 종류 · 폴더 */
 export const terminalTitle = (s: SpawnResult): string => `${s.agent === 'shell' ? AGENT_NAME.shell : `${AGENT_NAME[s.agent]} ${tr('terminal')}`} · ${s.cwd.split('/').pop() || '/'}`
 
-/** 아이콘 자리에 lucide 아이콘이나 에이전트 글자를 넣을 수 있는 모양 (메뉴·명령 팔레트) */
+/** 아이콘 자리에 lucide 아이콘이나 에이전트 표시를 넣을 수 있는 모양 (메뉴·명령 팔레트) */
 export type IconType = ComponentType<{ size?: number | string; strokeWidth?: number | string; className?: string }>
 
-/** 에이전트를 나타내는 글자. 회사 로고는 쓰지 않는다 (shared/agent-marks.ts, shared/acp-agents.ts) */
+/** 로고가 없는 에이전트를 나타내는 글자 (shared/acp-agents.ts). 로고를 끄면 모두 글자다 (shared/agent-marks.ts) */
 const letterIcon = (mark: string): IconType =>
   function Letter({ size = 16, className }) {
     return (
@@ -69,12 +69,24 @@ const letterIcon = (mark: string): IconType =>
       </svg>
     )
   }
-export const AGENT_LOGO: Record<ChatAgent, IconType> = { claude: letterIcon(AGENT_MARK.claude), codex: letterIcon(AGENT_MARK.codex), gemini: letterIcon(AGENT_MARK.gemini), ...acpMap((a) => letterIcon(a.mark)) }
+const agentIcon = (agent: LogoAgent): IconType => {
+  const d = agentLogo(agent)
+  if (!d) return letterIcon(AGENT_MARK[agent])
+  return function Logo({ size = 16, className }) {
+    return (
+      <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" fillRule="evenodd" aria-hidden className={cn('shrink-0', className)}>
+        <path d={d} />
+      </svg>
+    )
+  }
+}
+export const AGENT_LOGO: Record<ChatAgent, IconType> = { claude: agentIcon('claude'), codex: agentIcon('codex'), gemini: agentIcon('gemini'), ...acpMap((a) => letterIcon(a.mark)) }
 export const AGENT_TEXT: Record<ChatAgent, string> = { claude: 'text-claude', codex: 'text-codex', gemini: 'text-gemini', ...acpMap(() => 'text-fg-muted') }
 
-/** 에이전트 식별 표시: 글자, 셸은 회색 점 */
-export function AgentMark({ agent, size = 14 }: { agent: AgentId; size?: number }) {
+/** 에이전트 식별 표시: 로고나 글자, 셸은 회색 점. named: 옆에 AI 이름이 글로 없는 자리에서 화면 읽기에 이름을 알린다 */
+export function AgentMark({ agent, size = 14, named }: { agent: AgentId; size?: number; named?: boolean }) {
   if (agent === 'shell') return <span aria-hidden className="inline-block size-2 shrink-0 rounded-full bg-shell" />
   const Logo = AGENT_LOGO[agent]
-  return <Logo size={size} className={AGENT_TEXT[agent]} />
+  const logo = <Logo size={size} className={AGENT_TEXT[agent]} />
+  return named ? <span role="img" aria-label={AGENT_NAME[agent]} className="inline-flex shrink-0">{logo}</span> : logo
 }

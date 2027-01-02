@@ -1,12 +1,12 @@
 import { FAKE_HOME } from './helpers/fake-home'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { baseEnv } from '../../src/main/env'
-import { BIN, CLI_DIRS, DEFAULT_CWD, DATA_DIR, ensureWorkDir, findCli, toolDirs } from '../../src/main/paths'
-import { defaultBrowserEngine, loadState } from '../../src/main/state'
+import { BIN, CLI_DIRS, DEFAULT_CWD, DATA_DIR, STATE_FILE, ensureWorkDir, findCli, toolDirs } from '../../src/main/paths'
+import { loadState, saveState } from '../../src/main/state'
 import { optionalTools } from '../../src/main/first-run'
 import { OPTIONAL_TOOLS, canStart, summarize } from '../../src/shared/first-run'
 
@@ -79,14 +79,25 @@ test('기본 위치: 데이터 폴더와 작업 폴더. 작업 폴더는 쓸 때
   assert.equal(existsSync(gone), false, '사용자가 고른 폴더가 없으면 만들지 않는다')
 })
 
-test('기본 설정: Mac 앱 제어는 꺼져 있고, 브라우저는 ego lite가 없으면 내장 브라우저다', () => {
-  process.env.MAERO_EGO_BIN = ''
-  assert.equal(defaultBrowserEngine(false), 'builtin')
-  assert.equal(defaultBrowserEngine(true), 'ego')
-  const s = loadState().settings
-  assert.equal(s.agentComputer, false)
-  assert.equal(s.defaultCwd, DEFAULT_CWD)
-  assert.equal(s.browserEngine, defaultBrowserEngine())
+test('기본 설정: Mac 앱 제어는 꺼져 있고, 브라우저는 ego lite가 설치돼 있어도 내장 브라우저다', () => {
+  process.env.MAERO_EGO_BIN = process.execPath // 설치된 것처럼
+  try {
+    assert.equal(optionalTools().ego, true)
+    const st = loadState()
+    assert.equal(st.settings.agentComputer, false)
+    assert.equal(st.settings.defaultCwd, DEFAULT_CWD)
+    assert.equal(st.settings.browserEngine, 'builtin')
+    // 저장된 값은 어느 쪽이든 그대로 지킨다. 값이 없거나 모르는 값이면 내장이다
+    for (const [saved, want] of [['ego', 'ego'], ['builtin', 'builtin'], [undefined, 'builtin'], ['chrome', 'builtin']] as const) {
+      saveState({ ...st, settings: { ...st.settings, browserEngine: saved as 'ego' } })
+      assert.equal(loadState().settings.browserEngine, want, String(saved))
+    }
+  } finally {
+    process.env.MAERO_EGO_BIN = ''
+    rmSync(STATE_FILE, { force: true })
+  }
+  // 첫 실행 화면을 마쳐도 브라우저를 바꾸지 않는다
+  assert.doesNotMatch(readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8'), /settings\.browserEngine = (?!patch\.)/)
 })
 
 test('선택 항목: 받아쓰기와 녹음 변환 도구가 있는지 알리고, 없어도 시작을 막지 않는다', () => {

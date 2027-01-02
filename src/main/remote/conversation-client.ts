@@ -40,6 +40,14 @@ export const CONVERSATION_CSS = String.raw`
 #conv .cv-cover[hidden]{display:none}
 #conv .cv-cover b{font-size:var(--fs-title3);font-weight:600}
 #conv .cv-cover span{font-size:var(--fs-sub)}
+#conv .cv-hf{flex:none;width:100%;display:flex;align-items:center;gap:var(--s3);min-height:var(--tap);padding:var(--s2) 0;border:0;background:transparent;color:var(--ink);text-align:left}
+#conv .cv-hf .tx{flex:1;min-width:0;font-size:var(--fs-callout);font-weight:600}
+#conv .cv-hf small{display:block;font-size:var(--fs-foot);font-weight:400;color:var(--ink-2)}
+#conv .cv-hf i{flex:none;position:relative;width:48px;height:28px;border-radius:var(--pill);background:var(--line-strong)}
+#conv .cv-hf i::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--on-photo)}
+#conv .cv-hf[aria-checked=true] i{background:var(--warn)}
+#conv .cv-hf[aria-checked=true] i::after{left:23px}
+#conv .cv-hf:disabled{opacity:.5}
 #conv .cv-acts{flex:none;display:flex;gap:var(--s2);padding-top:var(--s2)}
 #conv .cv-acts .btn{flex:1}
 `
@@ -158,6 +166,14 @@ export const CONVERSATION_JS = phoneText(String.raw`(function () {
     ui.stage = el('button', 'cv-stage')
     ui.stage.type = 'button'
     ui.stage.onclick = hush
+    ui.hf = el('button', 'cv-hf')
+    ui.hf.type = 'button'
+    ui.hf.setAttribute('role', 'switch')
+    var tx = el('span', 'tx', T('handsFree'))
+    tx.appendChild(el('small', '', T('controlTheMacByVoice')))
+    ui.hf.appendChild(tx)
+    ui.hf.appendChild(el('i'))
+    ui.hf.onclick = toggleHandsFree
     // 답 소리 크기
     var vr = el('label', 'cv-out')
     vr.appendChild(el('span', 'k', T('replyVolume')))
@@ -197,7 +213,7 @@ export const CONVERSATION_JS = phoneText(String.raw`(function () {
     ui.cover.hidden = ui.out.hidden = ui.tip.hidden = true
     box.addEventListener('pointerdown', function () { if (S && S.to === 'receiver' && ui.cover.hidden) coverLater(S) }, true)
     ui.acts = el('div', 'cv-acts')
-    ;[hd, ui.log, ui.stage, vr, ui.out, ui.tip, ui.acts, ui.cover].forEach(function (x) { box.appendChild(x) })
+    ;[hd, ui.log, ui.stage, vr, ui.out, ui.tip, ui.hf, ui.acts, ui.cover].forEach(function (x) { box.appendChild(x) })
     document.body.appendChild(box)
   }
   function acts(list) {
@@ -226,6 +242,8 @@ export const CONVERSATION_JS = phoneText(String.raw`(function () {
     // 마이크가 아직 안 켜졌으면 듣는 중이라고 하지 않는다
     else if (!S.mic && S.phase !== 'starting') stage('starting', 'spinner', T('turningOnTheMicrophone'), T('allowTheMicrophoneIfAsked'))
     else stage(S.phase, p.i, p.t, p.h)
+    ui.hf.disabled = S.phase === 'starting'
+    ui.hf.setAttribute('aria-checked', S.handsFree ? 'true' : 'false')
   }
   function line(cls, text, label) {
     if (!text) return
@@ -273,7 +291,7 @@ export const CONVERSATION_JS = phoneText(String.raw`(function () {
     var vol = ctx.createGain()
     vol.gain.value = gainOf(volOf('speaker'))
     vol.connect(ctx.destination)
-    var s = S = { my: ++gen, chat: chat, ws: null, ctx: ctx, vol: vol, to: 'speaker', dev: null, tag: null, sw: 0, swBusy: false, swAt: 0, cut: null, dead: false, track: null, haltAt: 0, lag: 0, phase: 'starting', ok: false, mic: false, micAt: 0, askAt: 0, stream: null, node: null, srcs: {}, nextAt: 0, at: Date.now(), rx: Date.now(), stuck: '', lock: null }
+    var s = S = { my: ++gen, chat: chat, ws: null, ctx: ctx, vol: vol, to: 'speaker', dev: null, tag: null, sw: 0, swBusy: false, swAt: 0, cut: null, dead: false, track: null, haltAt: 0, lag: 0, phase: 'starting', handsFree: false, ok: false, mic: false, micAt: 0, askAt: 0, stream: null, node: null, srcs: {}, nextAt: 0, at: Date.now(), rx: Date.now(), stuck: '', lock: null }
     s.onMsg = function (m) { if (S === s) onMsg(s, m) }
     s.onClose = function () { if (S === s) end('lost') }
     s.onDev = function () { if (S === s && s.stream) listOuts(s) }
@@ -490,10 +508,12 @@ export const CONVERSATION_JS = phoneText(String.raw`(function () {
     if (m.data.indexOf('{"e":"conv"') !== 0) return
     try { d = JSON.parse(m.data).a[0] } catch (e) { return }
     if (d.k === 'ping') send('conv.pong', [d.at])
-    else if (d.k === 'state') { s.phase = d.phase; if (d.title) ui.title.textContent = d.title; draw() }
+    else if (d.k === 'state') { s.phase = d.phase; s.handsFree = d.handsFree === true; if (d.title) ui.title.textContent = d.title; draw() }
     else if (d.k === 'user') line('me', d.text)
     else if (d.k === 'reply') line('', d.text)
     else if (d.k === 'result') line(d.ok ? '' : 'note', d.text, d.source === 'session' ? T('chatReply') : T('result'))
+    // 말로 켜 달라고 했다: 화면에서 한 번 확인한다
+    else if (d.k === 'ask-hands-free') { if (!s.handsFree) toggleHandsFree() }
     else if (d.k === 'notice') line('note', d.text)
     else if (d.k === 'stop') { stopPlay(s); send('conv.play', ['stopped']) }
     // 다시 시작 직전 대화의 끝 알림은 이 대화 것이 아니다 (시작 답보다 먼저 온다)
@@ -716,6 +736,16 @@ export const CONVERSATION_JS = phoneText(String.raw`(function () {
     stopPlay(S)
     send('conv.hush')
   }
+  function toggleHandsFree() {
+    var s = S
+    if (!s) return
+    function set(on) {
+      function bad() { if (S === s) line('note', T('couldntChangeHandsFree')) }
+      o.rpc('conv.handsFree', [on, on]).then(function (r) { if (!r || !r.ok) return bad(); if (S === s) { s.handsFree = r.handsFree === true; draw() } }, bad)
+    }
+    if (s.handsFree) return set(false)
+    o.confirm({ title: T('turnOnHandsFree'), body: [T('controlTheMacByVoice2'), T('payingSendingDeletingAsk')], ok: T('turnOn'), onOk: function () { if (S === s) set(true) } })
+  }
 
   // ── 끝 ──
   function stopTracks(stream) { stream.getTracks().forEach(function (t) { t.onended = t.onmute = null; t.stop() }) }
@@ -758,6 +788,8 @@ export const CONVERSATION_JS = phoneText(String.raw`(function () {
     if (!remote) send('conv.stop', [reason])
     if (reason === 'user') { box.hidden = true; return }
     // 돌아왔을 때 보이게 이유를 남겨 둔다
+    ui.hf.disabled = true
+    ui.hf.setAttribute('aria-checked', 'false')
     stage('ended', 'info', T('voiceChatEnded'), T('theMicrophoneIsOff', { v: text || WHY[reason] || T('voiceChatEndedBecauseOf') }))
     acts([[T('close'), 'quiet', function () { box.hidden = true }], [T('startAgain'), 'primary', function () { start(s.chat, false, reason === 'lost' ? s.ws || o.ws() : undefined) }]])
   }

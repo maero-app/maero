@@ -14,15 +14,19 @@ export default function PinPrompt() {
   const [info, setInfo] = useState<PinInfo | null>(null)
   const [opened, setOpened] = useState<PinOpened | null>(null)
   const view = useRef('')
+  /** 열린 카드의 id. 풀렸다고 다시 열어 누르던 것을 지우지 않는다 */
+  const shown = useRef('')
 
   useEffect(() => {
     const show = (i: PinInfo) => {
       view.current = ''
+      shown.current = ''
       setOpened(null)
       setInfo(i)
       window.api.pin.open(i.id).then(
         (o) => {
           view.current = o.view
+          shown.current = i.id
           setOpened(o)
         },
         () => setInfo((c) => (c?.id === i.id ? null : c))
@@ -33,7 +37,9 @@ export default function PinPrompt() {
       window.api.pin.onClaimed((id, v) => v !== view.current && setInfo((c) => (c?.id === id ? null : c))),
       window.api.pin.onResolved((id) => setInfo((c) => (c?.id === id ? null : c)))
     ]
-    void window.api.pin.pending().then((l) => l[0] && show(l[0]))
+    const load = () => void window.api.pin.pending().then((l) => l[0] && l[0].id !== shown.current && show(l[0]))
+    load()
+    off.push(window.api.guard.onFree(load)) // AI가 화면을 조작하는 동안에는 열지 못한다
     return () => off.forEach((f) => f())
   }, [])
 
@@ -122,6 +128,7 @@ function Card({ o, close }: { o: PinOpened; close(): void }) {
     <div
       role="dialog"
       aria-label={tr('pinTitle')}
+      data-secret
       tabIndex={-1}
       onKeyDown={onKey}
       className="fixed right-(--over-right) bottom-10 z-40 max-h-[calc(100vh-80px)] w-[420px] max-w-[calc(100vw-32px)] overflow-auto rounded-lg border border-line bg-overlay p-3 shadow-overlay outline-none"

@@ -13,6 +13,8 @@ export interface ConvRow {
   /** 사용자가 직접 옮긴 소속이다 */
   placed?: boolean
   title: string
+  /** 이 일을 맡긴 다른 맥의 이름 */
+  from?: string
   text: string
   agent: ChatInfo['agent']
   profile: string
@@ -53,6 +55,7 @@ export function convRows(chats: ChatLogSummary[], orch: SessionSummary[], live: 
       projectId: c.projectId,
       placed: c.placed,
       title: c.count || c.named ? c.title : tr('newChat'),
+      ...(c.from ? { from: c.from } : {}),
       text: c.lastText,
       agent: c.agent,
       profile: c.profile,

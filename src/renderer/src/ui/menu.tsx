@@ -35,14 +35,16 @@ interface ItemProps {
   shortcut?: ReactNode
   hint?: string
   disabled?: boolean
+  /** AI가 마에로를 조작하는 동안 잠근다 (lib/aiControl.ts) */
+  'data-guard'?: boolean
   /** 고른 뒤에도 메뉴를 열어 두려면 e.preventDefault() */
   onSelect(e: Event): void
   children: ReactNode
 }
 
-export function MenuItem({ icon: I, iconClass, shortcut, hint, disabled, onSelect, children }: ItemProps) {
+export function MenuItem({ icon: I, iconClass, shortcut, hint, disabled, onSelect, children, ...rest }: ItemProps) {
   return (
-    <M.Item onSelect={onSelect} disabled={disabled} className={ITEM}>
+    <M.Item data-guard={rest['data-guard'] ? '' : undefined} onSelect={onSelect} disabled={disabled} className={ITEM}>
       {I && <I size={16} strokeWidth={1.5} className={iconClass ?? 'text-fg-muted'} />}
       <span className="flex-1">{children}</span>
       {hint && <span className="text-sm text-fg-faint">{hint}</span>}

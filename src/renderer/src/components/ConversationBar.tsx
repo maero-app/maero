@@ -5,6 +5,8 @@ import { isOwnSay } from '@shared/voice'
 import { cn } from '../lib/cn'
 import { clearConvEntries, endedView, useConversation, type ConvEndedView, type ConvEntry } from '../lib/conversation'
 import { Button, IconButton } from '../ui/button'
+import { Switch } from '../ui/form'
+import { Tip } from '../ui/tooltip'
 import { tr, tw } from '../lib/i18n'
 
 /** 단계별 아이콘·글·색 (테마 토큰만) */
@@ -16,8 +18,8 @@ const PHASE: Record<Exclude<ConvPhase, 'off'>, { icon: LucideIcon; label: string
   running: { icon: Workflow, get label() { return tr('running2') }, cls: 'text-warning' }
 }
 
-const ROUTE_LABEL: Record<string, string> = { get chat() { return tr('conversation') }, get task() { return tr('session') }, get stop() { return tr('stopped') } }
-const SOURCE_LABEL: Record<string, string> = { get session() { return tr('sessionReply') } }
+const ROUTE_LABEL: Record<string, string> = { get chat() { return tr('conversation') }, get task() { return tr('session') }, get act() { return tr('control') }, get simple() { return tr('runNow') }, get blocked() { return tr('dontRun') }, get stop() { return tr('stopped') } }
+const SOURCE_LABEL: Record<string, string> = { get session() { return tr('sessionReply') }, get 'hands-free'() { return tr('handsFree') }, get simple() { return tr('run') } }
 
 function Entry({ e }: { e: ConvEntry }) {
   if (e.kind === 'user')
@@ -31,7 +33,7 @@ function Entry({ e }: { e: ConvEntry }) {
     return (
       <div className="flex gap-2">
         <span className="w-14 shrink-0 text-fg-faint">{ROUTE_LABEL[e.route] ?? e.route}</span>
-        <span className="min-w-0 text-fg-muted">{isOwnSay(e.text) ? tw(e.text) : e.text}</span>
+        <span className="min-w-0 text-fg-muted">{e.route === 'simple' || isOwnSay(e.text) ? tw(e.text) : e.text}</span>
       </div>
     )
   if (e.kind === 'notice')
@@ -178,6 +180,11 @@ export default function ConversationBar({ targetTitle, askTitle, onStop, onResta
           )}
         </span>
         <span className="flex-1" />
+        <Tip label={state.handsFreeNeed ? tw(state.handsFreeNeed) : tr('handsFreeTip')} side="top">
+          <span className="inline-flex items-center">
+            <Switch size="sm" checked={state.handsFree} onCheckedChange={(v) => void window.api.conversation.setHandsFree(v)} label={<span className={state.handsFree ? 'text-warning' : 'text-fg-muted'}>{tr('handsFree')}</span>} />
+          </span>
+        </Tip>
         <IconButton icon={open ? ChevronDown : ChevronUp} label={open ? tr('collapseLog') : tr('expandLog')} tipSide="top" onClick={() => setOpen((v) => !v)} />
         <IconButton icon={Square} label={tr('turnOffVoiceChatSession')} tipSide="top" onClick={onStop} />
       </div>

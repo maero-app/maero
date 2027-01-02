@@ -376,7 +376,7 @@ test('폰 언어가 영어면 요약에서 코드가 붙인 이름만 옮기고 
   assert.equal(localizeHttp('ko', '/api/widget/summary', sum), sum)
 })
 
-test('애플 푸시는 없다: 아이폰 앱의 등록 요청은 404로 거절하고 아무것도 저장하거나 보내지 않는다', async () => {
+test('푸시를 붙이지 않은 서버: 아이폰 앱의 등록 요청은 404로 거절하고 아무것도 저장하거나 보내지 않는다', async () => {
   await withWidgetServer(async ({ port, calls }) => {
     const body = JSON.stringify({ bundle: 'com.example.app', env: 'production', iphone: true, push: 'ab'.repeat(32), widget: 'cd'.repeat(32) })
     const r = await req(port, '/api/push/app', { Authorization: `Bearer ${TOKEN}`, Origin: 'http://127.0.0.1:' + port }, 'POST', body)

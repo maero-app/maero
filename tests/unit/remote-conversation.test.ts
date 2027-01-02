@@ -53,7 +53,7 @@ function client(): Fake {
 
 function rig(over: { state?: Partial<ConvState>; ready?: boolean; startFails?: string } = {}) {
   let now = 1_000_000
-  let st: ConvState = { phase: 'off', targetChatId: null, running: 0, ...over.state }
+  let st: ConvState = { phase: 'off', handsFree: false, targetChatId: null, running: 0, ...over.state }
   const calls: string[] = []
   const logs: Msg[] = []
   let started: { target: string | null; audio: PhoneAudio; engine: Record<string, unknown> } | null = null
@@ -66,6 +66,7 @@ function rig(over: { state?: Partial<ConvState>; ready?: boolean; startFails?: s
     settled: async () => {},
     silence: () => (calls.push('silence'), true),
     setPhoneBarge: (on: boolean) => (calls.push(`barge:${on}`), on),
+    setHandsFree: (on: boolean) => (calls.push(`hands-free:${on}`), push({ handsFree: on }), st),
     start: async (o: { target: string | null; audio: unknown; engine: unknown }) => {
       calls.push('start')
       started = o as never
@@ -206,6 +207,44 @@ test('맥에서 음성 대화를 꺼 두면 폰에서도 시작할 수 없고 �
   assert.deepEqual(r.calls, [])
   assert.equal(r.hub.active, false)
   assert.deepEqual(rig().hub.handle(c, 'conv.info', []), { ready: true })
+})
+
+test('핸즈프리: 늘 꺼진 채 시작, 켤 때 확인 필요, 끝나면 꺼지고 맥에서 정한 상태는 지킨다', async () => {
+  const r = rig()
+  const c = client()
+  assert.deepEqual(r.hub.handle(c, 'conv.handsFree', [true, true]), { ok: false, code: 'not-active' }, '대화가 없으면 켤 수 없다')
+  r.hub.handle(c, 'conv.start', ['c1', false])
+  await until(() => r.calls.includes('start'))
+  assert.deepEqual(r.hub.handle(c, 'conv.handsFree', [true]), { ok: false, code: 'confirm' })
+  assert.equal(r.state().handsFree, false)
+  assert.deepEqual(r.hub.handle(client(), 'conv.handsFree', [true, true]), { ok: false, code: 'not-active' }, '다른 연결은 못 켠다')
+  assert.throws(() => r.hub.handle(c, 'conv.handsFree', ['on', true]), /bad argument/)
+  assert.deepEqual(r.hub.handle(c, 'conv.handsFree', [true, true]), { ok: true, handsFree: true })
+  assert.equal(c.msgs('state').at(-1)?.handsFree, true)
+  assert.deepEqual(r.hub.handle(c, 'conv.handsFree', [false]), { ok: true, handsFree: false })
+  r.hub.handle(c, 'conv.handsFree', [true, true])
+  r.hub.drop(c)
+  assert.equal(r.state().handsFree, false, '끊겨도 꺼진다')
+
+  // 말로 켜 달라고 하면 바로 켜지 않고 폰 화면에 확인을 띄운다
+  r.hub.handle(c, 'conv.start', ['c1', false])
+  await until(() => r.calls.filter((x) => x === 'start').length === 2)
+  r.hub.onEvent({ type: 'hands-free-ask' })
+  assert.equal(c.msgs('ask-hands-free').length, 1)
+  assert.equal(r.state().handsFree, false)
+  r.hub.drop(c)
+
+  // 맥에서 켜 둔 상태: 폰 대화는 꺼진 채로 시작하고, 끝나면 맥 상태로 되돌린다
+  const m = rig({ state: { handsFree: true } })
+  m.hub.handle(c, 'conv.start', ['c1', false])
+  assert.equal(m.state().handsFree, false)
+  m.hub.handle(c, 'conv.stop', [])
+  assert.equal(m.state().handsFree, true)
+  // 대화 도중 맥에서 끄면 끝난 뒤에도 꺼진 채다
+  m.hub.handle(c, 'conv.start', ['c1', false])
+  m.hub.macHandsFree(false)
+  m.hub.handle(c, 'conv.stop', [])
+  assert.equal(m.state().handsFree, false)
 })
 
 test('마이크 조각: 이 대화의 연결만, 큰 조각·넘치는 양은 끝낸다', async () => {
@@ -426,6 +465,7 @@ test('전체 경로: 폰 조각 → 말 끝 → 답 소리가 폰으로만 오�
     claudeBin: claude,
     claudeEnv: () => ({ PATH: process.env.PATH ?? '' }),
     models: () => ({ front: 'f' }),
+    handsFree: null,
     session: { resolve: (t) => ({ id: String(t), title: '' }), send: (id) => (sent.push({ id }), () => {}), interrupt: () => {} },
     tts: fakeTts(),
     log: (m) => logs.push(m),

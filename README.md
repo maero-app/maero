@@ -6,7 +6,7 @@
 
 Maero is a macOS desktop app for working with Claude Code, Codex, and Gemini in one place. Agents can split up work and use a browser. They are told to ask you before sensitive steps, and you can answer on your Mac or on your phone.
 
-It is optimized for [ego lite](https://lite.ego.app/) and also includes a built-in browser.
+It comes with a built-in browser, so there is nothing extra to install. You can also install [ego lite](https://lite.ego.app/) yourself and choose it instead.
 
 > Preview software. Agents can run commands and change files on your Mac. Start with a folder you have backed up.
 
@@ -16,15 +16,18 @@ It is optimized for [ego lite](https://lite.ego.app/) and also includes a built-
 - **Split bigger work.** An orchestrator hands tasks to several agents, shows them as a graph, and collects the results.
 - **Change the AI mid-chat.** Continue a chat or an orchestration with Claude, GPT, or Gemini. See [Changing the AI or account](#changing-the-ai-or-account).
 - **Organize by project.** Each project is a folder with its own chats. You can move a chat to another project in the list without changing its working folder.
-- **Use the browser.** Agents work in ego lite or in the built-in browser. You can watch, take over, and hand control back.
-- **Control Mac apps.** Off by default. With [Open Computer Use](https://www.npmjs.com/package/open-computer-use) installed separately, agents can read and operate other Mac apps.
+- **Use the browser.** Agents work in the built-in browser, or in ego lite if you choose it. You can watch, take over, and hand control back.
+- **Control Mac apps.** Off by default. With [Open Computer Use](https://www.npmjs.com/package/open-computer-use) installed separately, agents can read and operate other Mac apps, and some parts of Maero itself. See [Letting agents operate Maero](#letting-agents-operate-maero).
 - **Choose how much agents ask.** Pick Bypass, Auto, or Manual for everything or for one chat. Approval cards appear on your Mac, and on your phone once you connect it. See [Approvals](#approvals).
 - **See what is running.** Subagents and background commands show up in the chat and the graph. Fold panes you don't need, and get a Mac notification when an approval is waiting.
 - **Follow along on your phone.** A web app shows your chats and requests, with push notifications and an optional Face ID lock.
 - **Move fast.** Press ⌘K to find a project or chat, and **Send now** to reach an agent without waiting for its turn to end. See [Shortcuts](#shortcuts).
 - **See what your Mac is doing.** The status bar shows CPU and memory use. Open it to see which chat is using them.
-- **Dictate.** Speech is turned into text on your Mac with Whisper or Apple's on-device recognition.
+- **Use slash commands.** Type `/` in the message box, on your Mac or your phone. See [Slash commands](#slash-commands).
+- **Connect another Mac.** Use the chats on your other Mac from this one, or let one Mac's agents hand work to the other. See [Connecting another Mac](#connecting-another-mac).
+- **Dictate.** Speech is turned into text on your Mac with the engine you choose: Whisper, KoASR-Nano, TinyASR, or Apple's on-device recognition.
 - **Talk with agents.** Voice chat listens, answers aloud, and hands work to a chat, on your Mac or your phone. Korean only for now, and off by default. See [Voice chat](#voice-chat).
+- **Control the Mac by voice.** With hands-free on, voice chat opens apps, sites, and folders, changes the volume, and works in other Mac apps for you. See [Hands-free](#hands-free).
 - **Also included:** a terminal, one place to see and switch accounts, usage display, and your own rules for every session.
 
 The app is available in English and Korean. Some status messages in dictation, and the instructions Maero gives to agents, are Korean only.
@@ -68,7 +71,7 @@ The first time you open Maero, it walks you through three steps: choose a langua
 
 1. Maero looks for the agent tools in your `PATH`, then in the Homebrew folders, `~/.local/bin`, and the usual npm, nvm, fnm, Volta, Bun, pnpm, mise, and asdf folders. If yours are somewhere else, set `MAERO_CLAUDE_BIN`, `MAERO_CODEX_BIN`, `MAERO_AGY_BIN`, or `MAERO_GEMINI_BIN` to the full path.
 2. Agents work in `~/Documents/Maero` unless you choose another folder. Maero creates it when it is first needed. Change the default in **Settings › General**.
-3. Maero starts with ego lite if it is installed, and with the built-in browser if it is not. You can switch in **Settings › Advanced**.
+3. Agents start with the built-in browser. ego lite is used only if you choose it in **Settings › Advanced**, even when it is installed. A browser setting saved by 0.1.3 or earlier is kept.
 4. If there is something agents should follow in every chat, write it as an absolute rule in **Settings › Rules**, on your Mac or a connected phone. Rules apply to chats you open after you save. Agents are told the rules, but Maero does not enforce them.
 5. Start a chat, or create an orchestrator for bigger work.
 
@@ -79,13 +82,15 @@ The first time you open Maero, it walks you through three steps: choose a langua
 - The new AI can't read the old AI's session, so Maero sends it a written summary of the chat so far. Long chats are shortened. **That text goes to the company behind the AI you choose.**
 - If the new AI can't continue, Maero goes back to the previous one and keeps your message.
 
-**Accounts.** **Settings › Accounts & AI** lists Claude, GPT, and Gemini. Open one to see its accounts, their usage, and the one in use. Choosing an account applies to every chat with that AI, from each chat's next message. The past history of those chats goes to the new account, and an admin of a company or team account may be able to see it. The Antigravity CLI supports one sign-in, so Gemini accounts can't be switched with it. Switching between two GPT accounts has not been tried with real accounts.
+**Default models.** Choose the model and reasoning effort that new chats start with, for each AI, under **New chat defaults** in **Settings › Accounts & AI**, on your Mac or a connected phone. A model set for a project comes first, and chats you already have keep theirs.
+
+**Accounts.** **Settings › Accounts & AI** lists Claude, GPT, and Gemini. Open one to see its accounts, their usage, and the one in use. Choosing an account applies to every chat with that AI, from each chat's next message. A Claude chat with background commands switches after they finish. If its current account is at its limit, messages you send wait in the queue and then go to the new account. To switch without waiting, choose **Stop commands and switch now** above the message box. Maero never picks an account on its own. The past history of those chats goes to the new account, and an admin of a company or team account may be able to see it. The Antigravity CLI supports one sign-in, so Gemini accounts can't be switched with it. Switching between two GPT accounts has not been tried with real accounts.
 
 You can do both from a connected phone. If the app lock is on, the phone asks for Face ID.
 
 ## Using ego lite
 
-ego lite is a separate app from another company, with its own terms. Maero does not include it. Install it from the [official page](https://lite.ego.app/download), or with Homebrew:
+ego lite is a separate app from another company, with its own terms. Maero does not include it. Install it from the [official page](https://lite.ego.app/download), or with Homebrew, and then choose it under **Browser agents use** in **Settings › Advanced**:
 
 ```bash
 brew install --cask ego-lite
@@ -103,6 +108,34 @@ Open the remote panel, turn on remote access, and scan the QR code. Remote acces
 The default port is 4787.
 
 Only iPhone has been tried.
+
+## Connecting another Mac
+
+Two Macs running Maero can connect over Tailscale. Work always runs on the Mac that owns the chat, and the two chat lists stay separate.
+
+1. On the Mac you want to reach, turn on remote access. Then open **Settings › Phone › Connect another Mac** and copy the link. It works once, within 5 minutes. Anyone who has the link can use that Mac's chats, so don't share it.
+2. Paste the link in the same place on this Mac. The other Mac appears in the list on the left.
+
+You can then read its chats, send messages, start and stop chats, and answer approvals that Maero can tell are low risk. Everything else is **off until you turn it on for that Mac**, in **Settings › Phone** (device list) on the Mac being reached:
+
+| Switch | What it allows |
+|---|---|
+| View files | See and download files in registered projects. Hidden and secret files are left out. |
+| Terminal | Open and use terminals. This gives **full control of that Mac**. |
+| Take work | The other Mac's agents can start chats in your projects and collect the results. Work runs in Auto at most, even if your default is Bypass. |
+| Risky approvals | Approvals such as running commands or touching files outside the project can also be allowed from the other Mac. |
+
+Turning on any of the last three asks for Touch ID or your Mac password. While **Risky approvals** is off, chats the other Mac opens, and work it adds a message to, run in Auto at most, even if this Mac is set to Bypass. You can always deny from either Mac.
+
+To hand off work, also turn on **Let this Mac’s AI hand off work** on the Mac that sends it. Then tell a new orchestration which Mac and project to use.
+
+Saved passwords, PINs, and values shown only to you can't be entered or seen from another Mac. To disconnect, remove the Mac from the device list. This has been tested with simulated connections, not yet with two real Macs.
+
+## Slash commands
+
+Type `/` to see the commands you can use in this chat. In Claude chats the list includes the commands and skills Claude Code reports, such as `/compact` and `/clear`. In every chat, `/model`, `/usage`, and `/status` open the matching screen in Maero. Commands that need a terminal or change the CLI's own settings are left out.
+
+The list from Claude Code appears after the first message in a folder. While a long chat is being compacted, Maero shows that and how long it has taken.
 
 ## Shortcuts
 
@@ -122,7 +155,18 @@ The first one works in every app and is on by default. Turn it off in **Settings
 brew install whisper-cpp
 ```
 
-The first use downloads a speech model of about 1.6 GB. You can switch to Apple's on-device recognition in **Settings › Voice**.
+The default engine is Whisper. The first use downloads a speech model of about 1.6 GB.
+
+Choose another engine in **Settings › Voice**. The others don't need Homebrew, and the change applies from your next dictation, on your Mac and your phone.
+
+| Engine | Download | Notes |
+|---|---|---|
+| Whisper | 1.6 GB | Uses your vocabulary list as hints |
+| KoASR-Nano | 528 MB | Made for Korean |
+| TinyASR | 40 MB | Made for Korean. The smallest |
+| Apple | None | Shows text while you speak |
+
+If no engine can convert what you said, Maero keeps the recording in `~/Library/Application Support/Maero/dictation-failed` (the latest 20).
 
 If your phone's recording can't be converted, install `ffmpeg` with Homebrew. Most phones don't need it.
 
@@ -140,6 +184,24 @@ Speech recognition and the voice both run on your Mac, and recordings are not ke
 
 The speech model has its own license with use restrictions (OpenRAIL-M).
 
+### Hands-free
+
+Hands-free lets you control other Mac apps by speaking during voice chat. It is **off every time Maero opens**. Turn it on with the switch in the voice chat bar, or say "핸즈프리 켜 줘". On your phone, use the switch on the voice chat screen and confirm. It turns off when the phone's voice chat ends.
+
+- **Works right away:** opening an app, a website, or a common folder, and changing the volume. For example, "계산기 열어 줘" or "볼륨 30으로 맞춰 줘".
+- **Needs Mac app control:** everything else, such as "메모 앱에 우유 사기라고 적어 줘". Install [Open Computer Use](https://www.npmjs.com/package/open-computer-use), turn on Mac app control in **Settings › Advanced**, and allow the engine **Accessibility** and **Screen & System Audio Recording** in macOS System Settings. If something is missing, Maero tells you what it is.
+  - Scrolling, going back or forward, switching tabs, play and pause, and pressing a button whose name appears only once happen right away, without the AI. For example, "아래로 내려 줘", "다음 탭", or "장바구니 눌러 줘". Buttons such as send, delete, pay, and sign in are never pressed this way.
+- **Never controlled:** terminals, Keychain and password apps, other agent apps, and Maero itself.
+- **To stop:** say "멈춰", or turn hands-free off.
+
+The text of the app screens it works in goes to Claude and counts toward your plan. When Mac app control is also on, Maero reads the text of the frontmost app while you speak, so it can respond faster. If you asked it to work in an app, that text goes to Claude; otherwise it is discarded without being sent. The apps listed above as never controlled are not read. The rules in [Approvals](#approvals) apply here too, but Maero's code does not enforce them.
+
+## Letting agents operate Maero
+
+When **Mac app control** is on, an agent can also click and type in Maero's own window, for example to open a chat, use a terminal tab, or change the zoom. Hands-free voice control can't do this.
+
+While an agent is operating the screen, Maero refuses anything only you should do: allowing an approval, changing approval modes, rules, accounts, or device access, entering or showing saved passwords, adding or deleting the Apple push key, deleting the voice model, installing an update, and quitting. Your own clicks on those are refused too until the agent finishes. Denying a request always works. A message the agent sends this way is marked as written by AI, and it can't raise that chat above the agent's own approval mode.
+
 ## Saved passwords
 
 Agents can fill a password into a web page without seeing it. The value stays in the macOS keychain. There is no screen for adding one yet, so use Terminal. The command asks for the value after you run it:
@@ -148,7 +210,13 @@ Agents can fill a password into a web page without seeing it. The value stays in
 security add-generic-password -U -s io.github.maero-app.maero.secrets -a EXAMPLE_PASSWORD -j "What it is for" -w
 ```
 
-`EXAMPLE_PASSWORD` is the name you tell the agent. Use capital letters, digits, and underscores. Maero does not ask before filling it in, so give an agent a name only for the site it belongs to.
+`EXAMPLE_PASSWORD` is the name you tell the agent. Use capital letters, digits, and underscores.
+
+Each password is limited to certain sites.
+
+- The list starts empty, and the password is **tied to the first site it is filled on**. After that, Maero refuses other sites and tells the agent why. It does not ask the first time, so give an agent the name only for work on the right site, or add the site beforehand.
+- See, add, and remove sites in **Settings › Advanced › Sites for saved secrets**. Agents and phones can't change the list.
+- Only the exact address counts. If a service signs you in at several addresses, add each one or write `*.example.com`. Domains where different people own the subdomains, such as `github.io`, can't be allowed as a whole.
 
 ## Entering a PIN yourself
 
@@ -194,6 +262,7 @@ Maero's own tools (browser, Mac apps, saved passwords, moving files to the Trash
 - Approvals reduce mistakes, but they do not isolate the agents. Agents that can run shell commands have your user account's access.
 - Web pages can contain instructions meant to mislead agents. Review requests before you allow them.
 - Control of other Mac apps is off by default. Turn it on in the status bar only when you need it.
+- Hands-free acts on any voice the microphone picks up. Turn it off when other people or a TV can be heard.
 
 [SECURITY.md](SECURITY.md) explains what Maero does and does not protect against, and how to report a problem privately.
 

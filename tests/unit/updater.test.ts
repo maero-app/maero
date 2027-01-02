@@ -239,7 +239,7 @@ test('업데이트 입구는 앱 창뿐이다: IPC는 창을 확인하고, 폰�
 })
 
 test('설치는 정리가 끝난 뒤에 한다', () => {
-  assert.match(read('src/main/index.ts'), /quit: \(\) => \(installOnQuit \? autoUpdater\.quitAndInstall\(\) : app\.quit\(\)\)/)
+  assert.match(read('src/main/index.ts'), /quit: \(\) => \(installOnQuit \? autoUpdater\.quitAndInstall\(\) : quitApp\(\)\)/)
 })
 
 test('electron-updater: 받기·설치를 스스로 하지 않고, 설치마다 다른 번호를 보내지 않는다', () => {
@@ -320,7 +320,7 @@ test('포장: 권한은 필요한 실행 파일에만 준다', () => {
   assert.deepEqual(['', 'MacOS/Maero'].map(f), [main, main])
   assert.deepEqual(['Frameworks/Maero Helper.app', 'Frameworks/Maero Helper (GPU).app/Contents/MacOS/Maero Helper (GPU)'].map(f), [jit, jit])
   assert.deepEqual(['Resources/helpers/Voice.app', 'Resources/helpers/Voice.app/Contents/MacOS/appleasr'].map(f), [mic, mic])
-  for (const p of ['Frameworks/Electron Framework.framework', 'Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt', 'Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper', 'Resources/app.asar.unpacked/node_modules/sherpa-onnx-darwin-arm64/libonnxruntime.dylib']) assert.equal(f(p), null, p)
+  for (const p of ['Frameworks/Electron Framework.framework', 'Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt', 'Resources/helpers/koasr', 'Resources/helpers/tinyasr', 'Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper', 'Resources/app.asar.unpacked/node_modules/sherpa-onnx-darwin-arm64/libonnxruntime.dylib']) assert.equal(f(p), null, p)
   const o = withEntitlements({ app, optionsForFile: () => ({ entitlements: 'x', timestamp: 't' }) }).optionsForFile(join(app, 'Contents/x.dylib'))
   assert.deepEqual(o, { entitlements: [], hardenedRuntime: true, timestamp: 't' })
   assert.match(read('build/sign-mac.cjs'), /\.signAsync\(/, 'sign은 서명이 끝나기를 기다리지 않는다')

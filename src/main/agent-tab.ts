@@ -28,7 +28,7 @@ export interface AgentTabInfo {
 
 /**
  * 에이전트 브라우저 도구(browser-agent.ts)가 조작하는 탭.
- * 백엔드(ego lite 또는 내장 브라우저)가 무엇이든 CDP 명령과 몇 가지 탐색 동작만 있으면 된다.
+ * 백엔드(내장 브라우저 또는 ego lite)가 무엇이든 CDP 명령과 몇 가지 탐색 동작만 있으면 된다.
  * 스냅샷·diff·ref·보안 검사는 모두 browser-agent.ts가 이 위에서 똑같이 처리한다.
  * 동작 중에 팝업으로 옮기거나 탭이 닫혀 원래 탭으로 돌아오면 같은 객체가 새 탭을 가리키고 key가 바뀐다.
  */
@@ -91,7 +91,7 @@ export interface TabProvider {
 const CALL_MS = 30_000
 const GOTO_MS = 45_000
 
-/** 내장 브라우저(Electron webContents.debugger) 백엔드. 설정 browserEngine='builtin'일 때 쓴다 */
+/** 내장 브라우저(Electron webContents.debugger) 백엔드. 기본값이다 (설정 browserEngine='builtin') */
 export function builtinProvider(getBrowser: () => BuiltinBrowser | null, callMs = CALL_MS): TabProvider {
   return {
     name: 'builtin',

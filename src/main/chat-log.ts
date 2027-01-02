@@ -2,12 +2,13 @@ import { canWrite } from './write-guard'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { accountOf, aiOf, clipMessage, isRecordId, redactSecrets } from './session-store'
+import { accountOf, aiOf, clipMessage, isDeviceId, isRecordId, redactSecrets, saidOf } from './session-store'
 import { parseModelSpec } from '@shared/models'
 import { ACP_IDS } from '@shared/acp-agents'
 import { isPlaced, parsePlace } from '@shared/projects'
+import { isLocalCommand } from '@shared/slash-commands'
 import { ATTACH_ROOT } from './attachments'
-import type { AttachmentRef, ChatAgent, ChatEvent, ChatLogMessage, ChatLogRecord, ChatLogSummary, ChatStatus } from '@shared/types'
+import type { AttachmentRef, ChatAgent, ChatEvent, ChatMark, ChatLogMessage, ChatLogRecord, ChatLogSummary, ChatStatus } from '@shared/types'
 import { messageSource, userDisplayText } from '@shared/message-source'
 
 // 일반 채팅(role 'chat') 기록. 폰 "채팅" 탭이 목록·본문을 보고 이어 간다.
@@ -19,6 +20,9 @@ export const CHAT_LOG_MAX_TEXT = 20_000
 export const CHAT_LOG_MAX_MESSAGES = 400
 /** 남기는 기록 수 (넘으면 마지막 활동이 오래된 것부터 지운다). 즐겨찾기는 세지도 지우지도 않는다 */
 export const CHAT_LOG_MAX_RECORDS = 300
+
+/** 채팅 하나에 남기는 새로 시작·요약한 자리의 수 */
+const MAX_MARKS = 50
 
 const AGENTS: ChatAgent[] = ['claude', 'codex', 'gemini', ...ACP_IDS]
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
@@ -34,8 +38,20 @@ function sanitizeMessage(v: unknown): ChatLogMessage | null {
   const m = v as Partial<ChatLogMessage> | null
   if (!m || (m.role !== 'user' && m.role !== 'assistant')) return null
   const text = str(m.text, CHAT_LOG_MAX_TEXT)
-  const source = m.role === 'user' && (m.source === 'auto-delivery' || m.source === 'voice-handoff') ? m.source : undefined
+  const source = m.role === 'user' && (m.source === 'auto-delivery' || m.source === 'voice-handoff' || m.source === 'mac-work' || m.source === 'ai-typed') ? m.source : undefined
   return text ? { role: m.role, text, at: num(m.at), ...(source ? { source } : {}) } : null
+}
+
+/** 새로 시작·요약한 자리. 상한에 밀려난 메시지 앞의 것은 버린다 (마지막으로 새로 시작한 자리는 남긴다) */
+function sanitizeMarks(v: unknown, firstAt: number): Pick<ChatLogRecord, 'marks'> {
+  const all = (Array.isArray(v) ? v : []).flatMap((m): NonNullable<ChatLogRecord['marks']> => {
+    const kind: ChatMark | null = m?.kind === 'clear' || m?.kind === 'compact' ? m.kind : null
+    const text = str(m?.text, 200)
+    return kind && text && num(m.at) ? [{ kind, text, at: num(m.at) }] : []
+  })
+  const last = all.map((m) => m.kind).lastIndexOf('clear')
+  const marks = all.filter((m, i) => m.at >= firstAt || i === last).slice(-MAX_MARKS)
+  return marks.length ? { marks } : {}
 }
 
 /** 저장된 첨부 참조: 첨부 폴더 안 경로만 받는다 (기록 파일이 바뀌어도 다른 파일을 붙이지 않게) */
@@ -63,6 +79,9 @@ export function sanitizeChatLog(raw: unknown): ChatLogRecord | null {
     ...(r.named === true ? { named: true as const } : {}),
     ...(r.favorite === true ? { favorite: true as const } : {}),
     ...(parsePlace(r.place) ? { place: parsePlace(r.place) } : {}),
+    ...(str(r.from, 40) ? { from: str(r.from, 40) } : {}),
+    ...(isDeviceId(r.via) ? { via: r.via } : {}),
+    ...saidOf(r),
     createdAt: num(r.createdAt),
     updatedAt: num(r.updatedAt),
     ...(sessionId ? { sessionId } : {}),
@@ -70,6 +89,7 @@ export function sanitizeChatLog(raw: unknown): ChatLogRecord | null {
     ...accountOf(r.agent as ChatAgent, r),
     ...aiOf(r),
     ...(r.imported === true ? { imported: true } : {}),
+    ...sanitizeMarks(r.marks, messages[0]?.at ?? 0),
     messages
   }
 }
@@ -95,7 +115,7 @@ export function chatTitle(messages: ChatLogMessage[], max = 40): string {
   // 자동 전달은 제목 후보에서 빼고, 음성 전달은 사용자 원문 문장만 쓴다
   const users = messages.flatMap((m) => {
     const text = m.role === 'user' ? userDisplayText(m) : null
-    return text && text.trim() ? [{ ...m, text }] : []
+    return text && text.trim() && !isLocalCommand(text) ? [{ ...m, text }] : []
   })
   const first = users[0]?.text.trim() ?? ''
   if (!first) return ''
@@ -135,6 +155,7 @@ export function summarizeChatLog(r: ChatLogRecord, open?: { chatId: string; stat
     ...(projectId ? { projectId } : {}),
     ...(isPlaced(r.place, projectId) ? { placed: true as const } : {}),
     title: recordTitle(r),
+    ...(r.from ? { from: r.from } : {}),
     ...(r.named ? { named: true as const } : {}),
     ...(r.favorite ? { favorite: true as const } : {}),
     createdAt: r.createdAt,
@@ -150,11 +171,19 @@ export function summarizeChatLog(r: ChatLogRecord, open?: { chatId: string; stat
 
 /** 기록의 메시지를 채팅 화면 이벤트로 (복원 때 transcript 앞에 넣는다) */
 export function chatLogEvents(r: ChatLogRecord): ChatEvent[] {
-  return r.messages.map((m, i): ChatEvent =>
-    m.role === 'user'
-      ? { type: 'user', text: m.text, prepended: false, ...(m.at ? { at: m.at } : {}), ...(m.source ? { source: m.source } : {}) }
-      : { type: 'text', msgId: `log-${i}`, key: `log-${i}`, text: m.text, ...(m.at ? { at: m.at } : {}) }
-  )
+  const marks = [...(r.marks ?? [])]
+  const line = (m: (typeof marks)[number]): ChatEvent => ({ type: 'notice', text: m.text, mark: m.kind, at: m.at })
+  const out = r.messages.flatMap((m, i): ChatEvent[] => {
+    const next = marks.findIndex((x) => x.at > m.at)
+    const before = marks.splice(0, next < 0 ? marks.length : next)
+    return [
+      ...before.map(line),
+      m.role === 'user'
+        ? { type: 'user', text: m.text, prepended: false, ...(m.at ? { at: m.at } : {}), ...(m.source ? { source: m.source } : {}) }
+        : { type: 'text', msgId: `log-${i}`, key: `log-${i}`, text: m.text, ...(m.at ? { at: m.at } : {}) }
+    ]
+  })
+  return [...out, ...marks.map(line)]
 }
 
 /**
@@ -163,6 +192,11 @@ export function chatLogEvents(r: ChatLogRecord): ChatEvent[] {
  * 같은 key의 text가 다시 오면(같은 블록의 최종본) 마지막 답을 바꿔 쓴다. lastKey는 채팅마다 호출하는 쪽이 들고 있는다.
  */
 export function applyChatLogEvent(r: ChatLogRecord, ev: ChatEvent, lastKey: { v: string }, now = Date.now()): boolean {
+  if (ev.type === 'notice' && ev.mark) {
+    r.marks = [...(r.marks ?? []), { kind: ev.mark, text: ev.text, at: ev.at ?? now }].slice(-MAX_MARKS)
+    lastKey.v = ''
+    return true
+  }
   if (ev.type !== 'user' && ev.type !== 'text') return false
   const text = logText(ev.text)
   if (!text.trim()) return false
@@ -316,10 +350,11 @@ export const CHAT_LOG_CONTEXT_MAX = 6000
 export function chatLogContext(r: ChatLogRecord, max = CHAT_LOG_CONTEXT_MAX): string {
   const lines: string[] = []
   let size = 0
-  for (let i = r.messages.length - 1; i >= 0; i--) {
+  const cleared = r.marks?.filter((m) => m.kind === 'clear').at(-1)?.at ?? 0 // 새로 시작했으면 그 뒤만
+  for (let i = r.messages.length - 1; i >= 0 && r.messages[i].at >= cleared; i--) {
     const m = r.messages[i]
     const t = m.text.replace(/\s+/g, ' ').trim()
-    const line = `${m.role === 'user' ? '사용자' : '어시스턴트'}: ${t.length > 600 ? t.slice(0, 599) + '…' : t}`
+    const line = `${m.role !== 'user' ? '어시스턴트' : m.source === 'mac-work' ? '다른 맥의 AI(사용자가 아님)' : m.source === 'ai-typed' ? '마에로를 조작한 AI(사용자가 아님)' : '사용자'}: ${t.length > 600 ? t.slice(0, 599) + '…' : t}`
     if (size + line.length > max) break
     lines.unshift(line)
     size += line.length + 1

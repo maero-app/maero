@@ -53,6 +53,10 @@ for (const [kind, file] of [['dictation', 'Dictation'], ['voice', 'Voice']]) {
   if (!existsSync(join(app, 'Contents', '_CodeSignature'))) throw new Error(`${file}.app을 만들지 못했습니다`)
 }
 
+// 받아쓰기 엔진(KoASR-Nano, TinyASR) 도우미. 모델은 넣지 않는다
+run(process.execPath, ['scripts/build-dictation-engines.mjs', '--force', `--out=${join(stage, 'helpers')}`, `--arch=${arch}`])
+for (const b of ['koasr', 'tinyasr']) if (!existsSync(join(stage, 'helpers', b))) throw new Error(`받아쓰기 엔진 ${b}를 만들지 못했습니다`)
+
 // 말소리 감지 모델은 sherpa가 파일로 직접 연다
 cpSync(join(root, 'native', 'voice', 'silero_vad.onnx'), join(stage, 'helpers', 'silero_vad.onnx'))
 

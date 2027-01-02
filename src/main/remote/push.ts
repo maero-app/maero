@@ -6,6 +6,7 @@ import { dirname } from 'node:path'
 import { KEYCHAIN_SERVICE as SERVICE } from '@shared/identity'
 import { ensureDir } from '../paths'
 import type { RemotePushStatus } from '@shared/types'
+import type { AlertCode, AppPush } from './apns'
 import { cleanNotes, wanted, type SessNote } from './session-push'
 
 /**
@@ -28,7 +29,11 @@ export interface PushSub {
   p256dh?: string
   /** 구독 인증 비밀 (base64url, 16바이트) */
   auth?: string
+  /** 구독한 짝 맺은 기기와 아이폰인지 (아이폰 앱과 같은 폰인지 견주고, 기기를 해지하면 함께 지운다) */
+  device?: string
+  iphone?: boolean
 }
+export type SubOwner = Pick<PushSub, 'device' | 'iphone'>
 
 export interface PushKeys {
   p256dh: string
@@ -37,7 +42,7 @@ export interface PushKeys {
 
 export interface PushStore {
   list(): PushSub[]
-  add(endpoint: string, keys?: PushKeys): PushSub
+  add(endpoint: string, keys?: PushKeys, owner?: SubOwner): PushSub
   remove(id: string): void
   clear(): void
 }
@@ -75,7 +80,7 @@ export function fileStore(file: string): PushStore {
       if (!Array.isArray(j.subs)) return []
       return j.subs
         .filter((s: any) => s && typeof s.id === 'string' && allowedEndpoint(s.endpoint))
-        .map((s: any) => ({ id: s.id, endpoint: s.endpoint, createdAt: Number(s.createdAt) || 0, ...(validKeys(s) ? { p256dh: s.p256dh, auth: s.auth } : {}) }))
+        .map((s: any) => ({ id: s.id, endpoint: s.endpoint, createdAt: Number(s.createdAt) || 0, ...(validKeys(s) ? { p256dh: s.p256dh, auth: s.auth } : {}), ...(/^[0-9a-f]{16}$/.test(s.device) ? { device: s.device } : {}), ...(typeof s.iphone === 'boolean' ? { iphone: s.iphone } : {}) }))
     } catch {
       return []
     }
@@ -87,14 +92,14 @@ export function fileStore(file: string): PushStore {
   }
   return {
     list: read,
-    add(endpoint, keys) {
+    add(endpoint, keys, owner) {
       const subs = read()
       const id = subId(endpoint)
-      const k = validKeys(keys) ? { p256dh: keys.p256dh, auth: keys.auth } : {}
+      const k: Partial<PushSub> = { ...(validKeys(keys) ? { p256dh: keys.p256dh, auth: keys.auth } : {}), ...(owner?.device ? { device: owner.device } : {}), ...(owner?.iphone !== undefined ? { iphone: owner.iphone } : {}) }
       const found = subs.find((s) => s.id === id)
       if (found) {
-        // 예전 구독(키 없음)이 다시 등록하면 키만 채운다
-        if (k.p256dh && (found.p256dh !== k.p256dh || found.auth !== k.auth)) {
+        // 예전 구독이 다시 등록하면 빠진 것(키, 기기)만 채운다
+        if ((Object.keys(k) as (keyof PushSub)[]).some((x) => found[x] !== k[x])) {
           Object.assign(found, k)
           write(subs)
         }
@@ -306,6 +311,8 @@ export interface DeliverOptions {
   retryMs?: readonly number[]
   /** 다시 보낼 이유가 남아 있는가 (그 사이 처리된 승인은 다시 보내지 않는다) */
   still?: () => boolean
+  /** 보내지 않을 구독 (같은 폰의 앱이 이미 받았다) */
+  skip?: (s: PushSub) => boolean
   wait?: (ms: number) => Promise<void>
   /** 푸시 서비스가 끝난 구독이라고 알려 왔다 */
   onGone?: (id: string) => void
@@ -319,7 +326,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => void setTimeout(
 
 /** 모든 구독에 보낸다. 404/410 구독은 지운다. 닿지 못한 구독만 retryMs 간격으로 다시 보낸다 */
 export async function deliver(o: DeliverOptions): Promise<'ok' | 'failed' | 'none'> {
-  let subs = o.store.list()
+  let subs = o.store.list().filter((s) => !o.skip?.(s))
   if (!subs.length) return 'none'
   let result: 'ok' | 'failed' = 'failed'
   for (let turn = 0; ; turn++) {
@@ -411,6 +418,8 @@ export interface PushOptions {
   /** 다시 보내기까지 기다리기 (테스트에서 바꾼다) */
   wait?: (ms: number) => Promise<void>
   log?: (rec: Record<string, unknown>) => void
+  /** 아이폰 앱으로 보내는 애플 푸시. 키가 없으면 아무것도 보내지 않는다 */
+  app?: AppPush
 }
 
 const TEST_WINDOW_MS = 2 * 60_000
@@ -465,17 +474,17 @@ export class PushService {
   }
 
   status(): RemotePushStatus {
-    return { subscriptions: this.o.store.list().length, lastResult: this.lastResult, lastAt: this.lastAt }
+    return { subscriptions: this.o.store.list().length + (this.o.app?.count() ?? 0), lastResult: this.lastResult, lastAt: this.lastAt }
   }
 
   publicKey = async () => (await this.o.vapid()).publicKey
 
   /** old: 이 폰이 전에 쓰던 구독. 새 구독으로 바뀌었으면 지워 같은 폰에 두 번 보내지 않는다 */
-  subscribe(endpoint: unknown, keys?: unknown, old?: unknown): { ok: true; gone?: true } {
+  subscribe(endpoint: unknown, keys?: unknown, old?: unknown, owner?: SubOwner): { ok: true; gone?: true } {
     if (!allowedEndpoint(endpoint)) throw new Error('bad endpoint')
     if (typeof old === 'string' && old !== endpoint) this.o.store.remove(subId(old))
     if (this.gone.has(subId(endpoint as string))) return { ok: true, gone: true }
-    this.o.store.add(endpoint as string, validKeys(keys) ? keys : undefined)
+    this.o.store.add(endpoint as string, validKeys(keys) ? keys : undefined, owner)
     this.o.onChange?.()
     return { ok: true }
   }
@@ -489,6 +498,27 @@ export class PushService {
   /** 토큰 재발급: 구독을 모두 폐기한다 */
   revokeAll(): void {
     this.o.store.clear()
+    this.o.app?.clear()
+    this.o.onChange?.()
+  }
+
+  /** 아이폰 앱이 알림·위젯·실시간 현황 토큰을 알려 온다. on: 이 맥이 애플 푸시를 보낼 수 있는가 */
+  async registerApp(device: string | undefined, body: unknown): Promise<{ on: boolean }> {
+    if (!this.o.app) throw new Error('not found')
+    return this.o.app.register(device, body ?? {})
+  }
+
+  /** 기기를 해지했다: 그 폰의 앱 토큰과 웹 구독을 지운다 */
+  dropDevice(device: string): void {
+    this.o.app?.drop(device)
+    for (const s of this.o.store.list()) if (s.device === device) this.o.store.remove(s.id)
+    this.o.onChange?.()
+  }
+
+  /** 등록이 남은 기기의 것만 둔다. 기기를 모르는 웹 구독은 그대로 둔다 */
+  keepDevices(ids: string[]): void {
+    this.o.app?.keep(ids)
+    for (const s of this.o.store.list()) if (s.device && !ids.includes(s.device)) this.o.store.remove(s.id)
     this.o.onChange?.()
   }
 
@@ -515,7 +545,7 @@ export class PushService {
       return 'off'
     }
     this.session = { at: this.now(), notes: keep }
-    return this.notify('session', SESSION_PAYLOAD)
+    return this.notify('session', SESSION_PAYLOAD, new Set(keep.map((n) => n.state)).size === 1 ? keep[0].state : 'many')
   }
 
   /**
@@ -529,7 +559,7 @@ export class PushService {
       this.o.log?.({ ts: new Date(ev.at).toISOString(), event: 'push-off', kind: 'life', life: e.k })
       return 'off'
     }
-    return this.notify('life', lifePayload(ev))
+    return this.notify('life', lifePayload(ev), ev.k)
   }
 
   private off(kind: PushKind): void {
@@ -605,29 +635,42 @@ export class PushService {
   }
 
   /** 모든 구독에 푸시를 보낸다. 구독이 없거나 모두 실패하면 'none'/'failed'로 돌려 호출 쪽이 데스크톱 폴백을 알리게 한다 */
-  async notify(kind: PushKind, payload?: Buffer): Promise<'ok' | 'failed' | 'none'> {
+  async notify(kind: PushKind, payload?: Buffer, code: AlertCode = kind === 'session' ? 'many' : kind === 'life' ? 'quit' : kind): Promise<'ok' | 'failed' | 'none'> {
     if (kind === 'test') this.testAt = this.now()
     if (kind === 'attention') this.attentionAt = this.now()
     if (kind === 'worker') this.workerAt = this.now()
     const subs = this.o.store.list()
-    let result: 'ok' | 'failed' | 'none' = 'none'
-    if (subs.length) {
-      let vapid: Vapid
+    const still = kind === 'approval' ? () => this.o.pending().count > 0 : kind === 'secret' ? () => !!this.o.pending().secret : undefined
+    // 앱이 먼저다. 같은 폰의 웹앱 구독은 앱이 실제로 받았을 때만 건너뛴다: 앱 쪽이 실패하면 웹 푸시로 울린다
+    const app = await this.o.app?.alert(kind, code, TTL_SEC[kind]).catch(() => null)
+    const phones = subs.filter((s) => s.iphone !== false && s.endpoint.startsWith('https://web.push.apple.com/')).length
+    const same = new Set(app?.got.length ? subs.filter((s) => this.o.app!.samePhone(app.got, s, phones)).map((s) => s.id) : [])
+    const skip = (s: PushSub) => same.has(s.id)
+    let result: 'ok' | 'failed' | 'none' = app?.got.length ? 'ok' : app?.retry ? 'failed' : 'none'
+    // 앱에 닿지 못했으면 다시 보낸다. 같은 폰의 웹앱 구독이 있으면 그쪽이 맡는다
+    if (app?.retry && RETRY_KINDS.includes(kind)) void app.retry((d) => subs.some((s) => this.o.app!.samePhone([d], s, phones)), still)
+    if (subs.some((s) => !skip(s))) {
+      let vapid: Vapid | null = null
       try {
         vapid = await this.o.vapid()
       } catch {
-        this.record('failed', kind, 0, 'vapid')
-        return 'failed'
+        if (result !== 'ok') {
+          this.record('failed', kind, 0, 'vapid')
+          return 'failed'
+        }
       }
-      result = await deliver({
-        store: this.o.store, vapid, send: this.send, now: this.now, kind, payload, ttl: TTL_SEC[kind], log: this.o.log,
-        onGone: (id) => this.gone.add(id),
-        wait: this.o.wait,
-        retryMs: RETRY_KINDS.includes(kind) ? RETRY_MS : undefined,
-        still: kind === 'approval' ? () => this.o.pending().count > 0 : kind === 'secret' ? () => !!this.o.pending().secret : undefined
-      })
+      if (vapid) {
+        const web = await deliver({
+          store: this.o.store, vapid, send: this.send, now: this.now, kind, payload, ttl: TTL_SEC[kind], log: this.o.log, skip,
+          onGone: (id) => this.gone.add(id),
+          wait: this.o.wait,
+          retryMs: RETRY_KINDS.includes(kind) ? RETRY_MS : undefined,
+          still
+        })
+        if (result !== 'ok') result = web
+      }
     }
-    this.record(result, kind, subs.length)
+    this.record(result, kind, subs.length + (app?.got.length ?? 0))
     return result
   }
 
@@ -641,13 +684,14 @@ export class PushService {
 
 // ── HTTP 경로 (server.ts가 인증·Origin·본문 크기를 검사한 뒤 부른다) ──
 
-export async function pushRoute(svc: PushService, method: string, path: string, body: any): Promise<unknown> {
+export async function pushRoute(svc: PushService, method: string, path: string, body: any, who: SubOwner = {}): Promise<unknown> {
+  if (method === 'POST' && path === '/api/push/app') return svc.registerApp(who.device, body)
   if (method === 'GET' && path === '/api/push/key') return { key: await svc.publicKey() }
   if (method === 'GET' && path === '/api/push/pending') return svc.pending()
   if (method === 'GET' && path === '/api/push/status') return svc.status()
   if (method === 'GET' && path === '/api/push/prefs') return svc.prefs()
   if (method === 'POST' && path === '/api/push/prefs') return svc.setPrefs(body)
-  if (method === 'POST' && path === '/api/push/subscribe') return svc.subscribe(body?.endpoint, body?.keys, body?.old)
+  if (method === 'POST' && path === '/api/push/subscribe') return svc.subscribe(body?.endpoint, body?.keys, body?.old, who)
   if (method === 'POST' && path === '/api/push/unsubscribe') return svc.unsubscribe(body?.endpoint)
   if (method === 'POST' && path === '/api/push/test') {
     if (!svc.canTest()) throw new Error('too fast')

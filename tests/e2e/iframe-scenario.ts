@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserAgent } from '../../src/main/browser-agent'
 import { SecretUses } from '../../src/main/secret-use'
+import { SecretSites } from '../../src/main/secret-sites'
 import type { TabProvider } from '../../src/main/agent-tab'
 
 const actor = { id: 'e2e-iframe', title: 'iframe e2e' }
@@ -17,8 +18,9 @@ const refOf = (t: string, name: string) => {
 }
 
 export async function runScenario(provider: TabProvider, url: string, log: (s: string) => void): Promise<boolean> {
-  const uses = new SecretUses(join(mkdtempSync(join(tmpdir(), 'iframe-e2e-')), 'secret-use.jsonl'))
-  const ag = new BrowserAgent(() => provider, () => {}, { allowed: (n) => n === 'TEST_CARD_CVC', read: async () => '9z7' }, uses)
+  const dir = mkdtempSync(join(tmpdir(), 'iframe-e2e-'))
+  const uses = new SecretUses(join(dir, 'secret-use.jsonl'))
+  const ag = new BrowserAgent(() => provider, () => {}, { allowed: (n) => n === 'TEST_CARD_CVC', read: async () => '9z7' }, uses, new SecretSites(join(dir, 'secret-sites.json')))
   let ok = true
   const step = async (name: string, fn: () => Promise<void>) => {
     const t = Date.now()

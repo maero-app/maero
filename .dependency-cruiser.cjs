@@ -22,6 +22,13 @@ module.exports = {
       from: { path: '^src/shared' },
       to: { path: '^src/(main|preload|renderer)' }
     },
+    {
+      name: 'remote-mac-only-from-index',
+      comment: '상대 맥에 붙는 통로는 화면(IPC)만 쓴다: AI 도구, MCP, 훅, 폰 서버가 import하지 못하게 한다. link.ts는 링크 글을 만들고 읽기만 한다',
+      severity: 'error',
+      from: { path: '^src/main', pathNot: '^src/main/(remote-mac/|index\\.ts$)' },
+      to: { path: '^src/main/remote-mac/', pathNot: '^src/main/remote-mac/link\\.ts$' }
+    },
     { name: 'no-circular', severity: 'error', from: {}, to: { circular: true } }
   ],
   options: {

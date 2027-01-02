@@ -1,7 +1,8 @@
 import { APP_NAME, APP_NAME_EN } from '@shared/app-name'
 import { homedir } from 'node:os'
-import { app, autoUpdater, BrowserWindow, ClipboardItem, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, safeStorage, session, shell } from 'electron'
+import { app, autoUpdater, BrowserWindow, ClipboardItem, clipboard, dialog as rawDialog, globalShortcut, ipcMain as rawIpc, Menu, nativeImage, net, Notification, powerMonitor, safeStorage, session, shell, systemPreferences } from 'electron'
 import { execFile, spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { appendFileSync, copyFileSync, existsSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { MAX_ATTACHMENTS, MAX_FILE_BYTES } from '@shared/attachments'
@@ -9,14 +10,15 @@ import { parseChatMode } from '@shared/chat-mode'
 import { validateUploads } from './attachments'
 import { checkImage, readImageDataUrl, setProjectImageRoots } from './gen-images'
 import { appBundle, modelLicense, vadModel, voiceDir } from './app-paths'
-import { spawnSession, writeSession, resizeSession, killSession, killAll, foregroundProgram, runLogin, listSessions, sessionScreen } from './pty'
+import { spawnSession, writeSession, resizeSession, killSession, killAll, foregroundProgram, runLogin, listSessions, sessionScreen, sessionSize, sharedSessions, watchPty } from './pty'
+import { userPresent } from './user-presence'
 import { getRules, phoneRules, phoneRulesPreview, savePhoneRules, saveRules } from './rules'
 import { isRulesVersion } from '@shared/rules'
 import { addProfile, listProfiles, oneAccount } from './profiles'
 import { AccountNamer, parseAgyStatus, parseClaudeAuth, run } from './account-names'
 import { readCodexAccount } from './usage/codex'
 import { makeAccountSwitch } from './account-switch'
-import { defaultBrowserEngine, loadState, saveState } from './state'
+import { loadState, saveState } from './state'
 import { BuiltinBrowser } from './browser'
 import { DOWNLOAD_DIR, downloadDir } from './browser-files'
 import { BrowserLibraryStore } from './browser-history'
@@ -25,7 +27,8 @@ import { BIN, DATA_DIR, STATE_FILE, acpBin, ensureDir, ensureWorkDir } from './p
 import { acpIssue } from './agents/acp'
 import { SessionStore, isRecordId, summarize } from './session-store'
 import { ChatLogStore } from './chat-log'
-import { backfillChats, defaultSources } from './chat-import'
+import { backfillChats, defaultSources, skipImport } from './chat-import'
+import { SlashCatalog } from './slash-catalog'
 import { restoreProblem } from './session-restore'
 import { TranscriptStore } from './transcript-store'
 import { restoreOnStart } from './startup-restore'
@@ -44,7 +47,7 @@ import { BrowserAgent } from './browser-agent'
 import { builtinProvider } from './agent-tab'
 import { EgoBrowser } from './ego-browser'
 import { egoApp } from './ego-bin'
-import { ComputerAgent } from './computer-agent'
+import { ComputerAgent, isPermissionResult } from './computer-agent'
 import { mergeWorkerDone, movePushOnError, normalizeMacNotifyKinds, normalizeRestore, normalizeSettingsApproval } from './auth-settings'
 import { InstanceFile, OLD_EXIT_WAIT_MS, acquire, isIdeCommand, pidAlive, pollUntil, readProc, sameStart } from './instance'
 import { QuitSequence, childrenOf, killNow, listProcs, reapProcs } from './quit'
@@ -52,10 +55,11 @@ import { Updater } from './updater'
 import { createEngine, updateOff } from './update-engine'
 import { canWrite, setWriteGuard } from './write-guard'
 import { artifacts } from './remote/artifacts'
-import { RemoteService } from './remote/service'
+import { MAX_OPEN_CHATS, RemoteService, openCount } from './remote/service'
 import { widgetSummary } from './remote/widget'
 import { listPhoneAgents, type AgentProbe } from './remote/agents'
 import { PROVIDERS, PROVIDER_NAME, isProvider, type AiChoice, type Provider } from '@shared/provider-switch'
+import { AppPush, loadApnsKey } from './remote/apns'
 import { PushService, fileStore, isUrgentApproval, loadVapid, prefsFile } from './remote/push'
 import { UserApprovals } from './user-approval'
 import type { LifeEvent } from './remote/push'
@@ -67,23 +71,28 @@ import { agyLoginState, geminiLoginState } from './usage/gemini-login'
 import { fetchAgyUsage } from './usage/agy'
 import { geminiBackend } from './agents/gemini'
 import { loadAgentModels } from './agy-models'
-import { agentModels } from '@shared/models'
+import { agentModels, mergeModelDefaults } from '@shared/models'
 import { parseDefaultPrompt } from '@shared/default-prompt'
 import { baseEnv } from './env'
 import { profileDir } from './profiles'
 import { DictationService } from './voice'
-import { loadPrompt, modelReady, requireWhisper, WORDS_FILE } from './voice/whisper'
+import { readWords, WORDS_FILE } from './voice/whisper'
+import { DictationModels } from './voice/dictation-models'
 import { VoiceError } from './remote/voice'
 import { ConversationHub, redactVoiceLog } from './remote/conversation'
 import { ConversationService } from './voice/conversation/service'
-import { chatSessionPort, voiceClaudeEnv } from './voice/conversation/ide-ports'
+import { HANDS_FREE_ID, HANDS_FREE_TITLE, HandsFreeExecutor } from './voice/conversation/hands-free-executor'
+import { claudeNeed, macNeed } from './voice/conversation/hands-free-need'
+import { frontApp, ScreenPeek } from './voice/conversation/hands-free-peek'
+import { chatSessionPort, makeHandsFreeGuard, voiceClaudeEnv } from './voice/conversation/ide-ports'
 import { electronFork } from './voice/conversation/electron-fork'
 import { Shortcuts } from './shortcuts'
 import { BROWSER_SHORTCUTS, MAIN_SHORTCUTS, checkShortcuts, isRendererShortcut } from '@shared/shortcuts'
 import { VoiceChatSetup } from './voice/voice-chat'
 import { MODEL_LICENSE, ModelStore } from './voice/voice-model'
 import { isVoiceModelName, VOICE_POLICY } from '@shared/voice'
-import type { AppSettings, Bounds, ChatAgent, ChatOpenRequest, HistoryRestoreResult, SessionSummary, SpawnRequest, WorkerClosedNotice } from '@shared/types'
+import { isDictationEngine } from '@shared/dictation'
+import type { AppPushKeyResult, AppSettings, Bounds, ChatAgent, ChatOpenRequest, HistoryRestoreResult, SecretSitesResult, SessionSummary, SiteProblem, SpawnRequest, WorkerClosedNotice } from '@shared/types'
 import { normalizeRemoteConfig } from '@shared/remote-config'
 import { isLanguageSetting } from '@shared/i18n/core'
 import { isResourceWatch } from '@shared/resource'
@@ -100,9 +109,25 @@ import { ACP_IDS, acpMap, isAcpAgent, normalizeAcpAgents, type AcpAgentId } from
 import { selfPeer } from './remote/self-peer'
 import { ShowHub } from './show-card'
 import { ShowCards, ShowServer } from './show-server'
+import { safeName } from '@shared/attachments'
 import { SecretClipboard } from './mac-clipboard'
+import { MacHub } from './remote-mac/hub'
+import { registerMacIpc } from './remote-mac/ipc'
+import { saveTarget } from './remote-mac/save'
+import { MacLost, MacRefused } from './remote-mac/errors'
+import { WorkIn } from './work-in'
+import { WorkLost, WorkOut, WorkRefused } from './work-out'
+import { macName } from './remote-mac/name'
+import { realRules } from './remote-mac/transport'
+import { MacList, keychainVault } from './remote-mac/vault'
+import { PAIR_TTL_MS } from './remote/devices'
+import { LinkLog } from './remote/link-log'
+import { guardDialog, guardIpc, SelfGuard } from './self-guard'
 import { SecretInputHub, SecretInputServer, keychainWrite } from './secret-input'
+import { keyIdOf, removeApnsKey, saveApnsKey } from './apns-key'
 import { keychainStore } from './secrets'
+import { SECRET_SITES_FILE, SecretSites, sharedByCookie } from './secret-sites'
+import { SecretUses } from './secret-use'
 import { PinHub } from './pin-input'
 import { lightFrame } from './pin-image'
 import { appMenuTemplate, type MenuShortcut } from './app-menu'
@@ -135,9 +160,24 @@ function setZoom(f: number): number {
 let win: BrowserWindow | null = null
 /** 앱이 켜진 시각 (폰 위젯 요약) */
 const STARTED_AT = Date.now()
+/** 연결한 다른 맥의 목록. AI가 맡겨도 되는지도 여기 있어 봉인한다 */
+const MACS_FILE = join(DATA_DIR, 'remote-macs.json')
 /** 폰 등록·잠금 파일. 앱 밖에서 바뀌었으면 접속은 두고 폰 승인만 멈춘다 */
 const PHONE_FILES = ['remote-devices.json', 'remote-lock.json'].map((f) => join(DATA_DIR, f))
+/** 아이폰 앱의 푸시 토큰. 밖에서 바뀌면 그 토큰으로 보내지 않을 뿐이고 폰 승인은 막지 않는다 */
+const PUSH_APPS_FILE = join(DATA_DIR, 'push-apps.json')
 let browser: BuiltinBrowser | null = null
+
+/** AI가 화면을 조작하는 동안 보호된 일을 막는다. 아래 ipcMain과 dialog는 모두 이것을 거친다 */
+const guard = new SelfGuard({ send: (ch, ...a) => !!win && !win.isDestroyed() && (win.webContents.send(ch, ...a), true) })
+const ipcMain = guardIpc(rawIpc, guard)
+const dialog = guardDialog(rawDialog, guard)
+/** 마에로 코드가 스스로 끝내는 종료 (사용자가 누른 업데이트 등). 메뉴 "종료"와 cmd+q는 AI가 조작하는 동안 막힌다 */
+let quitOk = false
+const quitApp = () => {
+  quitOk = true
+  app.quit()
+}
 
 const send = (ch: string, ...args: unknown[]) => {
   remote.forward(ch, args)
@@ -160,6 +200,7 @@ const chats = new ChatManager({
   info: (info) => {
     send('chat:info', info)
     conversation.sessionsChanged()
+    phonePulse()
   },
   activity: (id, a) => send('chat:activity', id, a),
   queue: (id, items) => send('chat:queue', id, items)
@@ -198,6 +239,7 @@ const macNotifier = new MacNotifier({
 const permissions = new PermissionBroker({
   request: (r) => {
     send('perm:request', r)
+    phonePulse()
     macNotifier.request(approvalItem(r, macChatName(chats.get(r.chatId)?.info, mt)))
     // 폰이 잠겨 있어도 알림이 가게 한다 (내용 없는 푸시). 구독이 없거나 실패해도 데스크톱 카드는 그대로 뜨고, 결과는 원격 패널에 보인다
     if (remote.status().enabled) {
@@ -213,6 +255,7 @@ const permissions = new PermissionBroker({
   resolved: (id, result) => {
     send('perm:resolved', id, result)
     macNotifier.resolved(id)
+    phonePulse()
   }
 }, permHistory)
 /** 알림이 가리키는 대화와 다시 열 때 쓸 기록 id. 작업자는 자기 기록이 없어 지휘자 것을 준다 */
@@ -232,8 +275,24 @@ function pushLog(rec: Record<string, unknown>): void {
     /* 기록 실패는 무시 */
   }
 }
+/** 아이폰 앱으로 보내는 애플 푸시. 키체인에 인증 키가 없으면 꺼져 있다 */
+const appPush = new AppPush({
+  file: PUSH_APPS_FILE,
+  key: () => loadApnsKey(),
+  ip: (id) => remote.devices().find((d) => d.id === id)?.lastIp,
+  onChange: () => send('remote:status', remote.status()),
+  log: (rec) => pushLog(rec)
+})
+/** 실행 중인 대화와 승인이 바뀌면 폰 위젯과 실시간 현황에 알린다. 작업자의 승인은 지휘자 것으로 센다 */
+function phonePulse(): void {
+  if (!remote.status().enabled) return
+  const list = chats.list()
+  const top = (id: string) => list.find((c) => c.id === id)?.parentId ?? id
+  appPush.pulse({ running: list.filter((c) => c.status === 'running').map((c) => c.id), asks: permissions.pendingList().map((r) => top(r.chatId)) })
+}
 const push = new PushService({
   store: fileStore(join(DATA_DIR, 'push-subscriptions.json')),
+  app: appPush,
   // 알림 종류별 켜고 끄기 (폰 설정)
   prefs: prefsFile(join(DATA_DIR, 'push-prefs.json')),
   vapid: () => loadVapid(),
@@ -298,8 +357,8 @@ function historyList(): SessionSummary[] {
   })
 }
 /** 이력 항목 다시 열기 (PC 클릭·폰 탭 공통). 프로세스는 첫 메시지 때 뜬다 */
-function historyRestore(id: string): HistoryRestoreResult {
-  const r = chats.restoreOrchestration(id, { holdWake: true })
+function historyRestore(id: string, via?: string): HistoryRestoreResult {
+  const r = chats.restoreOrchestration(id, { holdWake: true, via })
   if (r.ok && !r.alreadyOpen) historyChanged()
   return r
 }
@@ -389,12 +448,13 @@ const remote = new RemoteService({
   chatList: () => chats.list(),
   chatHistory: (id) => chats.history(id),
   chatPage: (id, before) => chats.historyPage(id, before),
+  chatSlash: (id) => chats.slashList(id),
   viewPrefs: () => ({ autoDeliveryDisplay: loadState().settings.autoDeliveryDisplay }),
   phoneViews: { handle: (c, a) => phoneViews.handle(c, a), drop: (c) => phoneViews.drop(c) },
   unreadSessions: () => sessionPush.unreadIds(),
   phoneMetrics: (m) => phoneMetrics.write(m),
-  chatSend: (id, text, refs, mode) => chats.submitRefs(id, text, refs ?? [], mode),
-  chatEnqueue: (id, text, refs, mode) => chats.enqueueRefs(id, text, refs ?? [], mode),
+  chatSend: (id, text, refs, mode, mac) => chats.submitRefs(id, text, refs ?? [], mode, mac),
+  chatEnqueue: (id, text, refs, mode, mac) => chats.enqueueRefs(id, text, refs ?? [], mode, undefined, undefined, mac ? [mac] : undefined),
   attachThumb: (buf) => {
     // 데스크톱 채팅 화면의 미리보기 (렌더러가 만드는 것과 같은 작은 data URL)
     const img = nativeImage.createFromBuffer(buf)
@@ -406,6 +466,7 @@ const remote = new RemoteService({
   },
   chatSetModel: (id, model, effort) => chats.setModel(id, model, effort),
   chatSwitchAgent: (id, agent, model, effort) => chats.switchAgent(id, agent, model, effort),
+  chatMoveNow: (id, shown) => chats.moveNow(id, shown),
   accountSwitch: (agent, name) => void switchAccount(agent, name),
   accountNames: () => accountNamer.all(),
   chatSetSessionRules: (id, rules) => chats.setSessionRules(id, rules),
@@ -429,15 +490,15 @@ const remote = new RemoteService({
   pastSessionDelete: (id) => chats.deleteRecord(id),
   pastSessionRestore: (id) => chats.restoreRecord(id),
   chatLogs: () => chats.chatLogList(),
-  chatLogOpen: (id) => chats.openChatLog(id),
+  chatLogOpen: (id, mac) => chats.openChatLog(id, mac),
   chatLogDelete: (id) => chats.deleteChatLog(id),
   chatLogRestore: (id) => chats.restoreChatLog(id),
   chatLogDeleteMany: (ids) => chats.deleteChatLogs(ids),
   // 폰 새 대화: 에이전트만 폰이 고른다. 폴더·프로필·권한 모드·샌드박스는 데스크톱 새 채팅의 기본값 그대로 (우회 플래그 없음)
   chatCreate: (agent, useDefaultPrompt) => chats.open({ agent, profile: listProfiles().active[agent], cwd: ensureWorkDir(loadState().settings.defaultCwd), injectRules: true, role: 'chat', permissionMode: 'auto', sandbox: 'workspace-write', useDefaultPrompt }),
-  chatNew: (q) => {
-    // 권한 모드·샌드박스는 데스크톱 새 대화와 같은 기본값. Claude 계정은 앱 전체에 하나라 늘 활성 계정이다
-    return chats.open({ agent: q.agent, profile: listProfiles().active[q.agent], cwd: projects.folderFor(q.projectId), injectRules: true, role: q.kind, permissionMode: 'auto', sandbox: 'workspace-write', useDefaultPrompt: q.useDefaultPrompt })
+  chatNew: (q, mac) => {
+    // 권한 모드·샌드박스는 데스크톱 새 대화와 같은 기본값. 다른 맥이 열면 그 기기를 적어 승인 방식을 묶는다. Claude 계정은 앱 전체에 하나라 늘 활성 계정이다
+    return chats.open({ agent: q.agent, profile: listProfiles().active[q.agent], cwd: projects.folderFor(q.projectId), injectRules: true, role: q.kind, permissionMode: 'auto', sandbox: 'workspace-write', useDefaultPrompt: q.useDefaultPrompt }, undefined, mac ? { via: mac } : undefined)
   },
   projects: { list: () => projects.phoneState(projectActivity()), create: (name) => projects.create(name) },
   projectOf: (i) => projects.shownId(chats.placeOf(i)),
@@ -452,6 +513,17 @@ const remote = new RemoteService({
     saveState(st)
     if (rulesSettings() !== was) send('rules:changed')
     return r
+  },
+  modelDefaults: () => loadState().settings.modelDefaults,
+  setModelDefault: (patch) => {
+    const st = loadState()
+    const next = mergeModelDefaults(st.settings.modelDefaults, patch)
+    if (!next) return null
+    const was = rulesSettings()
+    st.settings.modelDefaults = next
+    saveState(st)
+    if (rulesSettings() !== was) send('rules:changed')
+    return next
   },
   agents: () => listPhoneAgents(agentProbe),
   permPending: () => permissions.pendingList(),
@@ -506,8 +578,8 @@ const remote = new RemoteService({
     widgetSummary({ chats: chats.list(), pendingChatIds: permissions.pendingList().map((r) => r.chatId), queueLength: (id) => chats.queueOf(id).length, usage: usage.snapshot(), startedAt: STARTED_AT, now: Date.now(), logs: chats.chatLogList(), sessions: historyList(), lastText: (id) => chats.lastReport(id), locked }),
   voice: {
     transcribe: async (wav) => {
-      requireWhisper() // 프로그램이 없으면 모델을 받아도 쓸 수 없다: 먼저 알린다
-      if (!modelReady()) throw new VoiceError(503, 'model-missing', '맥에 Whisper 모델이 없어요. 맥의 마에로에서 받아쓰기를 한 번 켜 모델을 받아 주세요')
+      const model = dictation.missingModel()
+      if (model) throw new VoiceError(503, 'model-missing', `맥에 ${model} 모델이 없어요. 맥의 마에로에서 받아쓰기를 한 번 켜 모델을 받아 주세요`)
       return dictation.transcribeFile(wav)
     },
     busy: () => dictation.active,
@@ -530,7 +602,34 @@ const remote = new RemoteService({
   // 이 맥에서 연 폰 화면은 보기와 거부만 된다: 셸이 원격 토큰으로 폰인 척 승인하지 못하게 한다 (시험할 때만 끈다)
   selfPeer: process.env.MAERO_ALLOW_SELF_PHONE === '1' ? undefined : selfPeer,
   language: () => loadState().settings.phoneLanguage,
-  onPaired: () => showHub.paired(),
+  onPaired: () => {
+    showHub.paired()
+    void linkClipboard.wipe() // 다른 맥 연결 링크는 한 번 쓰면 끝이다
+  },
+  about: () => ({ version: app.getVersion(), name: macName() }),
+  mac: {
+    projects: () => projects.list(),
+    terminals: {
+      pty: {
+        list: sharedSessions,
+        screen: sessionScreen,
+        size: sessionSize,
+        write: writeSession,
+        resize: resizeSession,
+        kill: killSession,
+        spawn: (cwd, size) => {
+          // 창이 없으면 이 맥의 사용자가 볼 수 없는 터미널이 된다
+          if (!win || win.isDestroyed()) throw new Error('상대 맥에 마에로 창이 없어 터미널을 열지 못했어요')
+          return spawnSession({ agent: 'shell', profile: 'default', cwd, injectRules: false }, toWindow, size)
+        }
+      },
+      opened: (s) => toWindow('pty:opened', s),
+      shared: (l) => toWindow('pty:shared', l)
+    },
+    work: () => workIn
+  },
+  verifyUser: (device, what) => userPresent({ canTouchId: () => systemPreferences.canPromptTouchID(), touchId: (r) => systemPreferences.promptTouchID(r) }, mt(what === 'work' ? `${device}의 AI가 이 맥에서 일할 수 있게 하려 합니다` : what === 'approve' ? `${device}에서 이 맥의 위험한 승인을 허용할 수 있게 하려 합니다` : `${device}에서 이 맥을 통째로 조작할 수 있게 하려 합니다`)),
+  grantsChanged: () => void modesChanged(),
   approvalBlock: () => (PHONE_FILES.some(isUntrusted) ? '폰 등록 파일이 마에로 밖에서 바뀌어 폰 승인을 멈췄어요. 맥의 마에로 창에서 확인해 주세요' : null)
 })
 // 비밀값 입력 요청 (로컬 소켓 → 폰 입력 시트). 값은 키체인에만 쓰고 기록에는 변수명·결과·글자 수만 남긴다
@@ -566,6 +665,8 @@ const protectWindow = () => {
 }
 // 사용자 화면에만 보이는 카드 (짝 코드·키체인 값·명령 출력). 이벤트에는 겉면과 결과 코드만 있고, 파일에 남기는 기록은 없다
 const secretClipboard = new SecretClipboard()
+/** "다른 맥 연결" 링크가 유효한 동안만 클립보드에 둔다 */
+const linkClipboard = new SecretClipboard('', PAIR_TTL_MS)
 const showHub = new ShowHub({
   emit: (ch, args) => send(ch, ...args),
   screens: () => (!!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) || remote.openPhones() > 0,
@@ -574,6 +675,37 @@ const showHub = new ShowHub({
 })
 const showCards = new ShowCards({ hub: showHub, store: keychainStore(), pair: () => remote.pairCard() })
 const showServer = new ShowServer(showCards)
+// 이 맥에서 붙는 다른 맥. 화면(mac:* IPC)만 쓴다: 에이전트 도구·폰 서버·음성에는 잇지 않는다. 일 맡기기(workOut)만 좁은 길로 잇는다
+const macLog = new LinkLog(join(DATA_DIR, 'logs', 'mac-link.jsonl'))
+const macs = new MacHub({
+  list: new MacList(MACS_FILE),
+  onWork: (id) => void workOut.refresh(id),
+  vault: keychainVault({ available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) }),
+  rules: realRules,
+  myName: macName,
+  emit: (e) => toWindow('mac:event', e),
+  confirm: async (mac, what) => {
+    if (systemPreferences.canPromptTouchID()) {
+      return systemPreferences.promptTouchID(mt(`상대 맥 ${mac}의 일을 한 번 허용하려 합니다`)).then(() => true, () => false)
+    }
+    const r = await sheet({ type: 'warning', message: `상대 맥 ${mac}의 일을 허용할까요?`, detail: what, buttons: ['취소', '이번만 허용'], defaultId: 0, cancelId: 0 })
+    return r?.response === 1
+  },
+  save: async (name, body) => {
+    if (!win) return false
+    const r = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath('downloads'), safeName(name)) })
+    if (r.canceled || !r.filePath) return false
+    writeFileSync(r.filePath, body)
+    return true
+  },
+  saveTo: async (name) => {
+    if (!win) return null
+    const r = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath('downloads'), safeName(name)) })
+    return r.canceled || !r.filePath ? null : saveTarget(r.filePath)
+  },
+  forgetLink: (link) => void linkClipboard.forget(link),
+  log: (l) => macLog.write({ ev: 'mac', ...l })
+})
 // 숫자 비밀번호 직접 누르기 (browser_request_pin). 이벤트에는 요청 정보와 결과 코드만 있고, 파일에 남기는 기록은 없다
 const pinHub = new PinHub({
   emit: (ch, args) => {
@@ -595,6 +727,41 @@ const phoneReachable = () => {
   const st = remote.status()
   return st.running && (st.devices > 0 || (st.push?.subscriptions ?? 0) > 0)
 }
+/** 켜져 있는 맥이 이 맥에 맡긴 일. 보통 새 대화처럼 이 맥의 계정과 기본값으로 연다 */
+const workIn = new WorkIn({
+  file: join(DATA_DIR, 'work-in.json'),
+  now: () => Date.now(),
+  hasProject: (id) => projects.phoneState(projectActivity()).projects.some((p) => p.id === id && !p.missing),
+  agentReady: (a): a is ChatAgent => listPhoneAgents(agentProbe).some((x) => x.agent === a && x.installed),
+  list: () => chats.list(),
+  full: () => (openCount(chats.list()) >= MAX_OPEN_CHATS ? '상대 맥에 열린 채팅이 너무 많아요. 하나를 닫고 다시 시도해 주세요' : null),
+  open: (q) => chats.open({ agent: q.agent, profile: listProfiles().active[q.agent], cwd: projects.folderFor(q.project), injectRules: true, role: 'chat', title: q.title, permissionMode: 'auto', sandbox: 'workspace-write', useDefaultPrompt: true }, undefined, { from: q.from }),
+  reopen: (thread) => {
+    const r = chats.openChatLog(thread)
+    if (!r.ok) throw new Error(r.reason)
+    return r.info
+  },
+  send: (id, text) => chats.enqueueRefs(id, text, [], undefined, 'mac-work'),
+  stop: (id) => chats.stop(id),
+  close: (id) => chats.close(id),
+  inUse: (id) => chats.inUse(id),
+  goingOn: (id) => chats.switchingAccount(id) || (loadState().settings.autoSendQueue && chats.queueOf(id).length > 0),
+  report: (id) => chats.lastReport(id),
+  changed: (device) => remote.workChanged(device)
+})
+/** 이 맥의 지휘자가 맡긴 일. 연결 코드에서 받는 것은 이 두 함수뿐이다 */
+const workOut = new WorkOut({
+  file: join(DATA_DIR, 'work-out.json'),
+  now: () => Date.now(),
+  macs: () => macs.workMacs(),
+  call: (id, m, a) => macs.work(id, m, a).catch((e) => {
+    throw e instanceof MacLost ? new WorkLost(e.message) : e instanceof MacRefused ? new WorkRefused(e.message) : e
+  }),
+  recordOf: (id) => chats.recordIdOf(id),
+  chatOf: (rec) => chats.list().find((c) => c.role === 'orchestrator' && chats.recordIdOf(c.id) === rec)?.id,
+  notifier: chats.notifier,
+  changed: (work) => toWindow('mac:event', { k: 'work', work })
+})
 const orchestrator = new Orchestrator(chats, join(__dirname, 'bridge-server.js'), (p) => send('chat:pulse', p))
 // 끝난 작업자 탭 자동 닫기: 유예 뒤, 사용 중이 아닐 때만
 const janitor = new WorkerJanitor({
@@ -653,8 +820,12 @@ chats.onUserSent = (id) => doneJudge.userSent(id)
 chats.onStatus = (i) => {
   janitor.observe(i)
   idleRelease.touch(i.id)
-  doneJudge.observe(i)
+  if (!chats.isQuiet(i.id)) doneJudge.observe(i) // /compact 같은 명령이 끝난 것은 새 답이 아니다
+  workIn.observe(i)
+  if (i.role === 'orchestrator') workOut.flush() // 다시 연 지휘자에게 그사이 끝난 일을 전한다
 }
+chats.slashCatalog = new SlashCatalog(join(DATA_DIR, 'slash-commands.json'))
+chats.onSessionLeft = (agent, sid) => skipImport(join(DATA_DIR, 'chat-import.json'), agent, sid)
 chats.onWorkerClosed = (n) => send('chat:closed', n)
 chats.onSubagents = (n) => {
   send('chat:subagents-changed', n)
@@ -679,6 +850,7 @@ setTimeout(() => {
   }
 }, 5000)
 chats.onNotifyChange = (n) => {
+  workOut.noteTold()
   send('chat:worker-notify', n)
   doneJudge.poke(n.rootId)
 }
@@ -686,7 +858,7 @@ chats.onWorkerPush = (it) => doneJudge.failure(it)
 orchestrator.onDelivered = (id) => janitor.markDelivered(id)
 janitor.start()
 idleRelease.start()
-// 에이전트 브라우저 엔진: 기본은 ego lite, 설정 browserEngine='builtin'이면 내장 브라우저. 호출마다 설정을 읽어 바로 바뀐다
+// 에이전트 브라우저 엔진: 기본은 내장 브라우저, 사용자가 고르면(browserEngine='ego') ego lite. 호출마다 설정을 읽어 바로 바뀐다
 const ego = new EgoBrowser()
 const builtin = builtinProvider(() => browser)
 // 사용자 탭의 방문 기록·북마크: 이 맥에만, 암호화해서. 에이전트 도구와 폰 경로에는 연결하지 않는다
@@ -705,6 +877,7 @@ chats.onClosed = (id, info) => {
   // 어느 쪽에서 닫았든 PC 창과 폰 목록에서 함께 사라지게 한다. 닫힌 오케스트레이션은 이력으로 넘어간다
   send('chat:closed', { ids: [id], parentId: info.parentId ?? '', by: 'manual' } satisfies WorkerClosedNotice)
   if (info.role === 'orchestrator') historyChanged()
+  if (info.from) workIn.closed(info)
   doneJudge.forget(id)
   sessionPush.forget(id)
   macNotifier.fresh(id)
@@ -712,12 +885,27 @@ chats.onClosed = (id, info) => {
   browser?.release(id) // 그 대화가 연 내장 탭만 닫는다
   conversation.sessionsChanged() // 고정한 대화였으면 고정을 푼다
 }
+// 비밀값마다 넣어도 되는 사이트. 더하고 지우는 길은 아래 perm:secret-site-* (이 창의 설정)뿐이다
+const secretSites = new SecretSites(
+  SECRET_SITES_FILE,
+  sharedByCookie(async (url, domain) => {
+    // 저장하지 않는 따로 둔 세션이라 사용자의 쿠키와 섞이지 않고, 밖으로 나가는 요청도 없다
+    const { cookies } = session.fromPartition('maero-domain-probe')
+    await cookies.set({ url, domain, name: 'p', value: '1', secure: true })
+    await cookies.remove(url, 'p')
+    return true
+  })
+)
 orchestrator.browserAgent = new BrowserAgent(
   () => (loadState().settings.browserEngine === 'builtin' ? builtin : ego),
-  (a) => send('browser:agent', a)
+  (a) => send('browser:agent', a),
+  keychainStore(),
+  new SecretUses(),
+  secretSites
 )
 orchestrator.browserAgent.pin = pinHub
 orchestrator.showCards = showCards
+orchestrator.macWork = workOut
 chats.showBin = join(app.isPackaged ? process.resourcesPath : APP_ROOT, 'bin', 'maero-show')
 orchestrator.showingOnMac = () => showHub.onMac
 // 에이전트가 부르는 승인 (request_user_approval)
@@ -737,10 +925,13 @@ const rootOf = (chatId: string) => chats.get(chatId)?.info.parentId ?? chatId
 // 승인 모드와 규칙 한 줄 (approval-mode.ts): 대화 기록 id로 저장해 재시작해도 이어지고, 작업자는 지휘자를 따른다. 바꾸는 길은 아래 setMode·setAsk뿐이고, 앱 창의 IPC와 인증된 폰 연결만 부른다
 const approvalModes = new ApprovalModes()
 const modeKey = (rootId: string) => chats.recordIdOf(rootId) ?? rootId
-chats.modeOf = (chatId) => approvalModes.of(modeKey(rootOf(chatId)))
+const capMode = (chatId: string, m: ApprovalMode): ApprovalMode => chats.lowerFor(chatId, m)
+chats.modeOf = (chatId) => capMode(chatId, approvalModes.of(modeKey(rootOf(chatId))))
+chats.mayApprove = (device) => remote.mayApprove(device)
 chats.approvalRule = () => approvalLine(approvalModes.asks())
 chats.trustedFor = (cwd) => projects.trustedFor(cwd)
 const modeState = (): ApprovalModeState => ({ default: approvalModes.default, asks: approvalModes.asks(), chats: Object.fromEntries(chats.list().map((c) => [c.id, chats.modeOf(c.id)])) })
+chats.onModeMoved = () => send('perm:modes', modeState())
 const modesChanged = (): ApprovalModeState => {
   chats.applyModes()
   const st = modeState()
@@ -749,8 +940,10 @@ const modesChanged = (): ApprovalModeState => {
 }
 /** 승인 모드를 바꾼다. chatId가 null이면 기본 모드. 폰에서 바꾼 것은 승인 내역에 남긴다 */
 const setMode = (mode: ApprovalMode, chatId: string | null, from: 'desktop' | 'phone'): ApprovalModeState => {
+  if (mode === 'bypass' && chatId !== null && chats.get(chatId)?.info.from) throw new Error('다른 맥에서 맡긴 일은 "권한 무시"로 돌릴 수 없어요')
   const key = chatId === null ? null : modeKey(rootOf(chatId))
   const was = key === null ? approvalModes.default : approvalModes.of(key)
+  if (mode === 'bypass' && chatId !== null) chats.claim(rootOf(chatId))
   if (key === null) approvalModes.setDefault(mode)
   else approvalModes.setChat(key, mode)
   if (from === 'phone' && was !== mode) permHistory.record(modeEntry(was, mode, chatId === null ? null : (chats.get(rootOf(chatId))?.info.title ?? '')))
@@ -771,8 +964,8 @@ const rulesDir = (target: string | null): string | null => {
 }
 /** 규칙 화면이 규칙 글과 함께 보이는 것 */
 const rulesView = () => ({ everyMessage: loadState().settings.prependRules, project: projects.idOf(loadState().settings.defaultCwd) ?? null })
-/** 규칙 화면에 보이는 설정. 바뀌었을 때만 맥 창과 폰에 알린다 */
-const rulesSettings = (): string => JSON.stringify([loadState().settings.prependRules, loadState().settings.defaultPrompt])
+/** 규칙 화면에 보이는 설정과 새 대화 기본값. 바뀌었을 때만 맥 창과 폰에 알린다 */
+const rulesSettings = (): string => JSON.stringify([loadState().settings.prependRules, loadState().settings.defaultPrompt, loadState().settings.modelDefaults])
 /** 폰에서 절대 규칙을 저장한다. 맥 창과 다른 폰에 알리고, 고쳤다는 사실만 승인 내역에 남긴다 */
 const saveRulesFromPhone = (target: string | null, base: string, text: string) => {
   const { ok, changed, text: now, version } = savePhoneRules(rulesDir(target), text, base)
@@ -795,15 +988,20 @@ const trash = new Trash({
 orchestrator.trashFiles = (caller, args) => trash.run(caller, args)
 orchestrator.addProject = (path) => addProject(projects, path)
 orchestrator.computerAgent = new ComputerAgent()
+orchestrator.computerAgent.guard = guard
+// 개발자 도구에서는 어떤 코드든 늦춰 돌릴 수 있어 막는 때를 비켜 갈 수 있다
+orchestrator.computerAgent.selfRefusal = () => (win?.webContents.isDevToolsOpened() ? `${APP_NAME}의 개발자 도구가 열려 있어 조작하지 않습니다. 사용자에게 닫아 달라고 알리세요` : null)
 permissions.phoneState = () => {
   const st = remote.status()
   return { remote: st.running, devices: st.devices, subscriptions: st.push?.subscriptions ?? 0 }
 }
 // 인증창이 뜨면 폰에 알린다
 orchestrator.computerAgent.onAttention = () => void push.notify('attention')
+const dictationModels = new DictationModels({ onChange: (v) => toWindow('voice:engines', v) })
 const dictation = new DictationService(
   (ev) => send('voice:event', ev),
-  () => loadState().settings.dictationEngine
+  () => loadState().settings.dictationEngine,
+  dictationModels
 )
 
 /** 데스크톱 창에만 보낸다 (폰 원격으로는 보내지 않는다) */
@@ -857,13 +1055,43 @@ function recordShortcut(on: boolean): void {
   shortcuts.pause(on)
   if (win && !win.isDestroyed()) win.webContents.setIgnoreMenuShortcuts(on)
 }
+const claudeMissing = () => claudeNeed(() => checkTool('claude'))
+const screenPeek = new ScreenPeek({
+  front: frontApp,
+  call: (method, args) => orchestrator.handsFreeCall(method, args, true),
+  others: () => orchestrator.computerAgent?.usedByOther(HANDS_FREE_ID) ?? false,
+  log: voiceLog
+})
+const handsFree = new HandsFreeExecutor({
+  bin: () => BIN.claude,
+  env: voiceClaudeEnv,
+  model: () => loadState().settings.voiceExecModel,
+  mcp: (keep) => chats.bridgeLaunch?.(HANDS_FREE_ID, ['computer', 'approval'], undefined, keep) ?? null,
+  retire: (mcp) => orchestrator.retireToken(mcp.env.IDE_BRIDGE_TOKEN_FILE),
+  peek: screenPeek,
+  quick: { front: frontApp, resolve: (app) => orchestrator.computerAgent!.resolveApp(app), call: (method, args) => orchestrator.handsFreeCall(method, args) },
+  approvalRule: () => approvalLine(approvalModes.asks()),
+  need: () => macNeed({ allowed: () => loadState().settings.agentComputer, engine: () => orchestrator.computerAgent!.tools(), log: voiceLog }),
+  claudeNeed: claudeMissing,
+  cancelAsks: () => permissions.cancelChat(HANDS_FREE_ID),
+  release: () => orchestrator.revoke(HANDS_FREE_ID),
+  log: voiceLog
+})
+orchestrator.handsFree = {
+  id: HANDS_FREE_ID,
+  title: HANDS_FREE_TITLE,
+  guard: makeHandsFreeGuard({ acting: () => handsFree.acting, stale: (tool, args, bundles) => screenPeek.stale(tool, args, bundles), resolve: (app) => orchestrator.computerAgent!.resolveApp(app), log: voiceLog }),
+  result: (r) => handsFree.sawResult(isPermissionResult(r))
+}
 const conversation = new ConversationService({
   emit: (ev) => {
     toWindow('conv:event', ev)
     phoneConv.onEvent(ev)
   },
   paths: { helperDir: voiceDir(), vadModel: vadModel() },
-  claudeBin: BIN.claude,
+  get claudeBin() {
+    return BIN.claude
+  },
   claudeEnv: voiceClaudeEnv,
   models: () => ({ front: loadState().settings.voiceFrontModel }),
   tts: () => {
@@ -875,6 +1103,8 @@ const conversation = new ConversationService({
     st.voicePin = pin ? { record: chats.recordIdOf(pin.id) ?? null, title: pin.title } : undefined
     saveState(st)
   },
+  handsFree,
+  claudeNeed: claudeMissing,
   session: chatSessionPort(chats, { asking: (id) => permissions.pendingList().some((p) => p.chatId === id) }),
   talk: () => {
     const s = loadState().settings
@@ -910,6 +1140,7 @@ function runShortcut(id: MenuShortcut): void {
   const wc = win.webContents
   if (id === 'settings') toFront('settings:open')
   else if (isRendererShortcut(id)) toFront('shortcuts:run', id)
+  else if ((id === 'reload' || id === 'forceReload' || id === 'devTools') && guard.blocks(id)) return
   else if (id === 'zoomIn') setZoom(wc.getZoomFactor() + 0.1)
   else if (id === 'zoomOut') setZoom(wc.getZoomFactor() - 0.1)
   else if (id === 'zoomReset') setZoom(1)
@@ -964,6 +1195,10 @@ function createWindow(): void {
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
 
+  // 창을 닫으면 앱이 끝나고 대화도 끊긴다
+  win.on('close', (e) => {
+    if (!quitOk && !quitSeq.quitting && guard.blocks('close')) e.preventDefault()
+  })
   for (const ev of ['show', 'hide', 'minimize', 'restore'] as const) win.on(ev as 'show', () => resource.refresh())
 
   win.on('closed', () => {
@@ -982,10 +1217,15 @@ function registerIpc(): void {
 
   ipcMain.handle('pty:spawn', (e, req: SpawnRequest) => {
     if (!fromMain(e)) throw new Error('forbidden')
-    return spawnSession(req, e.sender)
+    const s = spawnSession(req, toWindow)
+    remote.terminals?.changed()
+    return s
   })
+  watchPty({ data: (id, d) => remote.terminals?.data(id, d), exit: (id, code) => remote.terminals?.exit(id, code) })
   ipcMain.on('pty:write', (e, id: string, data: string) => fromMain(e) && writeSession(id, data))
-  ipcMain.on('pty:resize', (e, id: string, c: number, r: number) => fromMain(e) && resizeSession(id, c, r))
+  ipcMain.on('pty:resize', (e, id: string, c: number, r: number) => fromMain(e) && remote.terminals?.localResize(id, c, r))
+  ipcMain.on('pty:take-size', (e, id: unknown) => fromMain(e) && typeof id === 'string' && remote.terminals?.takeLocal(id))
+  ipcMain.handle('pty:shared', (e) => (fromMain(e) ? (remote.terminals?.shares() ?? []) : []))
   ipcMain.handle('pty:foreground', (e, id: unknown) => (fromMain(e) && typeof id === 'string' ? foregroundProgram(id) : null))
   ipcMain.handle('pty:list', (e) => (fromMain(e) ? listSessions() : []))
   ipcMain.handle('pty:screen', (e, id: unknown) => (fromMain(e) && typeof id === 'string' ? sessionScreen(id) : null))
@@ -1086,13 +1326,24 @@ function registerIpc(): void {
     if (!isRecordId(id) || typeof on !== 'boolean') throw new Error('bad argument')
     return chats.favoriteChatLog(id, on)
   })
-  ipcMain.handle('chat:send', (e, id: string, text: string, atts?: unknown, mode?: unknown) => {
+  ipcMain.on('guard:ack', (e, id: unknown, drawn: unknown) => fromMain(e) && guard.ack(id, drawn))
+  // AI가 마에로를 조작하며 보낸 글이거나 그렇게 써 둔 글이면 사용자의 말로 받지 않는다. ai는 화면이 알려 주는 것이라 더 엄하게만 쓴다
+  const typed = (id: string, text: string, atts: unknown, mode: unknown, ai: unknown): boolean => {
+    const now = guard.typing()
+    if (!now.length && ai !== true) return false
+    if (typeof text !== 'string') throw new Error('bad text')
+    chats.submitTyped(id, text, validateUploads(atts), parseChatMode(mode), now.length ? now : guard.lastTyping, now.length > 0)
+    return true
+  }
+  ipcMain.handle('chat:send', (e, id: string, text: string, atts?: unknown, mode?: unknown, ai?: unknown) => {
     if (!fromMain(e)) throw new Error('forbidden')
+    if (typed(id, text, atts, mode, ai)) return
     chats.submit(id, text, validateUploads(atts), parseChatMode(mode))
   })
-  ipcMain.handle('chat:enqueue', (e, id: string, text: string, atts?: unknown, mode?: unknown) => {
+  ipcMain.handle('chat:enqueue', (e, id: string, text: string, atts?: unknown, mode?: unknown, ai?: unknown) => {
     if (!fromMain(e)) throw new Error('forbidden')
     if (typeof text !== 'string') throw new Error('bad text')
+    if (typed(id, text, atts, mode, ai)) return
     chats.enqueue(id, text, validateUploads(atts), parseChatMode(mode))
   })
   ipcMain.handle('chat:image-data', (e, path: unknown) => {
@@ -1144,6 +1395,16 @@ function registerIpc(): void {
     if (!fromMain(e)) throw new Error('forbidden')
     return orchestrator.browserAgent!.secretUses.list(typeof limit === 'number' && Number.isInteger(limit) ? limit : 100)
   })
+  // 비밀값마다 넣어도 되는 사이트: 이 창만. 쓴 적이 있는 이름도 함께 보여 준다
+  const siteState = (problem?: SiteProblem | null): SecretSitesResult => ({ ...secretSites.state(orchestrator.browserAgent!.secretUses.list(1000).map((u) => u.name)), ...(problem ? { problem } : {}) })
+  const siteCall = (fn: (name: unknown, site: unknown) => Promise<SiteProblem | null> | SiteProblem | null | void) => async (e: Electron.IpcMainInvokeEvent, name: unknown, site: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return siteState((await fn(name, site)) ?? null)
+  }
+  ipcMain.handle('perm:secret-sites', siteCall(() => null))
+  ipcMain.handle('perm:secret-site-add', siteCall((name, site) => secretSites.add(name, site)))
+  ipcMain.handle('perm:secret-site-remove', siteCall((name, site) => secretSites.remove(name, site)))
+  ipcMain.handle('perm:secret-sites-trust', siteCall(() => secretSites.trust()))
   // 숫자 비밀번호 직접 누르기: 앱 창만. 인자 검사는 PinHub가 한다
   const pinCalls: Record<string, (...a: unknown[]) => unknown> = {
     pending: () => pinHub.pending(),
@@ -1182,6 +1443,11 @@ function registerIpc(): void {
     if (!fromMain(e) || typeof id !== 'string' || typeof model !== 'string' || typeof effort !== 'string') return { ok: false, reason: '허용되지 않은 요청입니다' }
     return chats.switchAgent(id, agent, model, effort)
   })
+  // 뒤에서 도는 명령을 멈추고 고른 계정으로 지금 바꾸기: 사용자만 누른다 (self-guard.ts의 FREE에 넣지 않는다)
+  ipcMain.handle('chat:move-now', (e, id: unknown, shown: unknown) => {
+    if (!fromMain(e) || typeof id !== 'string') return { ok: false, reason: '허용되지 않은 요청입니다' }
+    return chats.moveNow(id, shown)
+  })
   ipcMain.handle('chat:ai-choices', (e) => {
     if (!fromMain(e)) throw new Error('forbidden')
     return aiChoices()
@@ -1204,6 +1470,7 @@ function registerIpc(): void {
   ipcMain.handle('chat:closed-workers', (e, rootId: string) => (fromMain(e) && typeof rootId === 'string' ? chats.closedWorkerViews(rootId) : []))
   ipcMain.handle('chat:worker-notify', (e, rootId: string) => (fromMain(e) && typeof rootId === 'string' ? chats.notifyStates(rootId) : {}))
   ipcMain.handle('chat:subagents', (e, rootId: string) => (fromMain(e) && typeof rootId === 'string' ? chats.subagentList(rootId) : []))
+  ipcMain.handle('chat:slash', (e, id: unknown) => (fromMain(e) && typeof id === 'string' ? chats.slashList(id) : { cli: false, known: false, commands: [] }))
   ipcMain.handle('chat:commands', (e, rootId: string) => (fromMain(e) && typeof rootId === 'string' ? chats.commandList(rootId) : []))
   ipcMain.handle('chat:reopen-worker', (e, rootId: string, id: string) => {
     if (!fromMain(e) || typeof rootId !== 'string' || typeof id !== 'string') return { ok: false, reason: '허용되지 않은 요청입니다' }
@@ -1309,6 +1576,32 @@ function registerIpc(): void {
     if (push.canTest()) await push.notify('test')
     return remote.status()
   })
+  // 아이폰 앱 알림 키: 화면에는 켜짐 여부와 오류 종류만 돌려준다
+  ipcMain.handle('remote:app-push-key', async (e): Promise<AppPushKeyResult> => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return { on: !!(await loadApnsKey()) }
+  })
+  ipcMain.handle('remote:app-push-key-set', async (e, keyId: unknown, team: unknown): Promise<AppPushKeyResult | null> => {
+    if (!fromMain(e) || !win) throw new Error('forbidden')
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'AuthKey', extensions: ['p8'] }] })
+    const file = r.canceled ? undefined : r.filePaths[0]
+    if (!file) return null
+    let p8 = ''
+    try {
+      if (statSync(file).size <= 4096) p8 = readFileSync(file, 'utf8')
+    } catch {
+      /* 읽지 못한 파일은 아래에서 잘못된 파일로 알린다 */
+    }
+    const saved = await saveApnsKey(p8, String(keyId ?? '').trim() || keyIdOf(file), String(team ?? '').trim())
+    await appPush.rekey()
+    return saved
+  })
+  ipcMain.handle('remote:app-push-key-remove', async (e): Promise<AppPushKeyResult> => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    const r = await removeApnsKey()
+    await appPush.rekey()
+    return r
+  })
   ipcMain.handle('remote:links', (e) => {
     if (!fromMain(e)) throw new Error('forbidden')
     return remote.links()
@@ -1339,6 +1632,21 @@ function registerIpc(): void {
     remote.pairCancel()
     return remote.status()
   })
+  // 다른 맥 연결 링크: 화면에도 넘기지 않고 클립보드에 바로 넣는다. 내 다른 맥에 붙여 넣을 것이라 기기 간 클립보드는 막지 않는다
+  ipcMain.handle('remote:mac-link-copy', async (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    const { link, expiresAt } = remote.macLink()
+    if (await linkClipboard.copy(link, { shared: true })) return { expiresAt }
+    remote.pairCancel('mac')
+    throw new Error('클립보드에 넣지 못했어요')
+  })
+  ipcMain.handle('remote:mac-link-cancel', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    remote.pairCancel('mac')
+    void linkClipboard.wipe()
+    return remote.status()
+  })
+  registerMacIpc((ch, fn) => ipcMain.handle(ch, fn as never), fromMain as never, macs, workOut)
   ipcMain.handle('remote:devices', (e) => {
     if (!fromMain(e)) throw new Error('forbidden')
     return remote.devices()
@@ -1348,6 +1656,13 @@ function registerIpc(): void {
     if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) throw new Error('bad id')
     remote.revokeDevice(id)
     return remote.devices()
+  })
+  // 연결한 맥의 파일 보기·터미널·일 받기·위험한 승인. 이 창에서만 켠다 (원격 RPC와 도구에는 길이 없다). 파일 보기 말고는 remote가 본인 확인을 거친다
+  ipcMain.handle('remote:grant-device', async (e, id: unknown, what: unknown, on: unknown) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id) || (what !== 'files' && what !== 'terminal' && what !== 'work' && what !== 'approve') || typeof on !== 'boolean') throw new Error('bad argument')
+    const ok = await remote.grantDevice(id, what, on)
+    return { ok, devices: remote.devices() }
   })
   ipcMain.handle('remote:clear-phone-lock', (e) => {
     if (!fromMain(e)) throw new Error('forbidden')
@@ -1399,8 +1714,9 @@ function registerIpc(): void {
     if (typeof patch.agentBrowser === 'boolean') st.settings.agentBrowser = patch.agentBrowser
     if (typeof patch.agentComputer === 'boolean') st.settings.agentComputer = patch.agentComputer
     if (patch.browserEngine === 'ego' || patch.browserEngine === 'builtin') st.settings.browserEngine = patch.browserEngine
-    if (patch.dictationEngine === 'whisper' || patch.dictationEngine === 'apple') st.settings.dictationEngine = patch.dictationEngine
+    if (isDictationEngine(patch.dictationEngine)) st.settings.dictationEngine = patch.dictationEngine
     if (isVoiceModelName(patch.voiceFrontModel)) st.settings.voiceFrontModel = patch.voiceFrontModel
+    if (isVoiceModelName(patch.voiceExecModel)) st.settings.voiceExecModel = patch.voiceExecModel
     if (typeof patch.voiceProgress === 'boolean') st.settings.voiceProgress = patch.voiceProgress
     if (typeof patch.voicePhoneBarge === 'boolean') st.settings.voicePhoneBarge = patch.voicePhoneBarge
     if (typeof patch.autoCloseWorkers === 'boolean') st.settings.autoCloseWorkers = patch.autoCloseWorkers
@@ -1415,6 +1731,11 @@ function registerIpc(): void {
     if (fromMain(e)) {
       if (patch.settingsApproval) st.settings.settingsApproval = normalizeSettingsApproval(patch.settingsApproval, st.settings.settingsApproval)
       if (typeof patch.voiceChat === 'boolean') st.settings.voiceChat = patch.voiceChat
+      if (patch.modelDefaults !== undefined) {
+        const next = mergeModelDefaults(st.settings.modelDefaults, patch.modelDefaults)
+        if (!next) throw new Error('목록에 없는 모델입니다')
+        st.settings.modelDefaults = next
+      }
       if (patch.restore) st.settings.restore = normalizeRestore(patch.restore, st.settings.restore)
       if (patch.workerDone) st.settings.workerDone = mergeWorkerDone(st.settings.workerDone, patch.workerDone)
     }
@@ -1459,7 +1780,6 @@ function registerIpc(): void {
     const st = loadState()
     if (firstRunStep(st.firstRun)) {
       st.firstRun = { step: 'guide', doneAt: new Date().toISOString() }
-      st.settings.browserEngine = defaultBrowserEngine() // 준비 확인을 보며 ego lite를 설치했을 수 있다
     }
     saveState({ ...st, guideSeen: GUIDE_VERSION })
   }))
@@ -1510,6 +1830,11 @@ function registerIpc(): void {
   ipcMain.on('conv:view', (e, id: unknown) => fromMain(e) && !phoneConv.active && conversation.setView(typeof id === 'string' ? id : null))
   ipcMain.handle('conv:switch', (e, id: unknown, move: unknown) => (fromMain(e) && !phoneConv.active ? conversation.answerSwitch(id, move) : conversation.state()))
   ipcMain.handle('conv:pin', (e, id: unknown) => (fromMain(e) && !phoneConv.active ? conversation.setPin(id) : conversation.state())) // 값 검사는 setPin이 한다
+  ipcMain.handle('conv:hands-free', (e, on: unknown) => {
+    if (!fromMain(e) || typeof on !== 'boolean') return conversation.state()
+    phoneConv.macHandsFree(on)
+    return conversation.setHandsFree(on)
+  })
   ipcMain.handle('voice-chat:info', () => voiceSetup.info())
   ipcMain.handle('voice-chat:license', () => licenseText())
   ipcMain.on('voice-chat:install', (e, fresh: unknown) => fromMain(e) && void voiceSetup.install(fresh === true))
@@ -1526,9 +1851,17 @@ function registerIpc(): void {
   ipcMain.on('voice:stop', (e, discard: unknown) => fromMain(e) && dictation.stop(discard === true))
   ipcMain.on('voice:open-words', (e) => {
     if (!fromMain(e)) return
-    loadPrompt() // 없으면 기본 목록으로 만든다
+    readWords() // 없으면 기본 목록으로 만든다
     void shell.openPath(WORDS_FILE)
   })
+  ipcMain.handle('voice:engines', (e) => {
+    if (!fromMain(e)) throw new Error('forbidden')
+    return dictationModels.views()
+  })
+  // 실패한 까닭은 상태(error)로 화면에 간다
+  ipcMain.on('voice:install-model', (e, engine: unknown) => fromMain(e) && isDictationEngine(engine) && void dictationModels.ensure(engine).catch(() => {}))
+  ipcMain.on('voice:cancel-model', (e, engine: unknown) => fromMain(e) && isDictationEngine(engine) && dictationModels.cancel(engine))
+  ipcMain.on('voice:remove-model', (e, engine: unknown) => fromMain(e) && isDictationEngine(engine) && void dictationModels.remove(engine, () => dictation.release(engine)))
   // 알려진 화면만 연다
   const PRIVACY: Record<string, string> = {
     microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -1593,7 +1926,7 @@ function claimInstance(): void {
     if (!fenced) {
       fenced = true
       instanceLog({ event: 'fenced' })
-      setImmediate(() => app.quit())
+      setImmediate(quitApp)
     }
     return false
   })
@@ -1655,7 +1988,7 @@ function startSeal(): void {
   const told = new Set<string>()
   sealInit({
     dir: DATA_DIR,
-    files: [APPROVAL_MODE_FILE, STATE_FILE, PROJECTS_FILE, ...PHONE_FILES],
+    files: [APPROVAL_MODE_FILE, STATE_FILE, PROJECTS_FILE, MACS_FILE, ...PHONE_FILES, PUSH_APPS_FILE, SECRET_SITES_FILE],
     box: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) },
     onTamper: (f) => {
       approvalModes.noteTamper(f)
@@ -1672,7 +2005,7 @@ function startSeal(): void {
     void sheet({
       type: 'warning',
       message: '마에로가 꺼져 있는 동안 설정 파일이 바뀌었습니다',
-      detail: `바뀐 파일: ${names(bad)}\n\n확인할 때까지 승인 모드는 자동으로 두고 저장된 신뢰 폴더는 쓰지 않습니다. 폰 등록 파일이 바뀌었으면 폰 접속은 되지만 폰 승인은 멈춥니다.\n직접 바꾼 기억이 없으면 계속 막아 두세요.`,
+      detail: `바뀐 파일: ${names(bad)}\n\n확인할 때까지 승인 모드는 자동으로 두고 저장된 신뢰 폴더는 쓰지 않습니다. 폰 등록 파일이 바뀌었으면 폰 접속은 되지만 폰 승인은 멈춥니다. 비밀값을 넣을 사이트 목록이 바뀌었으면 저장된 비밀값을 웹에 넣지 않습니다.\n직접 바꾼 기억이 없으면 계속 막아 두세요.`,
       buttons: ['계속 막아 두기', '내가 바꿨음: 그대로 사용'],
       defaultId: 0,
       cancelId: 0
@@ -1743,6 +2076,7 @@ app.whenReady().then(async () => {
   startSeal()
   if (fresh) saveState({ ...loadState(), firstRun: { step: 'language' } })
   movePushSwitch()
+  void appPush.warm()
   instance.listen(focusWindow)
   // 모델 목록: 캐시(없으면 정적 기본값)로 바로 정하고, agy 목록이 없거나 하루 지났으면 뒤에서 `agy models`로 갱신한다
   void loadAgentModels(geminiBackend(), BIN.agy, () => send('models:changed', agentModels()))
@@ -1755,6 +2089,10 @@ app.whenReady().then(async () => {
   void secretServer.start().catch((e) => console.error('[secret-input]', (e as Error).message))
   void showServer.start().catch((e) => console.error('[show-card]', (e as Error).message))
   powerMonitor.on('lock-screen', () => showHub.macLocked())
+  powerMonitor.on('resume', () => macs.wake())
+  // 맥 목록은 start가 곧바로 읽는다. 읽기 전에 workOut을 켜면 연결이 지워진 것으로 보고 일을 끊는다
+  void macs.start()
+  workOut.start()
   usage.start()
   restoreAtStart()
   const pin = loadState().voicePin
@@ -1786,7 +2124,7 @@ const updater = new Updater({
   working: () => chats.workingCount(),
   quitAndInstall: () => {
     installOnQuit = true
-    app.quit()
+    quitApp()
   },
   changed: (s) => toWindow('update:state', s),
   log: instanceLog
@@ -1816,6 +2154,7 @@ const quitSeq = new QuitSequence({
     ['secret', () => secretServer.stop()],
     ['show', () => (showHub.stop(), showServer.stop(), void secretClipboard.wipe())],
     ['computer', () => orchestrator.computerAgent?.dispose()],
+    ['macs', () => (macs.dispose(), void linkClipboard.wipe())],
     ['remote', () => void remote.dispose().catch(() => {})]
   ],
   reap: async () => {
@@ -1824,13 +2163,17 @@ const quitSeq = new QuitSequence({
   },
   reapNow: () => killNow(ownChildren()),
   // autoUpdater.quitAndInstall()도 앱을 끄므로 정리가 끝난 이 자리에서만 부른다
-  quit: () => (installOnQuit ? autoUpdater.quitAndInstall() : app.quit()),
+  quit: () => (installOnQuit ? autoUpdater.quitAndInstall() : quitApp()),
   forceExit: () => {
     setTimeout(() => process.kill(process.pid, 'SIGKILL'), 1500) // app.exit마저 멈추는 경우
     app.exit(0)
   },
   log: instanceLog
 })
-app.on('before-quit', () => quitSeq.begin())
-app.on('window-all-closed', () => app.quit())
+app.on('before-quit', (e) => {
+  // AI가 메뉴 "종료"나 cmd+q, Dock 메뉴로 끄지 못하게 한다. 사용자가 누른 업데이트 재시작은 quitApp을 거친다
+  if (!quitOk && !quitSeq.quitting && guard.blocks('quit')) return e.preventDefault()
+  quitSeq.begin()
+})
+app.on('window-all-closed', quitApp)
 app.on('will-quit', (e) => quitSeq.onWillQuit(e))

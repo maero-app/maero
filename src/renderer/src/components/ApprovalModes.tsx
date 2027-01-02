@@ -4,7 +4,7 @@ import { ASK_TOGGLES, APPROVAL_MODES, type ApprovalMode, type AskToggle } from '
 import type { ChatInfo } from '@shared/types'
 import { cn } from '../lib/cn'
 import { ipcMessage } from '../lib/ipcMessage'
-import { tr } from '../lib/i18n'
+import { tr, tw } from '../lib/i18n'
 import { toast } from '../lib/toast'
 import { useApprovalModes } from '../lib/useApprovalModes'
 import { Button } from '../ui/button'
@@ -12,14 +12,14 @@ import { Dialog } from '../ui/dialog'
 import { Setting } from './settings/parts'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from '../ui/menu'
 
-const NAME = { bypass: 'modeBypass', auto: 'modeAuto', manual: 'modeManual' } as const
+export const MODE_NAME = { bypass: 'modeBypass', auto: 'modeAuto', manual: 'modeManual' } as const
 const ABOUT = { bypass: 'modeBypassAbout', auto: 'modeAutoAbout', manual: 'modeManualAbout' } as const
 const ASK = { pay: 'askPay', password: 'askPassword', send: 'askSend', push: 'askPush', delete: 'askDelete' } as const satisfies Record<AskToggle, string>
 
 /** 모드를 바꾼다. 권한 무시로 바꿀 때는 한 번 확인한다. chatId가 null이면 기본 모드 */
 function useModeChange(chatId: string | null, now: ApprovalMode | undefined) {
   const [asking, setAsking] = useState(false)
-  const set = (m: ApprovalMode) => window.api.permissions.setMode(m, chatId).catch((e) => void toast.error(tr('couldntChangeMode'), { description: ipcMessage(e) }))
+  const set = (m: ApprovalMode) => window.api.permissions.setMode(m, chatId).catch((e) => void toast.error(tr('couldntChangeMode'), { description: tw(ipcMessage(e)) }))
   const pick = (m: ApprovalMode) => {
     setAsking(m === 'bypass' && m !== now)
     if (m !== now && m !== 'bypass') void set(m)
@@ -38,7 +38,7 @@ const BypassFacts = ({ scope }: { scope: string }) => (
 const BypassButtons = ({ change, focus }: { change: ModeChange; focus?: boolean }) => (
   <>
     <Button data-autofocus autoFocus={focus} onClick={change.cancel}>{tr('cancel')}</Button>
-    <Button variant="danger" data-mode-confirm onClick={change.accept}>{tr('bypassTurnOn')}</Button>
+    <Button variant="danger" data-guard data-mode-confirm onClick={change.accept}>{tr('bypassTurnOn')}</Button>
   </>
 )
 
@@ -61,7 +61,7 @@ export function ApprovalModeSection() {
               onClick={() => change.pick(m)}
               className={cn('h-8 rounded-md text-base text-fg-muted hover:bg-hover hover:text-fg', st.default === m && (m === 'bypass' ? 'bg-active font-medium text-danger hover:text-danger' : 'bg-active font-medium text-fg'))}
             >
-              {tr(NAME[m])}
+              {tr(MODE_NAME[m])}
             </button>
           ))}
         </div>
@@ -80,7 +80,7 @@ export function ApprovalModeSection() {
         <dl className="space-y-1 pt-1 text-sm">
           {APPROVAL_MODES.map((m) => (
             <div key={m} className="flex gap-2">
-              <dt className="w-16 shrink-0 font-medium">{tr(NAME[m])}</dt>
+              <dt className="w-16 shrink-0 font-medium">{tr(MODE_NAME[m])}</dt>
               <dd className="text-fg-muted">{tr(ABOUT[m])}</dd>
             </div>
           ))}
@@ -111,7 +111,7 @@ export function ApprovalModePicker({ info }: { info: ChatInfo }) {
     <>
       <Menu>
         <MenuTrigger
-          aria-label={tr('modeOfThisChat', { mode: tr(NAME[mode]) })}
+          aria-label={tr('modeOfThisChat', { mode: tr(MODE_NAME[mode]) })}
           data-approval-mode={mode}
           className={cn(
             'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs whitespace-nowrap outline-none hover:bg-hover data-[state=open]:bg-hover',
@@ -119,14 +119,14 @@ export function ApprovalModePicker({ info }: { info: ChatInfo }) {
           )}
         >
           {mode === 'bypass' && <ShieldAlert size={12} strokeWidth={1.5} className="shrink-0" aria-hidden />}
-          <span>{tr(NAME[mode])}</span>
+          <span>{tr(MODE_NAME[mode])}</span>
           <ChevronDown size={12} strokeWidth={1.5} className="shrink-0" aria-hidden />
         </MenuTrigger>
         <MenuContent align="end">
           <MenuLabel>{info.parentId ? tr('modeMenuWorker') : tr('modeMenuChat')}</MenuLabel>
           {APPROVAL_MODES.map((m) => (
-            <MenuItem key={m} icon={Check} iconClass={m === mode ? 'text-accent' : 'text-transparent'} onSelect={() => change.pick(m)}>
-              {tr(NAME[m])}
+            <MenuItem key={m} data-guard icon={Check} iconClass={m === mode ? 'text-accent' : 'text-transparent'} onSelect={() => change.pick(m)}>
+              {tr(MODE_NAME[m])}
             </MenuItem>
           ))}
         </MenuContent>

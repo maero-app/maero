@@ -20,9 +20,9 @@ export class BridgeTokens {
 
   constructor(private dir: string, private pid = process.pid) {}
 
-  /** 새 토큰을 만들고 파일 경로를 돌려준다. 같은 세션의 옛 토큰은 폐기한다 */
-  issue(chatId: string, tools: readonly string[]): string {
-    this.revoke(chatId)
+  /** 새 토큰을 만들고 파일 경로를 돌려준다. 같은 세션의 옛 토큰은 폐기한다. keep이면 남긴다(새 프로세스를 뒤에서 준비하는 동안): 바꾼 뒤 retire로 없앤다 */
+  issue(chatId: string, tools: readonly string[], keep = false): string {
+    if (!keep) this.revoke(chatId)
     mkdirSync(this.dir, { recursive: true })
     const token = randomBytes(32).toString('hex')
     const file = join(this.dir, `bridge-${this.pid}-${randomBytes(8).toString('hex')}.token`)
@@ -38,6 +38,11 @@ export class BridgeTokens {
 
   revoke(chatId: string): void {
     for (const [k, g] of this.grants) if (g.chatId === chatId) this.drop(k, g.file)
+  }
+
+  /** 이 파일로 준 토큰 하나만 폐기한다 */
+  retire(file: string): void {
+    for (const [k, g] of this.grants) if (g.file === file) this.drop(k, g.file)
   }
 
   clear(): void {

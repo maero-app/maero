@@ -9,8 +9,8 @@ import { DATA_DIR, HOME_DATA_DIR } from './paths'
 /** 데이터 폴더 바로 아래. 뒤에 붙는 글자(.tmp, .bak)까지 막는다. */
 export const GUARD_NAMES = [
   'approval-mode.json', 'state.json', 'seal.key', 'seals.json',
-  'remote-devices.json', 'remote-lock.json', 'remote-widget-tokens.json',
-  'push-subscriptions.json', 'push-prefs.json', 'perm-history.json', 'browser-history.json', 'browser-bookmarks.json', 'projects.json',
+  'remote-devices.json', 'remote-lock.json', 'remote-widget-tokens.json', 'remote-macs.json', 'work-in.json', 'work-out.json', 'secret-sites.json',
+  'push-subscriptions.json', 'push-apps.json', 'push-prefs.json', 'perm-history.json', 'browser-history.json', 'browser-bookmarks.json', 'projects.json',
   'logs/secret-use.jsonl', 'logs/approvals.jsonl'
 ]
 /** 통째로 막는 폴더. guard는 셸 래퍼 자신이다 */

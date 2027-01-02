@@ -84,7 +84,7 @@ test('폰 언어: 쿠키가 먼저, 없으면 맥의 기본값', () => {
 })
 
 test('폰 자산: 두 언어 모두 문법이 맞고 영어판에는 정해진 표식 말고 한글이 없다', () => {
-  const allow = /사용자 메시지|마에로 자동 전달|음성 대화 전달|한국어|Maero/
+  const allow = /사용자 메시지|마에로 자동 전달|음성 대화 전달|다른 맥의 AI가 보낸 지시|맡긴 일|마에로를 조작한 AI가 보낸 글|보낸 글|한국어|Maero/
   for (const [path, a] of Object.entries(ASSETS_BY_LANG.en)) {
     if (/\.(png|ico|jpe?g)$/.test(path)) continue
     const body = String((a as { body: string | Buffer }).body)

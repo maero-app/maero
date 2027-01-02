@@ -15,6 +15,11 @@ export interface SecretStore {
   read(name: string): Promise<string>
 }
 
+/** 아이폰 앱 알림(애플 푸시)의 인증 키, 키 ID, 팀 ID. 같은 저장소에 두지만 앱만 쓴다 (설정 › 고급에서 넣는다, apns-key.ts) */
+export const APNS_SECRETS = { key: 'MAERO_APNS_KEY', keyId: 'MAERO_APNS_KEY_ID', team: 'MAERO_APNS_TEAM_ID' } as const
+/** 에이전트가 이름을 불러도 등록되지 않은 것으로 보는 값: 입력칸이나 카드로 나가지 않는다 */
+const APP_ONLY = new Set<string>(Object.values(APNS_SECRETS))
+
 const NAME = /^[A-Z0-9_]{1,64}$/
 const find = (name: string) => ['find-generic-password', '-s', SECRETS_SERVICE, '-a', name]
 
@@ -37,9 +42,10 @@ export function keychainHas(name: string): Promise<boolean> {
   return new Promise((res) => execFile('security', find(name), { timeout: 10_000 }, (err) => res(!err)))
 }
 
-export function keychainStore(attrs: Attrs = readAttrs): SecretStore {
+/** bin은 시험이 가짜 키체인으로 바꿀 때만 준다 */
+export function keychainStore(attrs: Attrs = readAttrs, bin = 'security'): SecretStore {
   const look = (name: string): string | null => {
-    if (!NAME.test(name)) return null
+    if (!NAME.test(name) || APP_ONLY.has(name)) return null
     try {
       return attrs(find(name))
     } catch {
@@ -49,17 +55,22 @@ export function keychainStore(attrs: Attrs = readAttrs): SecretStore {
   return {
     allowed: (name) => look(name) !== null,
     note: (name) => parseNote(look(name) ?? ''),
-    read(name) {
-      return new Promise((resolve, reject) => {
-        if (!NAME.test(name)) return reject(new Error('비밀값 이름이 잘못됐습니다'))
-        execFile('security', [...find(name), '-w'], { timeout: 10000 }, (err, stdout) => {
-          // stderr·err.message에는 값이 없지만, 그래도 원문을 넘기지 않는다
-          if (err) return reject(new Error(`키체인에서 ${name} 값을 읽지 못했습니다. ${registerHint(name)}`))
-          const v = stdout.replace(/\r?\n$/, '')
-          if (!v) return reject(new Error(`키체인의 ${name} 값이 비어 있습니다`))
-          resolve(v)
-        })
-      })
+    async read(name) {
+      if (!NAME.test(name)) throw new Error('비밀값 이름이 잘못됐습니다')
+      // stderr에는 -g의 값이 섞일 수 있고 오류 글에는 명령이 있다: 어느 쪽도 밖으로 넘기지 않는다
+      const fail = () => new Error(`키체인에서 ${name} 값을 읽지 못했습니다. ${registerHint(name)}`)
+      const run = (flag: '-w' | '-g') =>
+        new Promise<{ out: string; err: string }>((res, rej) => execFile(bin, [...find(name), flag], { timeout: 10_000 }, (e, out, err) => (e ? rej(fail()) : res({ out, err }))))
+      const v = (await run('-w')).out.replace(/\r?\n$/, '')
+      if (!v) throw new Error(`키체인의 ${name} 값이 비어 있습니다`)
+      // security -w는 한글이나 줄바꿈이 든 값을 16진수로 바꿔 준다. 진짜 16진수 값(API 키 등)과 가르려고 -g의 표시(0x)를 본다
+      if (!/^(?:[0-9a-f]{2})+$/.test(v)) return v
+      if (!/^password: 0x/m.test((await run('-g')).err)) return v
+      const raw = Buffer.from(v, 'hex')
+      const s = raw.toString('utf8')
+      // 글자가 아닌 값은 16진수 글을 대신 넣지 않고 실패로 알린다
+      if (!Buffer.from(s, 'utf8').equals(raw)) throw fail()
+      return s
     }
   }
 }

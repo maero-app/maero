@@ -19,10 +19,13 @@ export interface ProfileProps {
   onLogin(agent: ChatAgent, name: string): void
 }
 
+/** AI가 마에로를 조작하는 동안에도 바꿀 수 있는 항목 (main/self-guard.ts의 FREE_SETTINGS). 나머지는 모두 잠근다 */
+const FREE = new Set<SettingId>(['zoom', 'chatText', 'toolDisplay', 'language', 'autoSend', 'autoClose', 'voiceProgress', 'voicePhoneBarge', 'dictationEngine'])
+
 /** 설정 항목 하나. Cmd+K와 다른 화면이 id로 찾아온다 */
 export function Setting({ id, title, children }: { id: SettingId; title?: string; children: ReactNode }) {
   return (
-    <section data-setting={id} tabIndex={-1} aria-label={title} className="scroll-mt-5 outline-none space-y-1 border-t border-line py-4 first:border-t-0 first:pt-0">
+    <section data-setting={id} data-guard={FREE.has(id) ? undefined : ''} tabIndex={-1} aria-label={title} className="scroll-mt-5 outline-none space-y-1 border-t border-line py-4 first:border-t-0 first:pt-0">
       {title && <h3 className="text-sm font-semibold">{title}</h3>}
       {children}
     </section>

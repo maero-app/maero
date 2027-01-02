@@ -11,6 +11,8 @@ export const PHONE_LEASE_MS = 10_000
 /** 비교할 앞 값이 없거나 이보다 오래됐으면 잠깐 뒤에 한 번 더 잰다 */
 const STALE_MS = 25_000
 const FIRST_GAP_MS = 1_000
+/** top의 첫 값을 이만큼은 기다린다. 넘으면 메모리는 확인 불가로 둔다 */
+const TOP_WAIT_MS = 30_000
 const KEEP_MS = 5 * 60_000
 const CPU_BUSY = 90
 const DISK_LOW = 10e9
@@ -52,6 +54,7 @@ export class ResourceService {
   private topRows: Map<number, TopRow> | null = null
   private topFirst: Promise<void> | null = null
   private topDead = false
+  private topAt = 0
   private paths = new Map<string, boolean>()
   private stopped = false
 
@@ -129,6 +132,7 @@ export class ResourceService {
 
   private startTop(): void {
     if (this.stopTop || this.topDead) return
+    this.topAt = this.d.now()
     this.topFirst = new Promise((ok) => {
       const stop = this.d.top(
         (r) => {
@@ -207,7 +211,8 @@ export class ResourceService {
       tags: this.d.tags(),
       chats: this.d.chats(),
       totalMem: this.d.totalMem,
-      measuring: !cpu
+      // top이 아직 첫 값을 주지 않았으면 메모리가 빈 것이 아니라 재는 중이다: 곧 다시 잰다
+      measuring: !cpu || (!top && !this.topDead && at - this.topAt < TOP_WAIT_MS)
     })
   }
 

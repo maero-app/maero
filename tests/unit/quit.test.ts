@@ -14,6 +14,10 @@ import { ChatLogStore } from '../../src/main/chat-log'
 import { loadState, saveState } from '../../src/main/state'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** 기계가 바쁘면 짧은 타이머도 늦는다: 정해진 시간 대신 될 때까지 기다린다 */
+const until = async (f: () => boolean) => {
+  for (let i = 0; i < 200 && !f(); i++) await sleep(10)
+}
 const tmp = () => mkdtempSync(join(tmpdir(), 'maero-quit-'))
 
 /**
@@ -71,22 +75,23 @@ test('종료: 옛 방식(정리 직후 바로 quit)은 무시되어 남고, 새 
     void Promise.all([Promise.resolve()]).finally(() => old.quit())
   })
   old.quit()
+  await until(() => old.ignored > 0)
   await sleep(50)
   assert.equal(old.ignored, 1)
   assert.equal(old.exited, false)
 
-  const r = seq()
+  const r = seq({ limitMs: 5000 })
   r.app.quit()
-  await sleep(50)
+  await until(() => r.app.exited)
   assert.equal(r.app.exited, true)
   assert.deepEqual(r.calls, ['save', 'reap'])
 })
 
 test('종료: 정리 하나가 예외를 던져도 나머지를 하고 끝난다', async () => {
   const done: string[] = []
-  const r = seq({ steps: [['bad', () => { throw new Error('x') }], ['next', () => done.push('next')]] })
+  const r = seq({ steps: [['bad', () => { throw new Error('x') }], ['next', () => done.push('next')]], limitMs: 5000 })
   r.app.quit()
-  await sleep(50)
+  await until(() => r.app.exited)
   assert.deepEqual(done, ['next'])
   assert.equal(r.app.exited, true)
   assert.equal(r.logs[0].step, 'bad')

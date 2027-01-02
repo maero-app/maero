@@ -97,7 +97,8 @@ export async function openPhone(assets: Assets, line: Line = { delay: 20, stall:
   const until = async (e: string, ms = 20_000): Promise<number> => {
     const t0 = Date.now()
     while (Date.now() - t0 < ms) {
-      if (await js(e).catch(() => false)) return Date.now() - t0
+      // 화면이 바뀌는 순간에 물으면 크롬이 답을 주지 않을 때가 있다: 그 물음만 버리고 다시 묻는다
+      if (await Promise.race([js(e).catch(() => false), sleep(3000)])) return Date.now() - t0
       await sleep(25)
     }
     throw new Error('시간 안에 되지 않음: ' + e)

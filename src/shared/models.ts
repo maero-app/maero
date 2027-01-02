@@ -1,5 +1,6 @@
 import { acpMap } from './acp-agents'
-import type { AgentModelCatalog, AgentModels, ChatAgent, ModelOption } from './types'
+import { PROVIDERS, isProvider } from './provider-switch'
+import type { AgentModelCatalog, AgentModels, ChatAgent, ModelDefaults, ModelOption } from './types'
 
 export type { ModelOption, AgentModels, AgentModelCatalog }
 
@@ -161,6 +162,56 @@ export function parseModelSpec(agent: ChatAgent, model: unknown, effort: unknown
   const e = pick(effort, cat.efforts)
   if (m === null || e === null) return null
   return { ...(m ? { model: m } : {}), ...(e ? { effort: e } : {}) }
+}
+
+/** 저장된 새 대화 기본값을 읽는다. 모양만 본다: 모델 목록이 아직 안 왔거나 잠시 바뀌었다고 고른 것을 지우지 않는다 */
+export function loadModelDefaults(v: unknown): ModelDefaults {
+  const out: ModelDefaults = {}
+  const text = (x: unknown) => (typeof x === 'string' && x && x.length <= 100 ? x : undefined)
+  for (const a of PROVIDERS) {
+    const s = (v as Record<string, ModelSpec | null | undefined> | null | undefined)?.[a]
+    const model = text(s?.model)
+    const effort = text(s?.effort)
+    if (model || effort) out[a] = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+  }
+  return out
+}
+
+/** 바꾼 AI만 얹는다 (빈 값이면 그 AI의 것을 지운다). 모르는 AI나 목록에 없는 값이면 null */
+export function mergeModelDefaults(now: ModelDefaults, patch: unknown): ModelDefaults | null {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null
+  const out = { ...now }
+  for (const [a, v] of Object.entries(patch as Record<string, ModelSpec | null>)) {
+    if (!isProvider(a) || !v || typeof v !== 'object') return null
+    const spec = parseModelSpec(a, v.model, v.effort)
+    if (!spec) return null
+    if (spec.model || spec.effort) out[a] = spec
+    else delete out[a]
+  }
+  return out
+}
+
+/** 지금 쓸 수 있는 새 대화 기본값. 목록에서 사라진 모델이나 받지 않는 추론 수준이면 짝을 통째로 버린다 (내장 기본값으로 간다) */
+export const modelDefaultOf = (agent: ChatAgent, d: ModelDefaults | undefined): ModelSpec => {
+  const s = isProvider(agent) ? d?.[agent] : undefined
+  return (s && parseModelSpec(agent, s.model, s.effort)) || {}
+}
+
+/**
+ * 새 대화의 모델·추론. 앞에 준 것이 먼저다: 직접 고른 값, 프로젝트 기본값, 전체 기본값. 모두 비어 있으면 내장 기본 모델.
+ * 모델과 추론은 짝이라, 모델을 정한 단계보다 뒤의 추론은 섞지 않는다. 추론만 정한 단계는 모델을 뒤에서 가져온다
+ */
+export function newChatSpec(agent: ChatAgent, ...layers: (ModelSpec | undefined)[]): ModelSpec {
+  let model: string | undefined
+  let effort: string | undefined
+  for (const l of layers) {
+    effort ??= l?.effort
+    model = l?.model
+    if (model !== undefined) break
+  }
+  const spec = parseModelSpec(agent, model, effort) ?? {}
+  const builtin = catalog[agent].defaultModel
+  return !spec.model && builtin ? { ...spec, model: builtin } : spec
 }
 
 export const sameSpec = (a: ModelSpec, b: ModelSpec): boolean => (a.model ?? '') === (b.model ?? '') && (a.effort ?? '') === (b.effort ?? '')

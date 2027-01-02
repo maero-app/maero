@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronUp, CornerDownRight, Paperclip, SendHorizontal, Trash2 } from 'lucide-react'
+import { Bot, ChevronDown, ChevronUp, CornerDownRight, Paperclip, SendHorizontal, Trash2 } from 'lucide-react'
 import type { ChatAgent, QueueItem } from '@shared/types'
-import { userDisplayText } from '@shared/message-source'
+import { messageSource, userDisplayText } from '@shared/message-source'
 import { IconButton } from '../ui/button'
 import { useViewPrefs } from '../lib/viewPrefs'
 import { tr } from '../lib/i18n'
@@ -47,6 +47,11 @@ export default function QueueList({ chatId, items, running, agent }: { chatId: s
             <span className="min-w-0 flex-1 truncate text-sm text-fg" title={userDisplayText(it) ?? it.text}>
               {userDisplayText(it) || tr('attachmentOnly')}
             </span>
+            {messageSource(it) === 'ai-typed' && (
+              <span data-from-ai role="img" aria-label={tr('sentByAiHere')} title={tr('sentByAiHere')} className="inline-flex shrink-0 text-fg-faint">
+                <Bot size={12} strokeWidth={1.5} />
+              </span>
+            )}
             {it.state === 'sending' && (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-fg-faint" title={tr('deliveredWithoutInterruptingTheWork')}>
                 <CornerDownRight size={12} strokeWidth={1.5} />{tr('sending')}

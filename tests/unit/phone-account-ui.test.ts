@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { WebSocketServer } from 'ws'
 import { ASSETS_BY_LANG } from '../../src/main/remote/mobile-ui'
-import { accountRef } from '../../src/main/remote/lock'
+import { accountRef, moveRef } from '../../src/main/remote/lock'
 import { chromeBin, launchChrome, type Chrome } from './helpers/cdp-chrome'
 
 const bin = chromeBin()
@@ -91,6 +91,11 @@ function reply(m: string, a: Any[]): unknown {
     for (const c of chats) if (c.agent === a[0]) c.nextAccount = c.profile !== a[1] ? a[1] : undefined
     for (const c of chats) emit('chat:info', c)
     return profiles()
+  }
+  if (m === 'chat.moveNow') {
+    calls.push([m, ...a])
+    if (fail) throw new Error(fail)
+    return { ok: true }
   }
   if (m === 'chat.list') return chats
   if (m === 'profiles.list') return profiles()
@@ -455,3 +460,46 @@ for (const l of ['ko', 'en'] as const)
     assert.ok(await js(`document.documentElement.scrollWidth<=innerWidth`))
     await shot('11-usage')
   })
+
+for (const l of ['ko', 'en'] as const)
+  test(`명령 때문에 계정 바꾸기가 미뤄지면 안내와 단추가 보이고, 멈출 명령을 확인한 뒤에만 보낸다 (${l})`, { skip }, async () => {
+    await load({ lang: l })
+    const t = l === 'ko' ? { wait: '뒤에서 도는 명령이 끝나면 고른 계정(work)으로 바꿉니다.', hold: '지금 계정은 한도가 차서 메시지는 그때 보냅니다.', now: '명령을 멈추고 지금 바꾸기', cmd: '백그라운드 명령' } : { wait: 'Switches to work when the background commands finish.', hold: 'This account is at its limit, so messages wait until then.', now: 'Stop commands and switch now', cmd: 'Background command' }
+    const bg = [{ id: 'b1', kind: 'command', title: '모형 그리기', startedAt: Date.now() }, { id: 'b2', kind: 'command', title: '', startedAt: Date.now() }]
+    const put = (o: Any) => { chats[0] = { ...chats[0], ...o }; emit('chat:info', chats[0]) }
+    const box = `document.querySelector('#movebar')`
+    assert.equal(await js(`${box}.hidden`), true)
+    put({ nextAccount: 'work', background: bg })
+    await until(`!${box}.hidden`)
+    assert.equal(await js(`${box}.querySelector('.t').innerText`), t.wait)
+    put({ accountHold: true })
+    await until(`${box}.querySelector('.t').innerText===${JSON.stringify(`${t.wait} ${t.hold}`)}`)
+    assert.ok(await fits('#movebar *'))
+    assert.ok((await js(`${box}.querySelector('button').offsetHeight`)) >= 44)
+    await shot('18-move')
+    await js(`${box}.querySelector('button').click()`)
+    assert.deepEqual(await js(`[...document.querySelectorAll('#confirmsheet li')].map((e)=>e.innerText)`), ['모형 그리기', t.cmd])
+    await shot('19-move-confirm')
+    await js(`document.querySelector('#confirmsheet .cancel').click()`)
+    assert.deepEqual(calls, [])
+    await js(`${box}.querySelector('button').click()`)
+    await js(`document.querySelector('#confirmsheet .danger').click()`)
+    await sleep(150)
+    assert.deepEqual(calls, [['chat.moveNow', 'c1', ['b1', 'b2']]])
+    put({ status: 'running' })
+    await until(`${box}.hidden`)
+    put({ status: 'done', nextAccount: undefined, profile: 'work' })
+    await sleep(80)
+    assert.equal(await js(`${box}.hidden`), true)
+  })
+
+test('앱 잠금을 켠 폰은 명령을 멈추고 바꿀 때 Face ID로 확인한다', { skip }, async () => {
+  await load({ lock: true })
+  Object.assign(chats[0], { nextAccount: 'work', background: [{ id: 'b1', kind: 'command', title: '빌드', startedAt: 1 }] })
+  emit('chat:info', chats[0])
+  await until(`!document.querySelector('#movebar').hidden`)
+  await js(`document.querySelector('#movebar button').click()`)
+  await js(`document.querySelector('#confirmsheet .danger').click()`)
+  for (let i = 0; i < 50 && calls.length < 2; i++) await sleep(30)
+  assert.deepEqual(calls, [['face', 'approve', moveRef('c1')], ['chat.moveNow', 'c1', ['b1'], 'PROOF']])
+})

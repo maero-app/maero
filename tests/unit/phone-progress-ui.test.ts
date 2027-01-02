@@ -264,7 +264,9 @@ test('연결이 끊기면 멈춘 연결 표시로 바뀌고, 다시 붙으면 �
   await js(`window.__WS=window.WebSocket;window.WebSocket=function(){return {readyState:0,close:function(){},send:function(){}}};1`)
   for (const w of wss.clients) w.terminate()
   await until(`/연결이 끊겼어요/.test(document.querySelector('#msgs .prog b').textContent)`, 6000)
-  const l = await lines()
+  // 끊김 띠가 끼어들어 대화 칸이 줄면 한두 프레임 뒤에 맨 아래로 다시 맞춘다: 그 뒤에 센다
+  let l = await lines()
+  for (let i = 0; i < 40 && !l.length; i++) { await sleep(50); l = await lines() }
   assert.equal(l.length, 1)
   assert.equal(l[0][1], '연결이 끊겼어요')
   assert.equal(await js(`document.querySelectorAll('.prog .spin').length`), 0)

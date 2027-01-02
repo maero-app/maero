@@ -13,6 +13,8 @@ import { tr } from '../lib/i18n'
 export default function ShowCard() {
   const [cards, setCards] = useState<ShowOpened[]>([])
   const [note, setNote] = useState('')
+  const open = useRef(cards)
+  open.current = cards
 
   useEffect(() => {
     let live = true
@@ -32,7 +34,9 @@ export default function ShowCard() {
         })
       })
     ]
-    void window.api.show.pending().then((l) => live && l.forEach(show))
+    const load = () => void window.api.show.pending().then((l) => live && l.filter((i) => !open.current.some((c) => c.info.id === i.id)).forEach(show))
+    load()
+    off.push(window.api.guard.onFree(load)) // AI가 화면을 조작하는 동안에는 열지 못한다
     return () => {
       live = false
       off.forEach((f) => f())
@@ -106,7 +110,7 @@ function Card({ o, close }: { o: ShowOpened; close(): void }) {
     })
 
   return (
-    <div role="dialog" aria-label={tr(TITLE[info.kind])} className="fixed right-(--over-right) bottom-10 z-40 flex max-h-[calc(100vh-80px)] w-[460px] max-w-[calc(100vw-32px)] flex-col gap-2 overflow-auto rounded-lg border border-line bg-overlay p-3 shadow-overlay">
+    <div role="dialog" aria-label={tr(TITLE[info.kind])} data-secret className="fixed right-(--over-right) bottom-10 z-40 flex max-h-[calc(100vh-80px)] w-[460px] max-w-[calc(100vw-32px)] flex-col gap-2 overflow-auto rounded-lg border border-line bg-overlay p-3 shadow-overlay">
       <div className="flex items-center gap-2 text-sm">
         <Icon size={16} strokeWidth={1.5} className="text-accent" />
         <span className="flex-1 font-semibold">{tr(TITLE[info.kind])}</span>

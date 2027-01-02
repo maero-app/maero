@@ -38,6 +38,9 @@ export class SecretClipboard {
     return true
   }
 
+  /** 사용자가 다른 데서 복사해 온 값을, 아직 그대로면 비운다 */
+  forget = (text: string): Promise<boolean> => jxa(WIPE, ['0', this.board], text)
+
   /** 그 값이 그대로일 때만 비운다 */
   async wipe(): Promise<void> {
     if (this.timer) clearTimeout(this.timer)

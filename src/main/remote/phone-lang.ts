@@ -76,7 +76,7 @@ export function localizeResult(lang: Lang, method: string, r: unknown, masked = 
 /** 음성 대화가 폰에 보내는 것: 앱이 만든 안내·끝난 이유·실패와 앱이 정한 말만 옮긴다. 사용자의 말과 AI의 답은 그대로다 */
 function convMessage(lang: Lang, m: Obj): Obj {
   if (m.k === 'state') return localizeTitles(lang, m)
-  const ours = m.k === 'notice' || m.k === 'end' || (m.k === 'result' && m.ok === false) || ((m.k === 'result' || m.k === 'reply') && typeof m.text === 'string' && isOwnSay(m.text))
+  const ours = m.k === 'notice' || m.k === 'end' || (m.k === 'reply' && m.route === 'simple') || (m.k === 'result' && m.ok === false) || ((m.k === 'result' || m.k === 'reply') && typeof m.text === 'string' && isOwnSay(m.text))
   return ours && typeof m.text === 'string' ? { ...m, text: wire(lang, m.text) } : m
 }
 

@@ -138,7 +138,7 @@ function Detail({ s, onOpenChat }: { s: ResourceSnapshot; onOpenChat(id: string)
             {d.chats.map((c) => (
               <Row
                 key={c.id}
-                mark={<AgentMark agent={c.agent} />}
+                mark={<AgentMark agent={c.agent} named />}
                 name={c.title}
                 sub={c.parentTitle ? tr('resWorkerOf', { v: c.parentTitle }) : undefined}
                 use={c}

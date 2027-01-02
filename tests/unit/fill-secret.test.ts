@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserAgent, PAGE_HELPERS } from '../../src/main/browser-agent'
 import { keychainStore, registerHint, type SecretStore } from '../../src/main/secrets'
 import { SECRETS_SERVICE } from '../../src/shared/identity'
 import { SecretUses, secretOrigin } from '../../src/main/secret-use'
+import { SecretSites } from '../../src/main/secret-sites'
 import type { AgentTab } from '../../src/main/agent-tab'
 
 // 가짜 값. 실제 키체인은 읽지 않는다.
@@ -58,7 +59,7 @@ function fakeTab(field: Record<string, unknown>, o: { url?: string; insertError?
   return { tab, sent }
 }
 
-const agent = (tab: AgentTab, s: SecretStore, uses = new SecretUses(join(mkdtempSync(join(tmpdir(), 'uses-')), 'use.jsonl'))) => new BrowserAgent(() => ({ name: 'builtin', tab: async () => tab }), () => {}, s, uses)
+const agent = (tab: AgentTab, s: SecretStore, uses = new SecretUses(join(mkdtempSync(join(tmpdir(), 'uses-')), 'use.jsonl'))) => new BrowserAgent(() => ({ name: 'builtin', tab: async () => tab }), () => {}, s, uses, new SecretSites(join(mkdtempSync(join(tmpdir(), 'sites-')), 's.json')))
 const all = (r: { content: { type: string; text?: string }[] }) => r.content.map((c) => c.text ?? '').join('\n')
 const PW = { isPassword: true }
 
@@ -189,4 +190,39 @@ test('키체인에 등록된 이름만 허용한다: 값은 묻지 않고, 메�
   }
   assert.match(registerHint('TEST_PASSWORD'), /-a TEST_PASSWORD .*-w /)
   assert.ok(!registerHint('x; rm -rf ~').includes('rm -rf'), '이름이 아닌 글은 명령에 넣지 않는다')
+})
+
+// 가짜 키체인: 진짜 security처럼 -w는 ASCII가 아닌 값을 16진수로, -g는 stderr에 0x 표시와 함께 준다
+const FAKE_SECURITY = `#!${process.execPath}
+const a = process.argv.slice(2)
+const items = JSON.parse(require('node:fs').readFileSync(__dirname + '/items.json', 'utf8'))
+const hex = items[a[a.indexOf('-a') + 1]]
+if (hex === undefined || a[a.indexOf('-s') + 1] !== '${SECRETS_SERVICE}') { process.stderr.write('could not be found: SECRET-IN-ERROR'); process.exit(44) }
+const raw = Buffer.from(hex, 'hex')
+const plain = raw.every((b) => b >= 0x20 && b < 0x7f)
+if (a.includes('-w')) process.stdout.write((plain ? raw.toString() : raw.toString('hex')) + '\\n')
+if (a.includes('-g')) process.stderr.write(plain ? 'password: "' + raw + '"\\n' : 'password: 0x' + raw.toString('hex').toUpperCase() + '  "..."\\n')
+`
+
+test('키체인 값 읽기: 한글과 줄바꿈은 원래 글로, 진짜 16진수 값은 그대로 돌려준다', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fake-keychain-'))
+  try {
+    const bin = join(dir, 'security.cjs')
+    writeFileSync(bin, FAKE_SECURITY)
+    chmodSync(bin, 0o700)
+    const values: Record<string, string> = {
+      PLAIN: 'pa ss-Word1', KOREAN: '비밀번호1!', LINES: 'first\nsecond\n', EMOJI: 'é✓',
+      HEX_KEY: 'deadbeef00112233', DIGITS: '123456', HEX_OF_KOREAN: Buffer.from('비밀').toString('hex'), LOOKS: '0xABCD', EMPTY: ''
+    }
+    const items = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Buffer.from(v).toString('hex')]))
+    writeFileSync(join(dir, 'items.json'), JSON.stringify({ ...items, BINARY: 'ff00fe' }))
+    const k = keychainStore(() => '', bin)
+    for (const [name, v] of Object.entries(values)) if (v) assert.equal(await k.read(name), v, name)
+    await assert.rejects(k.read('EMPTY'), /비어 있습니다/)
+    await assert.rejects(k.read('BINARY'), (e: Error) => /읽지 못했습니다/.test(e.message) && !/ff00fe/i.test(e.message))
+    await assert.rejects(k.read('MISSING'), (e: Error) => /읽지 못했습니다/.test(e.message) && !e.message.includes('SECRET-IN-ERROR'))
+    await assert.rejects(k.read('bad name'), /이름이 잘못/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

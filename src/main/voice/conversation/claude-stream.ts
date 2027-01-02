@@ -4,6 +4,7 @@
  * 구독 인증을 그대로 쓴다: ANTHROPIC_API_KEY는 환경에서 뺀다. 모델은 호출하는 쪽이 설정에서 읽어 넘긴다.
  * - 기본: 도구 전부 끔(--tools ""), 사고(thinking) 끔, 설정·MCP 파일 무시, 세션 저장 안 함
  * - 모델별 조정(modelTuning): Haiku 5.5는 위 설정만으로는 사고가 꺼지지 않아 요청 본문으로 끈다. Opus 5.6은 --effort low로 띄운다.
+ *   도구를 쓰는 세션(핸즈프리 실행 담당)은 어느 모델이든 --effort low로 띄운다(toolTuning).
  *   API나 CLI가 거부하면 조정 없이 한 번 더 띄운다
  * - 끊기: control_request interrupt (Agent SDK와 같은 방식). 턴을 지정하면 그 턴만: 아직 차례가 오지 않은 턴은 차례가 오는 즉시 끊는다
  *   (추측 초안이 앞 턴 뒤에 줄 서 있다가 끝까지 도는 비용을 막는다).
@@ -19,6 +20,10 @@ export class Turn extends EventEmitter {
   result = ''
   sentAt = 0
   firstAt = 0
+  /** 모델이 무엇이든(글·도구 인자) 처음 내보낸 시각 */
+  beganAt = 0
+  /** 끝난 뒤의 토큰 수 (CLI가 알려 줄 때만) */
+  usage: { input: number; cached: number; output: number } | null = null
   finished = false
   interrupted = false
   isError = false
@@ -38,7 +43,14 @@ export function modelTuning(model: string): { env?: Record<string, string>; args
   if (model.startsWith('claude-opus-5-6')) return { args: ['--effort', 'low'] }
   return null
 }
-/** 조정을 거부당한 모델 (이 실행 동안 다시 시도하지 않는다) */
+/**
+ * 도구를 쓰는 세션의 조정: 왕복마다 생각하는 시간을 줄이려고 effort만 낮춘다. 모델은 사용자가 고른 그대로다.
+ * 사고를 끄면 도구 호출을 건너뛰거나 글로 적을 수 있어 Haiku의 사고도 여기서는 끄지 않는다.
+ */
+export function toolTuning(): { env?: Record<string, string>; args?: string[] } {
+  return { args: ['--effort', 'low'] }
+}
+/** 조정을 거부당한 모델 (이 실행 동안 다시 시도하지 않는다). 도구를 쓰는 세션은 따로 센다 */
 const untunable = new Set<string>()
 
 export interface ClaudeStreamOpts {
@@ -72,15 +84,14 @@ export class ClaudeStream {
   start(): Promise<void> {
     if (this.ready) return this.ready
     const o = this.opts
-    // 도구를 쓰는 세션은 사고가 필요할 수 있으니 조정하지 않는다
-    const tuning = o.extraArgs || untunable.has(o.model) ? null : modelTuning(o.model)
+    const tuneKey = o.extraArgs ? `${o.model} tools` : o.model
+    const tuning = untunable.has(tuneKey) ? null : o.extraArgs ? toolTuning() : modelTuning(o.model)
     const args = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--model', o.model, '--system-prompt', o.system, '--no-session-persistence',
       '--setting-sources', '', '--strict-mcp-config', '--settings', JSON.stringify({ alwaysThinkingEnabled: false })
     ]
-    if (o.extraArgs) args.push(...o.extraArgs)
-    else args.push('--tools', '', ...(tuning?.args ?? []))
+    args.push(...(o.extraArgs ?? ['--tools', '']), ...(tuning?.args ?? []))
     const env = { ...o.env, MAX_THINKING_TOKENS: '0', ...tuning?.env }
     delete (env as Record<string, string | undefined>).ANTHROPIC_API_KEY
     const p = spawn(o.bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: o.cwd ?? tmpdir(), env })
@@ -94,9 +105,8 @@ export class ClaudeStream {
     })
     p.stdout!.setEncoding('utf8')
     p.stdout!.on('data', (d: string) => this.onData(d))
-    p.on('error', (e) => o.log?.({ t: 'llm_error', model: o.model, message: e.message }))
-    p.on('exit', (code) => {
-      o.log?.({ t: 'llm_exit', model: o.model, code })
+    p.stdin!.on('error', (e) => o.log?.({ t: 'llm_stdin', model: o.model, message: e.message }))
+    const ended = (): void => {
       if (this.p === p) {
         exited = true // stop()이 아니라 스스로 끝났다
         this.p = null
@@ -108,6 +118,14 @@ export class ClaudeStream {
         t.isError = true
         t.emit('done', { text: t.text, result: t.result || t.text, interrupted: t.interrupted, isError: true, ts: Date.now() })
       }
+    }
+    p.on('error', (e) => {
+      o.log?.({ t: 'llm_error', model: o.model, message: e.message })
+      if (p.pid === undefined) ended() // 실행 파일이 없으면 exit가 오지 않는다
+    })
+    p.on('exit', (code) => {
+      o.log?.({ t: 'llm_exit', model: o.model, code })
+      ended()
     })
     if (o.warm === false) {
       this.ready = Promise.resolve()
@@ -120,7 +138,7 @@ export class ClaudeStream {
         if (!d.isError || d.text) return resolve()
         const fail = (): void => reject(new Error(`claude(${o.model}) 세션을 시작하지 못했습니다`))
         const retry = (why: string): void => {
-          untunable.add(o.model)
+          untunable.add(tuneKey)
           o.log?.({ t: 'llm_untuned', model: o.model, message: why.slice(0, 200) })
           this.start().then(resolve, reject)
         }
@@ -191,6 +209,7 @@ export class ClaudeStream {
       const cur = this.queue.find((t) => !t.finished)
       if (m.type === 'stream_event' && cur) {
         const ev = m.event
+        if (ev?.type === 'content_block_delta' && !cur.beganAt) cur.beganAt = Date.now()
         if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
           if (!cur.firstAt) {
             cur.firstAt = Date.now()
@@ -206,6 +225,8 @@ export class ClaudeStream {
         cur.finished = true
         cur.result = typeof m.result === 'string' ? m.result : cur.text
         cur.isError = m.is_error === true
+        const u = m.usage
+        if (u && typeof u === 'object') cur.usage = { input: (Number(u.input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0), cached: Number(u.cache_read_input_tokens) || 0, output: Number(u.output_tokens) || 0 }
         this.queue = this.queue.filter((t) => t !== cur)
         cur.emit('done', { text: cur.text, result: cur.result, interrupted: cur.interrupted, isError: cur.isError, ts: Date.now() })
         // 줄 서 있던 다음 턴이 이미 취소됐으면 시작하자마자 끊는다

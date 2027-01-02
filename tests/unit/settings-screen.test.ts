@@ -18,11 +18,11 @@ const FILES: Record<SettingsSection, string[]> = {
   general: ['components/settings/GeneralSection.tsx'],
   rules: ['components/settings/RulesSection.tsx', 'components/settings/DefaultPromptSection.tsx'],
   notify: ['components/settings/NotifySection.tsx'],
-  phone: ['components/settings/RemoteSection.tsx', 'components/RemoteSelfHost.tsx'],
+  phone: ['components/settings/RemoteSection.tsx', 'components/settings/MacSection.tsx', 'components/RemoteSelfHost.tsx'],
   ai: ['components/settings/AiSection.tsx', 'components/settings/AccountsSection.tsx', 'components/settings/AccountDetail.tsx', 'components/AcpAgents.tsx'],
   voice: ['components/settings/VoiceSection.tsx'],
   shortcuts: ['components/settings/ShortcutsSection.tsx'],
-  advanced: ['components/settings/AdvancedSection.tsx']
+  advanced: ['components/settings/AdvancedSection.tsx', 'components/settings/SecretSites.tsx', 'components/settings/AppPushKey.tsx']
 }
 const source = (s: SettingsSection) => FILES[s].map(read).join('\n')
 

@@ -76,7 +76,7 @@ export function localizeLabels<T>(lang: Lang, v: T): T {
 }
 
 /** 코드가 붙인 기본 제목만 옮긴다. 사용자나 첫 메시지로 정해진 제목은 그대로 둔다 */
-const DEFAULT_TITLES = new Set(['오케스트레이터', '(제목 없음)'])
+const DEFAULT_TITLES = new Set(['오케스트레이터', '(제목 없음)', '맡은 일'])
 export const localizeTitle = (lang: Lang, t: string): string => (lang !== 'ko' && DEFAULT_TITLES.has(t) ? wire(lang, t) : t)
 /** 대화·기록 하나 또는 목록의 제목 */
 export function localizeTitles<T>(lang: Lang, v: T): T {

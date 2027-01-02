@@ -32,11 +32,11 @@ export interface Chrome {
   close: () => Promise<void>
 }
 
-export async function launchChrome(bin: string): Promise<Chrome> {
+export async function launchChrome(bin: string, args: string[] = []): Promise<Chrome> {
   const dir = mkdtempSync(join(tmpdir(), 'ide-chrome-'))
   const proc: ChildProcess = spawn(
     bin,
-    ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--site-per-process', '--no-first-run', '--no-default-browser-check', '--window-size=1000,900', 'about:blank'],
+    ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--site-per-process', '--no-first-run', '--no-default-browser-check', '--window-size=1000,900', ...args, 'about:blank'],
     { stdio: 'ignore' }
   )
   const portFile = join(dir, 'DevToolsActivePort')

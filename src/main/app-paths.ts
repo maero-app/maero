@@ -10,6 +10,9 @@ const at = (packed: string[], dev: string[]): string => (app.isPackaged ? join(p
 
 export const dictationBin = (): string => at(['Dictation.app', 'Contents', 'MacOS', 'dictation'], ['dictation', 'build', 'Dictation.app', 'Contents', 'MacOS', 'dictation'])
 
+/** 받아쓰기 엔진 도우미 (scripts/build-dictation-engines.mjs). 시험할 때는 MAERO_DICTATION_ENGINES로 폴더를 바꿀 수 있다 */
+export const engineBin = (name: 'koasr' | 'tinyasr'): string => (process.env.MAERO_DICTATION_ENGINES ? join(process.env.MAERO_DICTATION_ENGINES, name) : at([name], ['dictation-engines', 'build', name]))
+
 /** 음성 대화 헬퍼(rvaudio·appleasr)가 있는 폴더 */
 export const voiceDir = (): string => at(['Voice.app', 'Contents', 'MacOS'], ['voice', 'build', 'Voice.app', 'Contents', 'MacOS'])
 

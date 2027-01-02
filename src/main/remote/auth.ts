@@ -34,6 +34,9 @@ export function keychainItem(account: string): TokenStore {
   }
 }
 
+/** 항목을 지운다. 없으면 false */
+export const deleteKeychainItem = (account: string): Promise<boolean> => run(['delete-generic-password', '-s', SERVICE, '-a', account]).then(() => true, () => false)
+
 /** 공용 접속 토큰(Tailscale 모드): 키체인 계정 remote-token */
 export function keychainTokenStore(): TokenStore {
   const item = keychainItem(ACCOUNT)

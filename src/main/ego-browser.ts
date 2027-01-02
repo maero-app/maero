@@ -14,7 +14,7 @@ import { egoBin } from './ego-bin'
 import { tagProc } from './proc-tags'
 
 /**
- * ego lite 백엔드 (설정 browserEngine='ego', 기본).
+ * ego lite 백엔드 (설정 browserEngine='ego'. 기본은 내장 브라우저이고, 사용자가 고를 때만 쓴다).
  * ego lite는 MCP가 아니라 `ego-browser nodejs` 스크립트로 조작한다. 스크립트 한 번(round)마다 프로세스를 띄우면
  * 호출당 수백 ms가 들므로, 오래 사는 작업 스크립트(WORKER) 하나를 띄워 IDE의 유닉스 소켓에 붙게 하고
  * 그 위로 CDP 명령을 줄 단위 JSON으로 주고받는다 (명령당 수 ms).

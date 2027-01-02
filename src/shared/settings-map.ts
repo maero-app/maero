@@ -24,13 +24,16 @@ export const SETTING_SECTION = {
   phonePush: 'notify',
   remote: 'phone',
   setup: 'ai',
+  macs: 'phone',
   accounts: 'ai',
+  newChatModels: 'ai',
   otherAi: 'ai',
   dictationEngine: 'voice',
   dictationWords: 'voice',
   voiceChat: 'voice',
   voiceProgress: 'voice',
   voicePhoneBarge: 'voice',
+  handsFree: 'voice',
   voiceHotkey: 'voice',
   voiceModels: 'voice',
   globalShortcuts: 'shortcuts',
@@ -38,10 +41,12 @@ export const SETTING_SECTION = {
   browserShortcuts: 'shortcuts',
   fixedShortcuts: 'shortcuts',
   agentControl: 'advanced',
+  secretSites: 'advanced',
   autoSend: 'advanced',
   autoDelivery: 'advanced',
   autoClose: 'advanced',
-  macPermissions: 'advanced'
+  macPermissions: 'advanced',
+  appPushKey: 'advanced'
 } as const satisfies Record<string, SettingsSection>
 export type SettingId = keyof typeof SETTING_SECTION
 export const SETTING_IDS = Object.keys(SETTING_SECTION) as SettingId[]
@@ -59,6 +64,7 @@ export const SETTING_OF_KEY: Record<keyof AppSettings, SettingId | `— ${string
   dictationEngine: 'dictationEngine',
   voiceChat: 'voiceChat',
   voiceFrontModel: 'voiceModels',
+  voiceExecModel: 'voiceModels',
   voiceProgress: 'voiceProgress',
   voicePhoneBarge: 'voicePhoneBarge',
   voiceHotkey: 'voiceHotkey',
@@ -82,6 +88,7 @@ export const SETTING_OF_KEY: Record<keyof AppSettings, SettingId | `— ${string
   restore: 'restore',
   workerDone: 'autoDelivery',
   defaultPrompt: 'defaultPrompt',
+  modelDefaults: 'newChatModels',
   acpAgents: 'otherAi'
 }
 

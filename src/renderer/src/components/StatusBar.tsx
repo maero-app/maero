@@ -1,9 +1,11 @@
 import { CircleUserRound, Folder, CircleDashed, LoaderCircle, Lock, Mic, ShieldCheck, ShieldOff } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { ProfilesState, RulesInfo } from '@shared/types'
+import { DICTATION_NAME, isDictationEngine } from '@shared/dictation'
 import { cn, tildify } from '../lib/cn'
 import type { DictationState } from '../lib/dictation'
 import { setPermCardHidden, usePendingPerms } from '../lib/pendingPerms'
+import { macPerms, useMacs } from '../lib/useMacs'
 import { Switch } from '../ui/form'
 import { ShortcutKeys } from '../ui/kbd'
 import { Tip } from '../ui/tooltip'
@@ -50,7 +52,7 @@ export default function StatusBar({ rules, cwd, prependRules, agentComputer, pro
   const on = !!rules.combined
   const g = lines(rules.globalText)
   const p = lines(rules.projectText)
-  const perms = usePendingPerms().reqs.length
+  const perms = usePendingPerms().reqs.length + macPerms(useMacs()).length
   return (
     <footer className="flex h-6 min-w-0 shrink-0 items-center overflow-hidden whitespace-nowrap border-t border-line-subtle bg-panel text-xs">
       <div className="flex h-full min-w-0 flex-1 items-center overflow-hidden">
@@ -91,8 +93,8 @@ export default function StatusBar({ rules, cwd, prependRules, agentComputer, pro
               ? (dictation.status ?? tr('preparingDictation'))
               : dictation.phase === 'stopping'
                 ? tr('finishingDictation')
-                : <>{tr('dictating2')}<span className="max-md:hidden"> · {dictation.engine === 'whisper' ? 'Whisper' : dictation.engine === 'analyzer' ? 'SpeechAnalyzer' : tr('onDevice')}</span></>}
-            {dictation.engine === 'whisper' && (dictation.speaking || dictation.pending > 0) && (
+                : <>{tr('dictating2')}<span className="max-md:hidden"> · {isDictationEngine(dictation.engine) ? DICTATION_NAME[dictation.engine] : dictation.engine === 'analyzer' ? 'SpeechAnalyzer' : tr('onDevice')}</span></>}
+            {isDictationEngine(dictation.engine) && (dictation.speaking || dictation.pending > 0) && (
               <span className="text-fg-muted max-lg:hidden">{dictation.speaking ? tr('listening2') : tr('recognizing', { pending: dictation.pending })}</span>
             )}
           </button>

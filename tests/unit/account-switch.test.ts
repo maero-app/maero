@@ -17,6 +17,7 @@ import { sealInit } from '../../src/main/sealed'
 import { loadState, saveState } from '../../src/main/state'
 import { peerBlock } from '../../src/main/remote/self-peer'
 import { LockError, LockGate, accountRef } from '../../src/main/remote/lock'
+import { checkMacRpc, MacScopeError } from '../../src/main/remote/mac-scope'
 import { forwardArgs, makeCall, type RemoteBackend } from '../../src/main/remote/service'
 import { parseAccount } from '../../src/shared/account'
 import { wire } from '../../src/shared/i18n/wire'
@@ -61,6 +62,12 @@ const write = (text) => fs.appendFileSync(file, JSON.stringify({ by: me, text })
 process.on('SIGTERM', () => process.exit(0))
 let n = 0
 const done = (extra) => out({ type: 'result', session_id: sid, is_error: false, usage: {}, ...extra })
+// 실제 CLI가 한도에 걸렸을 때 내는 줄들
+const hit = (extra) => {
+  out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.floor(Date.now() / 1000) + 3600, overageStatus: 'rejected' } })
+  out({ type: 'assistant', error: 'rate_limit', message: { id: 'h' + ++n, model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit" }] } })
+  done({ is_error: true, api_error_status: 429, result: "You've hit your 5-hour limit", ...extra })
+}
 const answer = (t) => out({ type: 'assistant', message: { id: me + process.pid + '-' + ++n, content: [{ type: 'text', text: t }] } })
 require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const m = JSON.parse(l)
@@ -71,6 +78,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     out({ type: 'assistant', error: 'authentication_failed', message: { id: 'x', model: '<synthetic>', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } })
     return done({ is_error: true, result: 'Not logged in · Please run /login' })
   }
+  if (flag('hit')) return hit()
   if (flag('limited')) return done({ is_error: true, result: 'usage limit reached' })
   write(text)
   answer(me + ':' + text)
@@ -82,6 +90,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
       if (!flag('bg-done')) return
       clearInterval(t)
       out({ type: 'system', subtype: 'background_tasks_changed', tasks: [] })
+      if (flag('hit')) return hit({ origin: { kind: 'task-notification' } })
       answer('스스로 답하는 중')
       setTimeout(() => { write('스스로 답함'); done({ origin: { kind: 'task-notification' } }) }, 200)
     }, 20)
@@ -650,4 +659,266 @@ test('영어 화면: 메인이 만든 글이 모두 옮겨진다', () => {
   for (const w of [...why, '등록되지 않은 계정입니다', '고른 계정을 저장하지 못했습니다']) {
     for (const ko of [w, `계정을 바꾸지 못했습니다. 지금 계정(기본 계정)을 그대로 씁니다. (${w})`, `고른 계정(work)으로 바꾸지 못해 원래 계정(기본 계정)으로 되돌렸습니다. 대화 기록은 그대로입니다. (${w})`]) assert.doesNotMatch(wire('en', ko), /[가-힣]/, ko)
   }
+})
+
+// ── 뒤에서 명령이 도는 동안 지금 계정의 한도가 찼을 때 ──
+ChatManager.freeMs = 60
+const flags = (...l: [string, string][]) => {
+  const made = l.map(([p, n]) => flagFile(p, n))
+  return { made, off: () => l.forEach(([p, n]) => existsSync(join(dirOf(p), n)) && unlinkSync(join(dirOf(p), n))) }
+}
+const sent = (r: ReturnType<typeof rig>) => r.events.flatMap((e) => (e.type === 'user' ? [e.text] : []))
+/** 명령을 띄운 뒤 한도에 걸린 대화 */
+async function limitedWithBg(r: ReturnType<typeof rig>, extra: object = {}) {
+  const id = r.open(extra)
+  await r.say(id, 'bg start')
+  await until(() => !!r.info(id).background?.length, '백그라운드')
+  flagFile('default', 'hit').on()
+  await r.say(id, 'q0')
+  assert.equal(r.info(id).status, 'failed')
+  return id
+}
+
+test('한도가 찬 계정에서 명령이 도는 동안 계정을 고르면, 메시지를 옛 계정으로 보내지 않고 명령이 끝난 뒤 저절로 옮겨 차례대로 보낸다', async () => {
+  const f = flags(['default', 'hit'], ['default', 'bg-done'])
+  const r = rig()
+  try {
+    const id = await limitedWithBg(r)
+    assert.equal(r.info(id).accountHold, undefined, '고르기 전에는 기다릴 계정이 없다')
+    r.pick('work')
+    assert.equal(r.info(id).accountHold, true)
+    for (const t of ['q1', 'q2', 'q3']) r.cm.submit(id, t)
+    await wait(300)
+    assert.deepEqual(r.cm.queueOf(id).map((q) => q.text), ['q1', 'q2', 'q3'])
+    assert.deepEqual([sent(r), r.launches().length, r.info(id).profile], [['bg start', 'q0'], 1, 'default'])
+    assert.ok(r.info(id).background?.length, '명령은 끊지 않는다')
+    f.made[1].on()
+    await until(() => sent(r).length === 5 && r.info(id).status === 'done', '옮긴 뒤 세 턴')
+    assert.deepEqual(sent(r).slice(2), ['q1', 'q2', 'q3'])
+    assert.deepEqual(r.launches().map((l) => l.me), ['.claude', 'work'])
+    assert.deepEqual([r.info(id).profile, r.info(id).accountHold, r.cm.queueOf(id), r.cm.switchingAccount(id)], ['work', undefined, [], false])
+    assert.match(r.text('work', r.info(id).sessionId!), /q1[\s\S]*q2[\s\S]*q3/)
+  } finally {
+    f.off()
+    r.cm.disposeAll()
+  }
+})
+
+test('한도는 CLI의 신호로만 안다: 사용자의 말과 모델의 답에 같은 글이 있어도, 추가 사용량이 덮어도 지금 계정으로 보낸다', async () => {
+  const f = flags(['default', 'bg-done'])
+  const r = rig()
+  try {
+    const id = r.open()
+    await r.say(id, 'bg start')
+    await until(() => !!r.info(id).background?.length)
+    await r.say(id, "You've hit your 5-hour limit") // 가짜 CLI는 이 말을 그대로 되풀이해 답한다
+    r.pick('work')
+    await r.say(id, 'more')
+    assert.deepEqual([r.launches().length, r.info(id).profile, r.info(id).accountHold, r.info(id).nextAccount], [1, 'default', undefined, 'work'])
+    const s = r.cm.get(id) as any
+    const limit = (i: object) => s.handle({ type: 'rate_limit_event', rate_limit_info: i })
+    limit({ status: 'rejected', overageStatus: 'allowed', rateLimitType: 'five_hour', resetsAt: Date.now() / 1000 + 99 })
+    assert.equal(r.info(id).accountHold, undefined)
+    limit({ status: 'allowed', unifiedWindows: { seven_day_opus: { status: 'rejected' } } })
+    assert.equal(r.info(id).accountHold, undefined, '창 하나가 거절이어도 맨 위 상태가 정한다')
+    limit({ status: 'rejected', rateLimitType: 'five_hour', resetsAt: Date.now() / 1000 - 1 })
+    assert.equal((r.cm as any).holding(id), false, '풀리는 시각이 지났다')
+    limit({ status: 'rejected', rateLimitType: 'five_hour', resetsAt: Date.now() / 1000 + 99 })
+    assert.equal(r.info(id).accountHold, true, '턴이 실패하기 전에 거절 상태만 와도 기다린다')
+    limit({ status: 'allowed' })
+    assert.equal(r.info(id).accountHold, undefined)
+  } finally {
+    f.off()
+    r.cm.disposeAll()
+  }
+})
+
+test('같은 계정의 다른 대화가 5시간 한도에 걸렸으면, 명령이 도는 대화는 헛되이 보내 보지 않는다', async () => {
+  const f = flags(['default', 'hit'])
+  const r = rig()
+  try {
+    const [id, other] = [r.open(), r.open()]
+    await r.say(id, 'bg start')
+    await until(() => !!r.info(id).background?.length)
+    f.made[0].on()
+    await r.say(other, 'x')
+    r.pick('work')
+    r.cm.submit(id, 'q1')
+    await wait(150)
+    assert.deepEqual([r.cm.queueOf(id).map((q) => q.text), r.info(id).accountHold], [['q1'], true])
+  } finally {
+    f.off()
+    r.cm.disposeAll()
+  }
+})
+
+test('명령을 멈추고 지금 바꾸기: 보여 준 명령만 멈추고, 기다리던 메시지를 새 계정으로 보낸다', async () => {
+  const f = flags(['default', 'hit'])
+  const r = rig()
+  try {
+    const id = await limitedWithBg(r)
+    assert.deepEqual(r.cm.moveNow(id, []), { ok: false, reason: '바꿀 계정이 없습니다' })
+    r.pick('work')
+    r.cm.submit(id, 'q1')
+    const no = r.cm.moveNow(id, ['다른 명령'])
+    assert.equal(no.ok, false)
+    assert.ok(r.info(id).background?.length, '보여 주지 않은 명령은 멈추지 않는다')
+    assert.deepEqual(r.cm.moveNow(id, r.info(id).background!.map((b) => b.id)), { ok: true })
+    await until(() => r.info(id).status === 'done' && r.info(id).profile === 'work', '바꾼 뒤 답')
+    assert.deepEqual([sent(r).at(-1), r.info(id).background, r.cm.queueOf(id)], ['q1', undefined, []])
+    assert.ok(r.notices().includes('뒤에서 돌던 명령 1개를 멈추고 계정을 바꿉니다.'))
+    assert.match(wire('en', '뒤에서 돌던 명령 1개를 멈추고 계정을 바꿉니다.'), /^Stopping 1 background/)
+    // 기다리는 메시지가 없어도 누르면 바뀐다
+    const quiet = r.open({ profile: 'work' })
+    await r.say(quiet, 'bg start')
+    await until(() => !!r.info(quiet).background?.length)
+    r.pick('team')
+    assert.deepEqual(r.cm.moveNow(quiet, r.info(quiet).background!.map((b) => b.id)), { ok: true })
+    await until(() => r.info(quiet).profile === 'team')
+  } finally {
+    f.off()
+    r.cm.disposeAll()
+  }
+})
+
+test('새 계정도 한도이거나 로그인되지 않았으면 한 번만 해 보고 까닭을 알리며, 나머지 메시지는 큐에 둔다', async () => {
+  for (const bad of ['hit', 'logged-out']) {
+    neverPicked()
+    const f = flags(['default', 'hit'], ['default', 'bg-done'], ['work', bad])
+    const r = rig()
+    try {
+      const id = await limitedWithBg(r)
+      r.pick('work')
+      f.made[2].on()
+      for (const t of ['q1', 'q2', 'q3']) r.cm.submit(id, t)
+      f.made[1].on()
+      await until(() => r.launches().length === 2 && r.info(id).status === 'failed' && !r.cm.switchingAccount(id), bad)
+      await wait(500)
+      assert.equal(r.launches().length, 2, '되풀이하지 않는다')
+      assert.deepEqual(r.cm.queueOf(id).map((q) => q.text), bad === 'hit' ? ['q2', 'q3'] : ['q1', 'q2', 'q3'])
+      assert.equal(r.info(id).profile, bad === 'hit' ? 'work' : 'default')
+      assert.ok(r.notices().some((t) => /대기열에 두었습니다/.test(t)))
+    } finally {
+      f.off()
+      r.cm.disposeAll()
+    }
+  }
+})
+
+test('기다리는 중에 다시 고르거나, 큐를 비우거나, 멈추면 저절로 보내지 않는다', async () => {
+  const f = flags(['default', 'hit'], ['default', 'bg-done'])
+  const r = rig()
+  try {
+    const id = await limitedWithBg(r)
+    r.pick('work')
+    r.cm.submit(id, 'q1')
+    assert.equal(r.cm.switchingAccount(id), true)
+    r.pick('default') // 도로 골랐는데 아직 한도다
+    assert.deepEqual([r.cm.switchingAccount(id), r.cm.queueOf(id).length, r.info(id).accountHold], [false, 1, undefined])
+    r.pick('team')
+    r.cm.submit(id, 'q2')
+    for (const q of r.cm.queueOf(id)) r.cm.queueRemove(id, q.id)
+    assert.equal(r.cm.switchingAccount(id), false)
+    f.made[1].on()
+    await until(() => !r.info(id).background?.length)
+    await wait(300)
+    assert.deepEqual([r.launches().length, r.info(id).profile], [1, 'default'], '기다리는 것이 없으면 다음 메시지 때 옮긴다')
+  } finally {
+    f.off()
+    r.cm.disposeAll()
+  }
+})
+
+test('작업자도 같다: 지휘자의 지시는 명령이 끝난 뒤 새 계정으로 가고, wait_worker는 그때까지 끝났다고 하지 않는다', async () => {
+  const f = flags(['default', 'hit'], ['default', 'bg-done'])
+  const r = rig()
+  try {
+    const orch = new Orchestrator(r.cm, 'bridge.js', () => {})
+    const call = (m: string, p: object) => (orch as any).handle(m, { parent: boss, ...p }) as Promise<any>
+    const boss = r.open({ role: 'orchestrator' })
+    await r.say(boss, 'one')
+    const w = (await call('spawn_worker', { title: '일', task: 'bg work' })).worker_id as string
+    await until(() => !!r.info(w).background?.length && r.info(w).status === 'done')
+    f.made[0].on()
+    await call('send_to_worker', { worker_id: w, message: 'go1' })
+    await until(() => r.info(w).status === 'failed')
+    r.pick('work')
+    await call('send_to_worker', { worker_id: w, message: 'go2' })
+    assert.deepEqual([r.cm.queueOf(w).map((q) => q.text), r.cm.closeWorker(w)], [['go2'], false])
+    assert.equal((await call('wait_worker', { worker_id: w, timeout_sec: 0.2 })).status, 'running (timeout)')
+    const done = call('wait_worker', { worker_id: w, timeout_sec: 10 })
+    f.made[1].on()
+    const got = await done
+    assert.deepEqual([got.status, got.result], ['done', 'work:' + got.result.slice(5)])
+    assert.match(got.result, /go2/)
+    assert.equal(r.info(w).profile, 'work')
+  } finally {
+    f.off()
+    r.cm.disposeAll()
+  }
+})
+
+test('작업자 완료 자동 전달: 한도가 찬 계정으로 되풀이해 보내지 않고, 읽지 못한 보고까지 새 계정으로 전달한다', async () => {
+  const f = flags(['default', 'hit'], ['default', 'bg-done'])
+  const r = rig()
+  try {
+    const st = loadState()
+    st.settings.workerDone = { ...st.settings.workerDone, autoWake: true, debounceSec: 0 }
+    saveState(st)
+    const boss = r.open({ role: 'orchestrator' })
+    await r.say(boss, 'bg start')
+    await until(() => !!r.info(boss).background?.length)
+    ;(r.cm as any).userAt.clear()
+    const auto = () => r.events.flatMap((e) => (e.type === 'user' && e.source === 'auto-delivery' ? [e.text] : []))
+    const item = (key: string) => ({ key, rootId: boss, kind: 'worker' as const, title: key, status: 'done' as const, report: `${key}의 보고` })
+    f.made[0].on()
+    // 아직 한도인 줄 모르고 보냈다가 실패한다: 보고는 다시 대기로 돌아온다
+    r.cm.notifier.finished(item('w-a'))
+    await until(() => auto().length === 1 && r.info(boss).status === 'failed', '첫 전달')
+    assert.equal(r.cm.notifier.state('w-a'), 'pending')
+    r.pick('work')
+    r.cm.notifier.finished(item('w-b'))
+    for (let i = 0; i < 3; i++) r.cm.notifier.tick(true)
+    await wait(200)
+    assert.deepEqual([auto().length, r.cm.notifier.pendingCount(boss), r.cm.notifier.blocked(boss)], [1, 2, false], '명령이 도는 동안 보내지 않는다')
+    f.made[1].on()
+    await until(() => auto().length === 2 && r.info(boss).status === 'done', '옮긴 뒤 전달')
+    assert.match(auto()[1], /w-a의 보고[\s\S]*w-b의 보고/)
+    assert.deepEqual([r.info(boss).profile, r.cm.notifier.state('w-a'), r.cm.notifier.state('w-b')], ['work', 'delivered', 'delivered'])
+    // 새 계정도 한도면 한 번 해 보고 멈춘다. 보고는 남는다
+    const g = flagFile('work', 'hit')
+    g.on()
+    try {
+      r.cm.notifier.finished(item('w-c'))
+      await until(() => auto().length === 3 && r.info(boss).status === 'failed')
+      for (let i = 0; i < 3; i++) r.cm.notifier.tick(true)
+      await wait(200)
+      assert.deepEqual([auto().length, r.cm.notifier.state('w-c')], [3, 'pending'])
+    } finally {
+      g.off()
+    }
+  } finally {
+    f.off()
+    r.cm.disposeAll()
+  }
+})
+
+test('지금 바꾸기는 사용자 화면에서만: 에이전트 도구에는 없고, 자기 맥의 폰 화면과 모르는 연결은 막으며, 잠금 폰은 증명이 있어야 한다', async () => {
+  const r = rig()
+  const orch = new Orchestrator(r.cm, 'bridge.js', () => {})
+  const boss = r.open({ role: 'orchestrator' })
+  for (const m of ['chat.moveNow', 'move_now', 'moveNow']) await assert.rejects((orch as any).handle(m, { parent: boss }))
+  for (const who of ['self', 'unknown'] as const) assert.ok(await peerBlock(Promise.resolve(who), 'chat.moveNow', ['c1', []]))
+  assert.throws(() => checkMacRpc('chat.moveNow', ['c1', []]), MacScopeError, '연결한 다른 맥에서도 누를 수 없다')
+  const asked: unknown[] = []
+  const call = makeCall({ chatMoveNow: (...a: unknown[]) => (asked.push(a), a[0] === 'bad' ? { ok: false, reason: '바꿀 계정이 없습니다' } : { ok: true }) } as unknown as RemoteBackend)
+  assert.deepEqual(await call('chat.moveNow', ['c1', ['b1']]), { ok: true })
+  await assert.rejects(call('chat.moveNow', ['bad', []]), /바꿀 계정이 없습니다/)
+  for (const bad of [['c1'], ['c1', 'b1'], ['c1', [1]], ['c1', [], 'x']]) await assert.rejects(call('chat.moveNow', bad))
+  assert.deepEqual(asked, [['c1', ['b1']], ['bad', []]])
+  const gate = new LockGate({ chatList: () => [], permPending: () => [] })
+  assert.throws(() => gate.check('chat.moveNow'), LockError)
+  assert.throws(() => gate.guard('chat.moveNow', ['c1', []], false, () => false), LockError)
+  assert.deepEqual(gate.guard('chat.moveNow', ['c1', ['b'], 'P'], false, (ref) => ref === 'move:c1'), ['c1', ['b']])
+  r.cm.disposeAll()
 })

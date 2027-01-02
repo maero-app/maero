@@ -2,7 +2,7 @@
 //
 // Apple 온디바이스 음성 인식으로 마이크 음성을 글자로 바꿔 stdout에 JSON 한 줄씩 낸다.
 //   {"type":"ready","engine":"analyzer"|"sfspeech"|"vad"}
-//   {"type":"segment","path":"...","ms":1234}     (--engine vad: 말 조각 WAV, 인식은 main이 whisper로)
+//   {"type":"segment","path":"...","ms":1234,"voicedMs":600}     (--engine vad: 말 조각 WAV, 인식은 main이 고른 엔진으로)
 //   {"type":"vad","speaking":true|false}
 //   {"type":"status","message":"..."}           (모델 내려받기 등)
 //   {"type":"partial","text":"..."}             (아직 확정 안 된 현재 구간 전체)
@@ -11,7 +11,7 @@
 //   {"type":"stopped"}
 // stdin에 "stop" 줄이 오거나 stdin이 닫히거나 SIGTERM을 받으면 남은 음성을 확정하고 끝낸다.
 //
-// 엔진: --engine vad면 인식 없이 말 조각만 자른다(기본 whisper 엔진이 쓴다). 그 밖에는 macOS 26+에서 SpeechAnalyzer/SpeechTranscriber(한국어 지원 시), 아니면
+// 엔진: --engine vad면 인식 없이 말 조각만 자른다(Apple 말고 모든 엔진이 쓴다). 그 밖에는 macOS 26+에서 SpeechAnalyzer/SpeechTranscriber(한국어 지원 시), 아니면
 // SFSpeechRecognizer(requiresOnDeviceRecognition = true). 클라우드 인식은 쓰지 않는다.
 //
 // 권한: IDE(Electron)가 터미널이나 다른 앱에서 실행되면 TCC가 권한을 그 앱에 묻는다.
@@ -354,7 +354,7 @@ final class Segmenter {
   let silenceFrames: Int
   let maxFrames: Int
   let preRoll = 17  // 510ms (말 시작을 늦게 잡아도 앞 음절이 잘리지 않게)
-  let minVoicedFrames = 12  // 360ms
+  let minVoicedFrames = 4  // 120ms. "네" 한마디는 유성음이 270ms 안팎이다. 360ms보다 짧은 것은 main이 말소리인지 한 번 더 본다 (voice/speech-check.ts)
   let outDir: URL
   var pending: [Float] = []
   var history: [[Float]] = []  // 말 시작 전 프레임 (pre-roll)
@@ -438,7 +438,7 @@ final class Segmenter {
     let samples = seg
     seg = []
     emit(["type": "vad", "speaking": false])
-    // 유성음이 0.36초 미만이거나 조각의 15% 미만이면 말이 아닌 소음으로 보고 버린다
+    // 유성음이 0.12초 미만이거나 조각의 15% 미만이면 말이 아닌 소음으로 보고 버린다
     let voicedRatio = Float(speechFrames) / Float(max(segFrames, 1))
     if speechFrames < minVoicedFrames || voicedRatio < 0.15 {
       emit(["type": "dropped", "ms": samples.count * 1000 / rate, "voicedMs": speechFrames * 30])
@@ -448,7 +448,7 @@ final class Segmenter {
     let url = outDir.appendingPathComponent(String(format: "seg-%04d.wav", count))
     do {
       try writeWav(samples, to: url, rate: rate)
-      emit(["type": "segment", "path": url.path, "ms": samples.count * 1000 / rate, "at": Int(Date().timeIntervalSince1970 * 1000)])
+      emit(["type": "segment", "path": url.path, "ms": samples.count * 1000 / rate, "voicedMs": speechFrames * 30, "at": Int(Date().timeIntervalSince1970 * 1000)])
     } catch {
       emit(["type": "error", "code": "failed", "message": "조각 파일을 쓰지 못했습니다: \(error.localizedDescription)"])
     }

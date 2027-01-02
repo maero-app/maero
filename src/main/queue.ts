@@ -10,8 +10,8 @@ export class MessageQueue {
     return (this.q.get(chatId) ?? []).map((i) => ({ ...i }))
   }
 
-  add(chatId: string, text: string, attachments: AttachmentRef[], mode?: ChatMode, source?: MessageSource, id: string = randomUUID()): QueueItem {
-    const item: QueueItem = { id, text, attachments, ...(mode ? { mode } : {}), ...(source ? { source } : {}) }
+  add(chatId: string, text: string, attachments: AttachmentRef[], mode?: ChatMode, source?: MessageSource, id: string = randomUUID(), by?: string[]): QueueItem {
+    const item: QueueItem = { id, text, attachments, ...(mode ? { mode } : {}), ...(source ? { source } : {}), ...(by?.length ? { by } : {}) }
     this.q.set(chatId, [...(this.q.get(chatId) ?? []), item])
     return item
   }

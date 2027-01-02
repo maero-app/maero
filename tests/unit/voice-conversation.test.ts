@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildFrontMessage, buildSessionHandoff, FRONT_SYSTEM, FrontParser, guardRoute, isMicCheck, isStopCommand, isWorkTalk, MIC_CHECK_SAY, planFor, preRoute, TASK_SAY } from '../../src/main/voice/conversation/route'
+import { buildFrontMessage, buildHandsFreeHandoff, buildSessionHandoff, FRONT_SYSTEM, FrontParser, guardRoute, isExplicitAct, isMicCheck, isStopCommand, isWorkTalk, MIC_CHECK_SAY, needsSession, planFor, preRoute, TASK_SAY } from '../../src/main/voice/conversation/route'
 import { VoiceHistory } from '../../src/main/voice/conversation/history'
-import { ConversationService, type SessionPort } from '../../src/main/voice/conversation/service'
+import { ConversationService, type HandsFreePort, type SessionPort } from '../../src/main/voice/conversation/service'
 import { pickSession } from '../../src/main/voice/conversation/ide-ports'
-import { isVoiceModelName, voiceMacOk, DEFAULT_VOICE_FRONT_MODEL, DEFAULT_VOICE_HOTKEY, hotkeyLabel, isHotkeyAccelerator, matchesHotkey, parseHotkey } from '../../src/shared/voice'
+import { HANDS_FREE_OFF_SAY, isVoiceModelName, voiceMacOk, DEFAULT_VOICE_EXEC_MODEL, DEFAULT_VOICE_FRONT_MODEL, DEFAULT_VOICE_HOTKEY, hotkeyLabel, isHotkeyAccelerator, matchesHotkey, parseHotkey } from '../../src/shared/voice'
 import { GlobalHotkey, type ShortcutRegistry } from '../../src/main/voice/hotkey'
 import type { ConvEvent, ConvState } from '../../src/shared/types'
 import { endedView } from '../../src/renderer/src/lib/conversation'
@@ -24,7 +24,7 @@ function parse(text: string, chunk = 3) {
   return { route, routes, said, understood: p.understood }
 }
 
-test('앞단 해석: chat/task를 나누고 S 줄만 흘린다', () => {
+test('앞단 해석: chat/task/act를 나누고 S 줄만 흘린다', () => {
   const a = parse('R: chat\nS: 안녕하세요, 반가워요.\nU: 인사')
   assert.equal(a.route, 'chat')
   assert.equal(a.said, '안녕하세요, 반가워요.')
@@ -33,8 +33,7 @@ test('앞단 해석: chat/task를 나누고 S 줄만 흘린다', () => {
   const b = parse('R: task\nS: 네, 세션에 물어볼게요.\nU: README 요약 요청', 1)
   assert.equal(b.route, 'task')
   assert.equal(b.said, '네, 세션에 물어볼게요.')
-  // 맥 조작을 따로 고르는 길은 없다: 모르는 길처럼 세션에 넘긴다
-  assert.equal(parse('R: act\nS: 네, 열게요.\nU: 메모 앱 열기').route, 'task')
+  assert.equal(parse('R: act\nS: 네, 열게요.\nU: 메모 앱 열기').route, 'act')
   // 형식을 어기면 전체를 S로, 길은 chat
   const c = parse('그냥 대답만 했어요.')
   assert.equal(c.route, 'chat')
@@ -43,19 +42,26 @@ test('앞단 해석: chat/task를 나누고 S 줄만 흘린다', () => {
   assert.equal(parse('R: 모르겠음\nS: 네.\nU: x').route, 'task')
 })
 
-test('계획: 대화는 앞단이 답하고 나머지는 모두 세션', () => {
-  assert.deepEqual(planFor('chat'), { kind: 'speak' })
-  assert.deepEqual(planFor('task'), { kind: 'session' })
+test('계획: 대화·세션·조작, 핸즈프리가 꺼져 있으면 조작은 실행하지 않는다', () => {
+  assert.deepEqual(planFor('chat', false), { kind: 'speak' })
+  assert.deepEqual(planFor('task', true), { kind: 'session' })
+  assert.deepEqual(planFor('act', true), { kind: 'hands-free' })
+  assert.deepEqual(planFor('act', false), { kind: 'blocked', reason: 'hands-free-off' })
 })
 
-test('모델 없이: "멈춰"와 마이크 확인만. 맥 앱을 열라는 말도 앞단을 거쳐 세션에 간다', () => {
+test('모델 없이: "멈춰"·마이크 확인·단순 명령. 핸즈프리가 꺼져 있으면 단순 명령도 거부', () => {
   for (const s of ['멈춰', '멈춰.', '그만해', '중지해 줘', '스톱!']) assert.equal(isStopCommand(s), true, s)
   for (const s of ['멈춰 있는 창 닫아줘', '그만 좀 하고 메모 열어줘']) assert.equal(isStopCommand(s), false, s)
-  assert.equal(preRoute('멈춰')?.plan.kind, 'stop')
-  for (const s of ['사파리에서 네이버 열어줘.', '터미널 열어줘', '볼륨 30으로 맞춰줘', '핸즈프리 켜 줘', '다른 목소리로 바꿔 줘', 'README 요약해 줘']) assert.equal(preRoute(s), null, s)
+  assert.equal(preRoute('멈춰', false)?.plan.kind, 'stop')
+  for (const s of ['사파리에서 네이버 열어줘.', '볼륨 30으로 맞춰줘', '다운로드 폴더 열어 줘']) {
+    assert.deepEqual(preRoute(s, false), { plan: { kind: 'blocked', reason: 'hands-free-off' }, say: HANDS_FREE_OFF_SAY }, s)
+    assert.equal(preRoute(s, true)?.plan.kind, 'simple', s)
+  }
+  assert.equal(preRoute('사파리에서 네이버 열어줘.', true)?.say, '네, 사파리에서 네이버 열게요.')
+  for (const s of ['README 요약해 줘', '다른 목소리로 바꿔 줘']) assert.equal(preRoute(s, true), null, s)
   for (const s of ['들려 들려.', '들려?', '내 말 잘 들려?', '제 말 들리세요?', '여보세요 여보세요', '마이크 테스트', '아 아 마이크 테스트']) {
     assert.equal(isMicCheck(s), true, s)
-    assert.deepEqual(preRoute(s), { plan: { kind: 'speak' }, say: MIC_CHECK_SAY })
+    for (const on of [false, true]) assert.deepEqual(preRoute(s, on), { plan: { kind: 'speak' }, say: MIC_CHECK_SAY })
   }
   for (const s of ['들려오는 소리 녹음해 줘', '테스트 전부 돌려서 결과 알려줘', '뭐로 바꾸지?']) assert.equal(isMicCheck(s), false, s)
 })
@@ -108,6 +114,8 @@ test('넘기는 글: ASR 원문을 그대로 기준으로 넣고 앞단 해석�
   assert.ok(h.includes('앞단 해석(참고만): README 설치 방법 요약'))
   assert.ok(h.includes('원문과 앞단 해석이 다르면 원문을 따른다'))
   assert.ok(h.includes('- [10:00:00] 사용자: "안녕" → chat'))
+  const act = buildHandsFreeHandoff({ asr: '메모 열어서 장보기 적어줘', understood: '메모 작성', said: '네', history: [] })
+  assert.ok(act.includes('사용자 원문(음성 인식 결과 그대로): "메모 열어서 장보기 적어줘"'))
   assert.equal(buildFrontMessage('안녕', [], true), '[사용자 말] [정정] 안녕')
 })
 
@@ -132,6 +140,7 @@ test('세션 고르기와 모델 설정 값 검사', () => {
   assert.deepEqual(pickSession(list, 'w'), { id: 'o', title: '오케' }) // 작업자는 넘길 대상이 아니다
   assert.equal(pickSession([], null), null)
   assert.equal(isVoiceModelName(DEFAULT_VOICE_FRONT_MODEL), true)
+  assert.equal(isVoiceModelName(DEFAULT_VOICE_EXEC_MODEL), true)
   assert.equal(isVoiceModelName('claude-haiku-4-5-20251001 --tools x'), false)
   assert.equal(isVoiceModelName('--model'), false)
   assert.equal(DEFAULT_VOICE_FRONT_MODEL, 'claude-opus-5-6')
@@ -141,6 +150,18 @@ test('세션 고르기와 모델 설정 값 검사', () => {
 
 // ── 서비스 전체 경로 (무음: 가짜 오디오 헬퍼·가짜 claude, 소리·네트워크 없음) ──
 
+test('라우팅 회귀: 묻는 말·확인 말·잇는 말은 조작이 아니고, 분명히 시킨 말만 조작이다', () => {
+  for (const s of ['뭐로 바꾸지?', '뭐로 바꾸지', '그럼 어떻게 해?', '옵션 스페이스 어때?', '설정 바꿔야 하나?', '열어 볼까?', '응 좋아', '단축키를 좀 바꿨으면 하는데.', '지금 재시작했으니까 확인해봐.', '그거 어떻게 됐어?', '아까 그거 다시 확인해 줘', '대화 모드 단축키 바꿔 줘', '작업자 하나 더 띄워 줘', '세션 확인해 줘', '핸즈프리로 통화하는 법 알려 줘'])
+    assert.equal(guardRoute('act', s), 'task', s)
+  for (const s of ['메모 앱에 장보기 목록 적어줘', '시스템 설정에서 키보드 단축키 바꿔 줘', '지금 화면에 뭐가 있는지 봐 줘', '다크 모드로 바꿔 줘', '이 버튼 눌러', '크롬 열어 줄래?', '사파리에서 방금 연 탭 닫아 줘'])
+    assert.equal(guardRoute('act', s), 'act', s)
+  assert.equal(isExplicitAct('볼륨 좀 올려 줄 수 있어?'), true)
+  assert.equal(needsSession('메모 앱 열어줘'), false)
+  // 세션이 일하는 중이면 맥 앱·화면을 가리킬 때만 조작이다
+  assert.equal(guardRoute('act', '저장해 줘', { running: true }), 'task')
+  assert.equal(guardRoute('act', '메모 앱 열어서 적어 줘', { running: true }), 'act')
+})
+
 test('라우팅 회귀: 앱·작업·앞 대화 이야기는 잡담이 아니라 세션', () => {
   for (const s of ['내가 지금 이 대화 모드 썼는데 써봤는데 지금 요게 뭐로 지금 바뀐 거지 유나에서.', '지금 대화 모드로 하고 있다니까?', '작업자 모드에서 쓰고 싶은데 작업자 모드에서도 쓸 수 있나?', '로컬 이미지 생성 진행 어떻게 됐어?', '단축키 뭐로 돼 있어?'])
     assert.equal(guardRoute('chat', s), 'task', s)
@@ -149,12 +170,11 @@ test('라우팅 회귀: 앱·작업·앞 대화 이야기는 잡담이 아니라
     assert.equal(guardRoute('chat', s), 'chat', s)
   assert.equal(guardRoute('task', '뭐로 바꾸지?'), 'task')
   assert.equal(isWorkTalk('안녕'), false)
-  // 앞단 프롬프트: 앱 이야기와 맥 조작은 task, chat에서 되묻지 않는다. 없는 기능을 말하지 않는다
+  // 앞단 프롬프트: 앱 이야기는 task, 맥 조작은 분명한 지시만 act, chat에서 되묻지 않는다
   assert.match(FRONT_SYSTEM, /이 앱 자체/)
-  assert.match(FRONT_SYSTEM, /맥 앱이나 화면을 조작하라는 요청.*task/)
+  assert.match(FRONT_SYSTEM, /- act: .*분명히 시킨 요청만/)
   assert.match(FRONT_SYSTEM, /되묻지 않는다/)
   assert.match(FRONT_SYSTEM, /되풀이하지 않는다/)
-  assert.doesNotMatch(FRONT_SYSTEM, /핸즈프리|스카이/)
 })
 
 /** 가짜 rvaudio: 32ms마다 프레임, inject면 0.6초 동안 '말' 프레임(값 0.9) */
@@ -195,7 +215,8 @@ rl.on('line', (l) => {
   if (!text.includes('연결 확인')) {
     if (!front) reply = '세션이 설치 방법을 세 단계로 정리했어요.'
     else if (text.includes('안녕')) reply = 'R: chat\\nS: 안녕하세요, 무엇을 도와드릴까요?\\nU: 인사'
-    else if (text.includes('메모')) reply = 'R: task\\nS: 네, 세션에 물어볼게요.\\nU: 메모 앱 조작'
+    else if (text.includes('메모')) reply = 'R: act\\nS: 네, 메모를 열게요.\\nU: 메모 앱 조작'
+    else if (text.includes('바꾸지')) reply = 'R: act\\nS: 네, 바꿀게요.\\nU: 단축키 바꾸기'
     else if (text.includes('대화 모드')) reply = 'R: chat\\nS: 어떤 모드를 쓰고 계신지 말씀해 주시면 더 잘 도와드릴 수 있어요.\\nU: 모드가 바뀐 것 같음'
     else reply = 'R: task\\nS: 네, 세션에 물어볼게요.\\nU: 설치 방법 정리 요청'
   }
@@ -225,13 +246,16 @@ async function until(cond: () => boolean, ms = 8000) {
   }
 }
 
-test('서비스: 대화·세션 넘기기(원문 그대로)·요약 읽기·멈춰', async () => {
+test('서비스: 대화·세션 넘기기(원문 그대로)·요약 읽기·핸즈프리 꺼짐 거부·켜짐 실행·멈춰', async () => {
   const { dir, claude } = fakeBins()
   const asrQueue: string[] = []
   const events: ConvEvent[] = []
   debugEvents = events
   const sent: { id: string; text: string }[] = []
   const interrupted: string[] = []
+  const acts: string[] = []
+  let holdAct = false
+  let actStopped = 0
   let sessionDone: ((full: string) => void) | null = null
   const cbs: Parameters<SessionPort['send']>[2][] = []
   const session: SessionPort = {
@@ -244,6 +268,13 @@ test('서비스: 대화·세션 넘기기(원문 그대로)·요약 읽기·멈�
     },
     interrupt: (id) => interrupted.push(id)
   }
+  const handsFree: HandsFreePort = {
+    run(handoff, cb) {
+      acts.push(handoff)
+      if (!holdAct) setTimeout(() => cb.done('메모 앱을 열었어요.', true), 20)
+      return { interrupt: () => void actStopped++ }
+    }
+  }
   const svc = new ConversationService({
     emit: (ev) => events.push(ev),
     paths: { helperDir: dir, vadModel: '' },
@@ -251,6 +282,8 @@ test('서비스: 대화·세션 넘기기(원문 그대로)·요약 읽기·멈�
     claudeEnv: () => ({ PATH: process.env.PATH ?? '' }),
     models: () => ({ front: 'fake-front' }),
     session,
+    handsFree,
+    simpleDryRun: true,
     log: () => {},
     tts: fakeTts(),
     makeRecognizer: () => ({ start: async () => {}, transcribe: async () => asrQueue.shift() ?? '', stop: () => {} }),
@@ -286,19 +319,78 @@ test('서비스: 대화·세션 넘기기(원문 그대로)·요약 읽기·멈�
     assert.equal(results()[0].summary, '세션이 설치 방법을 세 단계로 정리했어요.')
     assert.equal(svc.state().running, 0)
 
-    // 3) 맥 앱을 다루라는 말도 세션에 원문 그대로 간다 (세션의 도구와 승인 규칙을 따른다)
+    // 3) 핸즈프리 꺼짐: 조작 요청도 단순 명령도 켜는 방법만 말하고 실행하지 않는다
+    assert.equal(svc.state().handsFree, false, '늘 꺼진 채 시작한다')
     asrQueue.push('메모 앱에 장보기 목록 적어줘')
     svc.inject('u3', '/dev/null')
+    await until(() => spoken().length >= 3)
+    asrQueue.push('계산기 열어줘')
+    svc.inject('u4', '/dev/null')
+    await until(() => spoken().length >= 4)
+    for (const i of [2, 3]) {
+      assert.equal(spoken()[i].route, 'blocked')
+      assert.equal(spoken()[i].text, HANDS_FREE_OFF_SAY)
+    }
+    await wait(100)
+    assert.equal(acts.length, 0)
+    assert.equal(results().length, 1)
+
+    // 3-1) 앞단이 묻는 말을 act로 골라도 꺼짐 안내로 막지 않고 세션에 넘긴다
+    asrQueue.push('뭐로 바꾸지?')
+    svc.inject('u4b', '/dev/null')
     await until(() => sent.length === 2)
-    assert.equal(spoken()[2].route, 'task')
-    assert.ok(sent[1].text.includes('"메모 앱에 장보기 목록 적어줘"'))
-    sessionDone!('메모 앱을 열고 적었어요.')
+    assert.equal(spoken()[4].text, TASK_SAY)
+    sessionDone!('단축키 후보를 정리했어요.')
     await until(() => results().length >= 2)
     // 마이크 확인: 모델 없이 "잘 들려요"
     asrQueue.push('들려 들려.')
-    svc.inject('u4', '/dev/null')
-    await until(() => spoken().length >= 4)
-    assert.equal(spoken()[3].text, MIC_CHECK_SAY)
+    svc.inject('u4c', '/dev/null')
+    await until(() => spoken().length >= 6)
+    assert.equal(spoken()[5].text, MIC_CHECK_SAY)
+
+    // 4) 말로 켜면 단순 명령은 바로(dry-run), 그 밖은 실행 담당에 원문 그대로
+    asrQueue.push('핸즈프리 켜 줘')
+    svc.inject('m1', '/dev/null')
+    await until(() => svc.state().handsFree)
+    assert.match(spoken().at(-1)!.text, /핸즈프리를 켰어요/)
+    const simple: { res: { ok: boolean; argv: string[][] } }[] = []
+    svc.on('simple-done', (x) => simple.push(x))
+    asrQueue.push('계산기 열어줘')
+    svc.inject('u5', '/dev/null')
+    await until(() => simple.length === 1)
+    assert.deepEqual(simple[0].res.argv, [['open', '-a', 'Calculator']])
+    assert.equal(spoken().at(-1)!.text, '네, 계산기 열게요.')
+    asrQueue.push('메모 앱에 장보기 목록 적어줘')
+    svc.inject('u6', '/dev/null')
+    await until(() => results().length >= 3)
+    assert.equal(acts.length, 1)
+    assert.ok(acts[0].includes('"메모 앱에 장보기 목록 적어줘"'))
+    assert.equal(results()[2].source, 'hands-free')
+    assert.equal(results()[2].full, '메모 앱을 열었어요.')
+    // 삭제 요청도 코드가 판단해 막지 않는다. 승인 규칙은 실행 담당에게 가는 글이 정한다
+    asrQueue.push('메모 앱에서 어제 메모 삭제해줘')
+    svc.inject('u7', '/dev/null')
+    await until(() => results().length >= 4)
+    assert.equal(acts.length, 2)
+
+    // 5) "멈춰"는 조작 중인 일을 끊고, 끄면 남은 조작도 멈춘다
+    holdAct = true
+    asrQueue.push('메모 앱에 우유 적어줘')
+    svc.inject('h1', '/dev/null')
+    await until(() => acts.length === 3 && svc.state().running === 1)
+    asrQueue.push('멈춰')
+    svc.inject('h2', '/dev/null')
+    await until(() => actStopped === 1)
+    assert.equal(svc.state().running, 0)
+    asrQueue.push('메모 앱에 두부 적어줘')
+    svc.inject('h3', '/dev/null')
+    await until(() => acts.length === 4 && svc.state().running === 1)
+    asrQueue.push('핸즈프리 꺼 줘')
+    svc.inject('m2', '/dev/null')
+    await until(() => !svc.state().handsFree)
+    assert.equal(actStopped, 2)
+    assert.equal(svc.state().running, 0)
+    assert.equal(sent.length, 2, '켜고 끄는 말은 세션에 가지 않는다')
 
     // 6) 멈춰: 진행 중인 세션 일을 중단한다
     asrQueue.push('테스트 전부 돌려서 결과 알려줘')
@@ -348,6 +440,7 @@ test('대화 모드 끄기: 세션 작업은 끊지 않고 계속, 답은 기록
   debugEvents = events
   const sent: string[] = []
   const interrupted: string[] = []
+  let actStopped = 0
   let sessionDone: ((full: string) => void) | null = null
   const session: SessionPort = {
     resolve: () => ({ id: 'orch-1', title: '오케스트레이터' }),
@@ -358,6 +451,7 @@ test('대화 모드 끄기: 세션 작업은 끊지 않고 계속, 답은 기록
     },
     interrupt: (id) => interrupted.push(id)
   }
+  const handsFree: HandsFreePort = { run: () => ({ interrupt: () => void actStopped++ }) }
   const mk = () =>
     new ConversationService({
       emit: (ev) => events.push(ev),
@@ -366,6 +460,8 @@ test('대화 모드 끄기: 세션 작업은 끊지 않고 계속, 답은 기록
       claudeEnv: () => ({ PATH: process.env.PATH ?? '' }),
       models: () => ({ front: 'fake-front' }),
       session,
+      handsFree,
+      simpleDryRun: true,
       log: () => {},
       tts: fakeTts(),
       makeRecognizer: () => ({ start: async () => {}, transcribe: async () => asrQueue.shift() ?? '', stop: () => {} }),
@@ -376,14 +472,18 @@ test('대화 모드 끄기: 세션 작업은 끊지 않고 계속, 답은 기록
   const lastState = () => events.filter((e): e is Extract<ConvEvent, { type: 'state' }> => e.type === 'state').at(-1)!.state
   try {
     await svc.start({ mic: false, mute: true, engine: { tailMs: 200, specMs: 100, draftMs: 0, opener: false } })
+    svc.setHandsFree(true)
     asrQueue.push('리드미 설치 방법 정리해 줘')
     svc.inject('a1', '/dev/null')
     await until(() => sent.length === 1)
-    await until(() => svc.state().running === 1)
+    asrQueue.push('메모 앱에 장보기 목록 적어줘')
+    svc.inject('a2', '/dev/null')
+    await until(() => svc.state().running === 2)
 
-    // 사용자가 끈다: 세션 턴은 interrupt하지 않는다
+    // 사용자가 끈다: 세션 턴은 interrupt하지 않고, 맥 조작은 멈춘다
     svc.stop()
     assert.deepEqual(interrupted, [])
+    assert.equal(actStopped, 1)
     const st = svc.state()
     assert.equal(st.phase, 'off')
     assert.equal(st.running, 1)
@@ -410,7 +510,7 @@ test('대화 모드 끄기: 세션 작업은 끊지 않고 계속, 답은 기록
 })
 
 test('종료 표시: 사용자가 끔은 중립·시각, 오류·마이크 끊김·시간 초과는 이유와 다시 켜기, 남은 세션 작업 안내', () => {
-  const base: ConvState = { phase: 'off', targetChatId: null, running: 0 }
+  const base: ConvState = { phase: 'off', handsFree: false, targetChatId: null, running: 0 }
   const at = new Date(2026, 11, 20, 19, 47).getTime()
   assert.equal(endedView(base), null) // 앱을 켠 직후(꺼진 기록 없음)는 띠를 보이지 않는다
   assert.equal(endedView({ ...base, phase: 'listening', ended: { reason: 'user', at, continuing: 0 } }), null)
@@ -450,6 +550,7 @@ test('서비스 안전망: 앞단이 앱 이야기를 chat으로 골라도 세�
       },
       interrupt: () => {}
     },
+    handsFree: null,
     log: () => {},
     tts: () => ({ supertonic: null, missing: '음성 모델을 아직 내려받지 않았습니다' }),
     makeRecognizer: () => ({ start: async () => {}, transcribe: async () => asrQueue.shift() ?? '', stop: () => {} }),

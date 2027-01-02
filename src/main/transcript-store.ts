@@ -4,7 +4,7 @@ import { canWrite } from './write-guard'
 import { logText, sanitizeRef } from './chat-log'
 import { isRecordId } from './session-store'
 import { messageSource } from '@shared/message-source'
-import type { AttachmentRef, ChatEvent, MessageSource } from '@shared/types'
+import type { AttachmentRef, ChatEvent, ChatMark, MessageSource } from '@shared/types'
 
 // 오케스트레이션(지휘자·작업자) 대화 본문. 재시작 뒤 폰·PC에 지난 대화를 다시 보여 주는 데만 쓴다 (모델에는 보내지 않는다).
 // 데이터 폴더의 transcripts/<기록 id>/ 아래에 대화 하나당
@@ -41,6 +41,8 @@ export type TranscriptLine =
   | { t: 'end'; at: number }
   /** 여기서 끊겼다 (가져온 기록, 또는 끊긴 뒤 다시 연 자리) */
   | { t: 'cut'; at: number }
+  /** 새로 시작·요약한 자리 */
+  | { t: 'mark'; at: number; kind: ChatMark; text: string }
 
 const NAME_RE = /^(main|w-[0-9a-f-]{36})$/i
 export const workerTranscript = (firstId: string): string => `w-${firstId}`
@@ -50,7 +52,7 @@ function parseLine(l: string): TranscriptLine | null {
   try {
     const o = JSON.parse(l) as TranscriptLine
     if (!o || typeof o !== 'object') return null
-    if ((o.t === 'u' || o.t === 'a') && typeof o.text !== 'string') return null
+    if ((o.t === 'u' || o.t === 'a' || o.t === 'mark') && typeof o.text !== 'string') return null
     return o
   } catch {
     return null // 쓰다 끊긴 줄
@@ -63,7 +65,8 @@ export function transcriptEvents(lines: Iterable<TranscriptLine>, max: number): 
   let running = false
   let lastKey = ''
   const cut = (): void => {
-    if (out.length && !(out[out.length - 1].type === 'notice')) out.push({ type: 'notice', text: CUT_NOTICE })
+    const last = out[out.length - 1]
+    if (last && !(last.type === 'notice' && !last.mark)) out.push({ type: 'notice', text: CUT_NOTICE })
     running = false
     lastKey = ''
   }
@@ -73,6 +76,10 @@ export function transcriptEvents(lines: Iterable<TranscriptLine>, max: number): 
       running = true
     } else if (o.t === 'end') running = false
     else if (o.t === 'cut') cut()
+    else if (o.t === 'mark') {
+      out.push({ type: 'notice', text: o.text, mark: o.kind === 'clear' ? 'clear' : 'compact', ...(o.at ? { at: o.at } : {}) })
+      lastKey = ''
+    }
     else if (o.t === 'u') {
       const atts = (Array.isArray(o.atts) ? o.atts : []).map(sanitizeRef).filter((a): a is AttachmentRef => !!a)
       const source = messageSource({ text: o.text, source: o.src })
@@ -212,6 +219,10 @@ export class TranscriptLog {
       if (!this.partTimer) this.partTimer = setTimeout(() => this.flushPart(), PART_DELAY_MS)
       this.partTimer.unref?.()
       return
+    }
+    if (ev.type === 'notice' && ev.mark) {
+      this.settle()
+      return this.line({ t: 'mark', at: ev.at ?? Date.now(), kind: ev.mark, text: ev.text })
     }
     const text = ev.type === 'user' || ev.type === 'text' ? logText(ev.text) : ''
     if (ev.type === 'user') {

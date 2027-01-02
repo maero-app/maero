@@ -71,8 +71,8 @@ export function ToolCard({ item, defaultOpen = false }: { item: ToolItem; defaul
       >
         {sub ? <span className="size-3.5 shrink-0" /> : <ChevronRight size={14} strokeWidth={1.5} className={cn('shrink-0 text-fg-faint transition-transform duration-150', open && 'rotate-90')} />}
         <StatusBadge status={item.status === 'running' ? 'running' : item.status === 'failed' ? 'failed' : 'done'} label={false} className="[&_svg]:animate-none" />
-        <span className="shrink-0 font-mono text-sm text-fg">{shortToolName(item.name)}</span>
-        <span className="min-w-0 truncate font-mono text-sm text-fg-faint">{summary}</span>
+        <span className="min-w-0 truncate font-mono text-sm text-fg">{shortToolName(item.name)}</span>
+        <span className="min-w-0 shrink-[9999] truncate font-mono text-sm text-fg-faint">{summary}</span>
       </button>
       {open && (
         <div className="space-y-2 px-2 pt-1 pb-2">
@@ -99,6 +99,7 @@ export function ToolGroup({ id, tools, open, onToggle, permissionPending }: Grou
   const s = summarizeTools(tools, permissionPending)
   const cur = s.current
   const body = `${id}:body`
+  const summary = tw(summaryText({ ...s, failed: 0 }))
   return (
     <div className={cn('rounded-md border', s.waiting ? 'border-warning/60 bg-warning/10' : s.failed ? 'border-danger/40' : 'border-line-subtle', open && !s.waiting && 'bg-panel')}>
       <button
@@ -115,9 +116,10 @@ export function ToolGroup({ id, tools, open, onToggle, permissionPending }: Grou
         ) : (
           <Wrench size={14} strokeWidth={1.5} className="shrink-0 text-fg-faint" />
         )}
-        <span className={cn('shrink-0 text-sm', s.failed > 0 ? 'text-fg' : 'text-fg-muted')}>
-          {tw(summaryText({ ...s, failed: 0 }))}
-          {s.failed > 0 && <span className="font-medium text-danger">{tr('failed', { failed: s.failed })}</span>}
+        {/* 창이 좁으면 현재 명령, 요약 순으로 줄인다. 실패와 승인 표시는 줄이지 않는다 */}
+        <span className={cn('flex min-w-0 text-sm', s.failed > 0 ? 'text-fg' : 'text-fg-muted')} title={summary}>
+          <span className="min-w-0 truncate">{summary}</span>
+          {s.failed > 0 && <span className="shrink-0 font-medium whitespace-pre text-danger">{tr('failed', { failed: s.failed })}</span>}
         </span>
         {s.waiting && (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-sm bg-warning/20 px-1.5 text-xs font-medium text-warning">
@@ -125,7 +127,7 @@ export function ToolGroup({ id, tools, open, onToggle, permissionPending }: Grou
           </span>
         )}
         {cur && (
-          <span className="min-w-0 truncate font-mono text-sm text-fg-faint" title={toolSummary(cur.input, 400)}>
+          <span className="min-w-0 shrink-[9999] truncate font-mono text-sm text-fg-faint" title={toolSummary(cur.input, 400)}>
             {shortToolName(cur.name)} {toolSummary(cur.input, 120)}
           </span>
         )}

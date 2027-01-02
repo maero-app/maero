@@ -33,7 +33,7 @@ function app(o: { chats?: Any[]; logs?: Any[]; saved?: Record<string, string>; s
     document: { activeElement: null, addEventListener: (t: string, f: (e: Any) => void) => (on[t] ??= []).push(f) }, window: {},
     fetch: async () => { calls.push(['pending']); return { ok: true, json: async () => o.pending ?? null } },
     peerRoom: async (t: string) => { calls.push(['peerRoom', t]); if (!o.rooms?.[t]) throw new Error('없음'); st.chats.push({ id: o.rooms[t], role: 'chat', thread: t }); return o.rooms[t] },
-    history: { pushState: (s: Any) => pushed.push(s) }, sessionStorage: box(o.session ?? {}), localStorage: box(store), setBig: nop, setTimeout: nop, clearTimeout: nop,
+    history: { pushState: (s: Any) => pushed.push(s) }, sessionStorage: box(o.session ?? {}), localStorage: box(store), slash: null, setBig: nop, setTimeout: nop, clearTimeout: nop,
     rpc: (m: string, a: Any[]) => { calls.push([m, ...(a ?? [])]); return Promise.resolve([]) },
     showTab: (t: string) => { st.tab = t; tabs.push(t) }, toast: (t: string) => toasts.push(t), refreshAll: () => calls.push(['refreshAll']), connect: () => calls.push(['connect']),
     noteTap: nop, goBack: () => { st.sel = null }, chatInfo: () => st.chats.find((c: Any) => c.id === st.sel), WIN: 60, updateHead: nop, renderMsgs: nop, renderStrip: nop, renderList: nop, renderChats: nop, growInput: nop, updateSend: nop, applyEvent: nop, closeMore: nop, closeModelSheet: nop, closeQueueSheet: nop

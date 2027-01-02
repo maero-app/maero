@@ -13,7 +13,7 @@ export function ProgressLine({ activity, className, onResize, ref }: { activity:
     <div ref={ref} data-progress={activity.kind} className={cn('text-sm text-fg-muted', className)}>
       <div className="flex items-center gap-2">
         <LoaderCircle size={14} strokeWidth={1.5} className="shrink-0 animate-spin text-accent" aria-hidden />
-        <span className="shrink-0 font-medium text-accent">{p.label}</span>
+        <span className={cn('font-medium text-accent', activity.kind === 'compacting' ? 'min-w-0 truncate' : 'shrink-0')}>{p.label}</span>
         {p.detail && <span className="min-w-0 truncate font-mono text-fg-faint">{p.detail}</span>}
         <span className="shrink-0 tabular-nums">{p.time}</span>
       </div>

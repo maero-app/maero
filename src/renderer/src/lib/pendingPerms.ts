@@ -17,13 +17,20 @@ function set(next: PendingPerms): void {
   for (const s of subs) s()
 }
 
-function start(): void {
-  if (started) return
-  started = true
+/** 메인의 목록에 맞춘다 */
+function load(): void {
   void window.api.permissions.pending().then((l) => {
     const rest = state.reqs.filter((c) => !l.some((x) => x.id === c.id))
     set({ reqs: [...l, ...rest], hidden: state.hidden })
   })
+}
+
+function start(): void {
+  if (started) return
+  started = true
+  load()
+  // 누른 허용이 막혔으면(AI가 화면을 조작하는 중) 치운 카드를 되돌린다
+  window.api.guard.onRefused((what) => what === 'perm:respond' && load())
   window.api.permissions.onRequest((r) => {
     if (state.reqs.some((c) => c.id === r.id)) return
     set({ reqs: [...state.reqs, r], hidden: false })

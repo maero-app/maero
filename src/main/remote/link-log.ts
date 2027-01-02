@@ -68,6 +68,8 @@ export type LinkEvent =
   /** why: phone(폰이나 망이 끊음) / dead(핑에 오래 답이 없어 맥이 정리) / full(자리가 모자라 답 없는 연결을 정리) / mac(끄기·해지) */
   | { ev: 'close'; c: number; why: 'phone' | 'dead' | 'full' | 'mac'; code: number; secs: number; front: boolean | null; missed: number }
   | ({ ev: 'phone'; c: number } & LinkReport)
+  /** 이 맥이 다른 맥에 붙은 상태 (logs/mac-link.jsonl). mac은 이 맥에서 붙인 번호다 */
+  | { ev: 'mac'; mac: string; state: string; issue?: string }
 
 const MAX_LINES = 120
 const WINDOW_MS = 10 * 60_000

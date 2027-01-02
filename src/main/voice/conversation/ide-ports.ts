@@ -1,11 +1,12 @@
 /**
- * 음성 대화를 앱에 잇는 부분: 활성 세션(ChatManager)·claude 환경.
+ * 음성 대화를 앱에 잇는 부분: 활성 세션(ChatManager)·핸즈프리 호출 검사·claude 환경.
  * service.ts는 이 Port들만 알고, 테스트·벤치는 가짜 Port로 같은 경로를 돈다.
  */
 import { randomUUID } from 'node:crypto'
 import type { ChatManager } from '../../chat'
 import { baseEnv } from '../../env'
 import { listProfiles, profileDir } from '../../profiles'
+import { callApps, checkHandsFreeCall } from './hands-free'
 import { readProgress } from './progress'
 import type { SessionPort } from './service'
 
@@ -113,5 +114,21 @@ export function chatSessionPort(chats: ChatManager, o: { /** 이 대화의 승�
     interrupt(id) {
       void chats.get(id)?.interrupt()
     }
+  }
+}
+
+export type HandsFreeGuard = (method: string, args: Record<string, unknown>, idle?: boolean) => Promise<string | null>
+
+/** Orchestrator가 핸즈프리의 computer_* 호출마다 부르는 검사. 시킨 일이 없거나 금지한 앱이면 거부 이유를 돌려준다. resolve는 앱 이름을 실제 번들 ID로 푼다.
+ *  idle(말하는 동안의 미리 읽기)은 읽기 두 가지만 된다. stale은 미리 읽은 화면이 바뀌었을 때의 거부 이유 */
+export function makeHandsFreeGuard(o: { acting(): boolean; resolve(app: string): Promise<string[]>; stale?(tool: string, args: Record<string, unknown>, bundles: string[]): Promise<string | null>; log(m: Record<string, unknown>): void }): HandsFreeGuard {
+  return async (method, args, idle = false) => {
+    const tool = method.replace(/^computer_/, '')
+    const bundles = (await Promise.all(callApps(args).map((a) => o.resolve(a).catch(() => [])))).flat()
+    let no = checkHandsFreeCall(tool, args, bundles)
+    if (!no && idle) no = tool === 'get_app_state' || tool === 'list_windows' ? null : '시킨 일이 없을 때는 읽기만 할 수 있습니다'
+    else if (!no) no = (o.acting() ? await o.stale?.(tool, args, bundles) : null) ?? (o.acting() ? null : '사용자가 멈췄거나 시킨 일이 끝났습니다. 더 조작하지 마세요')
+    o.log({ t: 'hands_free_call', ...(idle ? { idle } : {}), tool, app: args.app ?? null, decision: no ? 'deny' : 'allow', ...(no ? { reason: no } : {}) })
+    return no
   }
 }
